@@ -33,6 +33,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import mx.kompara.ui.R
 import mx.kompara.ui.components.*
@@ -54,7 +56,7 @@ data class GananciasActions(
     val weekCalculation: () -> Unit = {},
     val limits: () -> Unit = {},
     val costs: () -> Unit = {},
-    val openUber: () -> Unit = {},
+    val openRideApp: (RideApp) -> Unit = {},
     val recovery: () -> Unit = {},
     val battery: () -> Unit = {},
     val retry: () -> Unit = {},
@@ -74,16 +76,19 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
     val loaded = (day as? DayDetailUiState.Loaded)?.day
     val message = dayMessage(today)
     val context = LocalContext.current
+    // Looked up when shown and on every return: the driver may install the app and come back.
+    var rideApp by remember { mutableStateOf(HoyHostLinks.rideApp(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { rideApp = HoyHostLinks.rideApp(context) }
     val askNotifications by viewModel.askNotifications.collectAsStateWithLifecycle()
     NotificationPermissionRequest(askNotifications, viewModel::notificationsAnswered)
     GananciasContent(state, period, day, week, GananciasActions(viewModel::selectPeriod, onSemaforo, today::openOffer,
         { today.showLedger(true) }, onDay, { viewModel.step(-1) }, { viewModel.step(1) }, { viewModel.showWeekCalculation(true) },
-        onLimits, onCosts, { HoyHostLinks.openUber(context) }, { when (state.off?.action) {
+        onLimits, onCosts, { HoyHostLinks.openRideApp(context, it) }, { when (state.off?.action) {
             OffAction.SEMAFORO -> onSemaforo()
             OffAction.RESUME -> viewModel.resume()
             else -> onRecovery()
         } },
-        onBattery, { viewModel.retry(); today.retry() }), modifier, message.takeIf { selected == null })
+        onBattery, { viewModel.retry(); today.retry() }), modifier, message.takeIf { selected == null }, rideApp)
     if (state.mode == HoyMode.DAY) DaySheets(today, loaded, message)
     val drawn = week.week
     if (weekSheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
@@ -102,9 +107,10 @@ fun WeekScreen(onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier, viewMo
     if (sheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
 }
 
+/** [rideApp] is the installed app the first day's button opens; null draws no button. */
 @Composable
 fun GananciasContent(state: GananciasUiState, period: Int, today: DayDetailUiState, week: WeekUiState, actions: GananciasActions,
-    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null) {
+    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER) {
     Column(modifier.fillMaxSize()) {
         state.status?.let { StatusRow(it, actions.semaforo) }
         when (state.mode) {
@@ -114,7 +120,7 @@ fun GananciasContent(state: GananciasUiState, period: Int, today: DayDetailUiSta
                 KomparaButton("Reintentar", actions.retry, variant = ButtonVariant.TEXT, contentColor = KomparaTheme.colors.ink)
             }
             HoyMode.OFF -> ReaderOffBody(state, actions, message)
-            HoyMode.FIRST_DAY -> FirstDayBody(requireNotNull(state.firstDay), actions)
+            HoyMode.FIRST_DAY -> FirstDayBody(requireNotNull(state.firstDay), actions, rideApp)
             HoyMode.DAY -> {
                 PeriodTabs(period, actions.period)
                 if (period == 0) DayState(today, actions.retry) { day ->
@@ -167,7 +173,7 @@ private fun PeriodTabs(selected: Int, onSelect: (Int) -> Unit) {
 
 /** L2: shown until the first offer has ever been read; the two defaults one tap from being changed. */
 @Composable
-private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions) {
+private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions, rideApp: RideApp?) {
     val c = KomparaTheme.colors
     val snackbar = LocalLimitsSnackbar.current?.takeIf { it.message != null }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
@@ -190,7 +196,7 @@ private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions)
     }
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp)) {
         if (snackbar != null) { SaveSnackbar(snackbar); Spacer(Modifier.height(8.dp)) }
-        PrimaryButton("Abrir Uber para probar", actions.openUber)
+        rideApp?.let { app -> PrimaryButton("Abrir ${app.label} para probar", { actions.openRideApp(app) }) }
     }
 }
 

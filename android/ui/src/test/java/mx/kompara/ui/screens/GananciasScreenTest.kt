@@ -109,13 +109,27 @@ class GananciasScreenTest {
         val f = fixture
         val opened = mutableListOf<String>()
         compose.setContent { KomparaTheme { GananciasContent(f.ganancias("L2"), 0, DayDetailUiState.Loading(""), f.weekState("L5"),
-            GananciasActions(limits = { opened += "limits" }, costs = { opened += "costs" }, openUber = { opened += "uber" })) } }
+            GananciasActions(limits = { opened += "limits" }, costs = { opened += "costs" }, openRideApp = { opened += "ride:$it" })) } }
         compose.onNodeWithText("Hoy").assertDoesNotExist()
         compose.onNodeWithText("Tu meta $8.00 · tu mínimo $6.00").performClick()
         compose.onNodeWithText("Manejar te cuesta $2.84 por km").performClick()
         compose.onNodeWithText("Abrir Uber para probar").performClick()
-        assertEquals(listOf("limits", "costs", "uber"), opened)
+        assertEquals(listOf("limits", "costs", "ride:UBER"), opened)
         compose.onNodeWithContentDescription("9.49 pesos por kilómetro, neto", substring = true).assertExists()
+    }
+
+    @Test fun `a DiDi-only first day opens DiDi and with no ride app there is no button`() {
+        val f = fixture
+        val opened = mutableListOf<RideApp>()
+        var app by mutableStateOf<RideApp?>(RideApp.DIDI)
+        compose.setContent { KomparaTheme { GananciasContent(f.ganancias("L2"), 0, DayDetailUiState.Loading(""), f.weekState("L5"),
+            GananciasActions(openRideApp = { opened += it }), rideApp = app) } }
+        compose.onNodeWithText("Abrir Uber para probar").assertDoesNotExist()
+        compose.onNodeWithText("Abrir DiDi para probar").performClick()
+        assertEquals(listOf(RideApp.DIDI), opened)
+        compose.runOnIdle { app = null }
+        compose.onNodeWithText("Listo. Abre tu app de viajes.").assertExists()
+        compose.onAllNodesWithText("para probar", substring = true).assertCountEquals(0)
     }
 
     @Test fun `off the tab becomes the cause with the permission and battery buttons`() {

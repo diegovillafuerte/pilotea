@@ -22,7 +22,7 @@ clipped, and no retired word. `V4ContractTest` fails if any built frame lacks it
 | S6 | the pill fits a tall offer under navigation | `overlay/.../MeasuredVerdictChipTest.kt` (native) | — |
 | S8 | "Semáforo apagado" tab, unchanged from v3 C6 | `overlay/.../ReaderStoppedTabTest.kt` (native) | v3 C6 renders |
 | P1–P4 | first run (P2 keeps 0.2.20's four disclosure lines) | `SettingsFramesTest` | `firstrun_P1`–`P4` |
-| L1–L8 | Ganancias: Hoy, first day, off, Semana closed and under way, a past day, the offer sheet, Cómo se calculó | `GananciasScreenTest`, `GananciasStatsTest`, `GananciasViewModelTest`, `DayPresentationTest`, `WeekPresentationTest` | `ganancias_L1`–`L8` |
+| L1–L8 | Ganancias: Hoy, first day, off, Semana closed and under way, a past day, the offer sheet, Cómo se calculó | `GananciasScreenTest`, `HoyHostLinksTest`, `GananciasStatsTest`, `GananciasViewModelTest`, `DayPresentationTest`, `WeekPresentationTest` | `ganancias_L1`–`L8` |
 | K1, K2 | Comparar · Tú, and its first days | `CompararScreenTest`, `TuPresentationTest`, `CompararViewModelTest` | `comparar_K1`, `K2` |
 | (no kit frame) | Tu ciudad's one state, "todavía no abre" | `CompararScreenTest` | `comparar_ciudad_*` |
 | M1–M4 | IMSS: the month, over the amount, ¿Qué cambia?, incentives | `ImssScreenTest`, `ImssPresentationTest`, `ImssViewModelTest`, `IncentiveSheetTest`, `:metrics` `ImssMonthTest` | `imss_M1`–`M4` |
@@ -432,3 +432,17 @@ permission. "Ahora no" and back still leave, in the first run and from the batte
 finishes; a Samsung still not exempt stays and finishes on the second try; the battery-only entry stays and back
 exits; a return across process death stays. Codex: PASS. Not changed: what Ganancias says after "Ahora no"
 (TD-V4-17).
+
+**WP-AG (2026-11-11): the first day's button opens the driver app that is installed.** (C-05 of the same review.)
+L2 always offered "Abrir Uber para probar" and looked up Uber Driver only; a driver with only DiDi got "No
+encontramos Uber Driver en este teléfono." The manifest's `<queries>` did not list DiDi either, so on Android 11 and
+later the app could not see it. Now `com.didiglobal.driver` is declared in `<queries>` (to resolve its launch
+intent; nothing is read from it) and the button follows what is installed: "Abrir Uber para probar" with Uber
+Driver (also when DiDi is there too, the drawn case), "Abrir DiDi para probar" with only DiDi Conductor, and no
+button with neither, under the headline that already says "Abre tu app de viajes". The choice is made when
+Ganancias is shown and again on resume (`HoyHostLinks.rideApp`). Tests: `HoyHostLinksTest` (the choice, the launch,
+the toast, and a guard that every ride app's package is in the manifest's `<queries>`), `GananciasScreenTest` (the
+DiDi label and the missing button). The L2 baselines are unchanged. Codex: PASS. Not built: two buttons when both
+apps are installed (the review's suggestion); the kit draws one. Not covered by a test: the re-check on resume
+inside `GananciasScreen`. `docs/launch-runbook.md` still names another package for DiDi; the code and the phone use
+`com.didiglobal.driver`.
