@@ -25,7 +25,7 @@ clipped, and no retired word. `V4ContractTest` fails if any built frame lacks it
 | L1–L8 | Ganancias: Hoy, first day, off, Semana closed and under way, a past day, the offer sheet, Cómo se calculó | `GananciasScreenTest`, `GananciasStatsTest`, `GananciasViewModelTest`, `DayPresentationTest`, `WeekPresentationTest` | `ganancias_L1`–`L8` |
 | K1, K2 | Comparar · Tú, and its first days | `CompararScreenTest`, `TuPresentationTest`, `CompararViewModelTest` | `comparar_K1`, `K2` |
 | (no kit frame) | Tu ciudad's one state, "todavía no abre" | `CompararScreenTest` | `comparar_ciudad_*` |
-| M1–M4 | IMSS: the month, over the amount, ¿Qué cambia?, incentives | `ImssScreenTest`, `ImssPresentationTest`, `ImssViewModelTest`, `:metrics` `ImssMonthTest` | `imss_M1`–`M4` |
+| M1–M4 | IMSS: the month, over the amount, ¿Qué cambia?, incentives | `ImssScreenTest`, `ImssPresentationTest`, `ImssViewModelTest`, `IncentiveSheetTest`, `:metrics` `ImssMonthTest` | `imss_M1`–`M4` |
 | J1–J7 | Ajustes, Tu meta y tu mínimo (and the staged bruto switch), Tus costos, Semáforo, Tus datos, Ayuda | `SettingsFramesTest`, `LimitsScreenTest`, `CostsScreenTest`, `SemaforoStateTest`, `LectorViewModelTest` | `ajustes_J1`, `limits_J2`/`J7`, `costs_J3`, `semaforo_J4`, `datos_J5`, `ayuda_J6` |
 | V1 | the two notices, "Se apagó el semáforo" and "Tu semana está lista" | `notifications/LaunchNoticesTest.kt` (native); landing: `KomparaShellTest`, `NoticeContractTest` | — |
 
@@ -400,3 +400,23 @@ window later agrees, the session publishes and takes the window over as any publ
 notice that was on screen now leaves the overlay an event that removes it: a publication's `Parsed`, the end of
 capture's `NOT_VISIBLE`, or `CONFIRMED_ABSENCE` (absence, the cap, a masked frame, a readiness reset, a session's
 parse ceiling).
+
+**WP-AE (2026-11-11): M4 keeps what the driver types; centavos never join the pesos.** From the Codex Astra review
+of `ccb581c` (findings B-04, C-03, D-03). `ImssViewModel.editDraft` kept digits only. On the number keyboard that
+dropped the "." of `1500.50`, the field's text went back to `1500`, and the next two digits were appended: the field
+held `150050` and Guardar saved $150,050. A pasted `$1,800.00` saved $180,000. Now the draft is the field's text as
+given, capped at 20 characters, and `IncentiveSheet.amount` decides whether it is an amount: trimmed, past a leading
+`MX` and a trailing `MXN`, past one trailing separator (`1500.` mid-typing), read by `carCostDecimal` as the weekly
+car cost reads pesos (es-MX grouping `1,800.00`, or a `.` or `,` decimal, a `$` in front), then refused with more
+than two decimals (`1.800` could be 1.8 or 1800), rounded HALF_UP to whole pesos, and refused at 10,000,000 or more.
+So `1500.50` saves $1,501 and `$1,800.00` saves $1,800. Text that is not an amount (a letter, a minus sign, `1.800`,
+`1,80,0`) shows one line, "Escribe el total en pesos, sin centavos.", and Guardar stays off; nothing is repaired
+silently. The line is not in the kit, which draws M4 with a valid amount only.
+
+Codex round 1 failed the first version, which still dropped `$` and letters while the driver typed: with `1500.50`
+in the field, selecting `1500` and pasting `$180` left the cursor after the point (the `String` overload of
+`BasicTextField` keeps the selection it is given), and one Backspace deleted the point, `18050`. Not rewriting the
+text closes that class; round 2 passed. Tests: `IncentiveSheetTest` (the table of inputs and the cap),
+`ImssViewModelTest` (the keyboard's sequence saves 1,501; a grouped amount saves 1,200), `ImssScreenTest` (the
+notice; and through the real field: typed key by key, a paste over the pesos, then Backspace gives `$18.50`). Not
+covered: an input method that composes text, and anything on a phone. Open: TD-V4-16.

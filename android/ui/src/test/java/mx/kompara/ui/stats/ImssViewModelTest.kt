@@ -103,8 +103,8 @@ class ImssViewModelTest {
             vm.openIncentives("DIDI")
             val empty = withTimeout(15_000) { vm.incentiveSheet.filterNotNull().first() }
             assertEquals("", empty.draft); assertNull(empty.saved); assertNull(empty.amount); assertTrue(empty.current)
-            vm.editDraft("1,2a00")
-            assertEquals("1200", withTimeout(15_000) { vm.incentiveSheet.filterNotNull().first { it.draft.isNotEmpty() } }.draft)
+            vm.editDraft("1,200")
+            assertEquals("1,200", withTimeout(15_000) { vm.incentiveSheet.filterNotNull().first { it.draft.isNotEmpty() } }.draft)
             vm.saveIncentives()
             val saved = vm.await { it.view!!.blocks[1].parts.endsWith("\$1,200") }
             assertEquals("Viajes \$7,942 · Incentivos \$1,200", saved.view!!.blocks[1].parts)
@@ -116,6 +116,26 @@ class ImssViewModelTest {
             vm.removeIncentives()
             vm.await { it.view!!.blocks[1].parts.endsWith("agregar") }
             assertEquals(mapOf("UBER" to 1_800), h.incentives.observe(YearMonth.of(2026, 10)).first())
+            collector.cancel()
+        }
+    }
+
+    @Test fun `centavos typed on the number keyboard stay centavos and save as rounded whole pesos`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val vm = h.vm()
+            val collector = launch { vm.incentiveSheet.collect() }
+            vm.await { true }
+            vm.openIncentives("DIDI")
+            withTimeout(15_000) { vm.incentiveSheet.filterNotNull().first() }
+            // The keyboard sends the whole field on every key; a dropped "." made the next digits pesos (150050).
+            vm.editDraft("1500"); vm.editDraft("1500.")
+            assertEquals(1_500, withTimeout(15_000) { vm.incentiveSheet.filterNotNull().first { it.draft == "1500." } }.amount)
+            vm.editDraft("1500.5"); vm.editDraft("1500.50")
+            assertEquals(1_501, withTimeout(15_000) { vm.incentiveSheet.filterNotNull().first { it.draft == "1500.50" } }.amount)
+            vm.saveIncentives()
+            withTimeout(15_000) { vm.sheet.first { it == null } }
+            assertEquals(mapOf("UBER" to 1_800, "DIDI" to 1_501), h.incentives.observe(YearMonth.of(2026, 10)).first())
             collector.cancel()
         }
     }

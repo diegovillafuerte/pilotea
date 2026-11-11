@@ -172,6 +172,7 @@ fun IncentivesContent(sheet: IncentiveSheet, onDraft: (String) -> Unit, onSave: 
     }
     Bullets(listOf(Emphasis("Suma promociones, incentivos y bonos por referidos."), Emphasis("", "No incluyas propinas."),
         Emphasis("Lo encuentras en tus ganancias, en la app de $app.")))
+    if (sheet.draft.isNotEmpty() && sheet.amount == null) InkNotice("Escribe el total en pesos, sin centavos.")
     if (sheet.error) InkNotice("No pudimos guardar tus incentivos. Inténtalo otra vez.")
     PrimaryButton("Guardar", onSave, Modifier.padding(top = 18.dp), enabled = sheet.amount != null && !sheet.saving)
     if (sheet.saved != null) TextButton(onRemove, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled = !sheet.saving) {

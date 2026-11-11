@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import mx.kompara.data.settings.MonthlyIncentiveRepository
 import mx.kompara.metrics.imss.ImssMonth
 import mx.kompara.metrics.imss.ImssMonthRepository
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -34,7 +36,23 @@ data class ImssUiState(
 /** M4: the one amount per app and month the driver types, staged until Guardar. */
 data class IncentiveSheet(val platform: String, val month: YearMonth, val saved: Int?, val draft: String,
     val saving: Boolean = false, val error: Boolean = false, val current: Boolean = true) {
-    val amount: Int? get() = draft.toIntOrNull()
+    /**
+     * Whole pesos, read as the weekly car cost reads pesos (es-MX `1,800.00`, or a `.` or `,` decimal) past a pasted `MX$` or
+     * `MXN` and the separator just typed (`1500.`). Three decimals is not money (`1.800` could be 1.8 or 1800), and anything
+     * else in the text (a letter, a minus, an inner space) is not an amount: both are refused, never repaired.
+     */
+    val amount: Int? get() = carCostDecimal(draft.trim().removePrefix("MX").removeSuffix("MXN").trim().replace(TRAILING_SEPARATOR, ""))
+        ?.takeIf { it.scale() <= 2 }?.setScale(0, RoundingMode.HALF_UP)?.takeIf { it < MAX_AMOUNT }?.intValueExact()
+
+    companion object {
+        /**
+         * The field's text as given, only capped. Rewriting it (dropping a "." or a "$") leaves the field's cursor where the
+         * dropped characters were, so the driver's next key lands somewhere else: 1500.50 became 150050.
+         */
+        fun draftOf(text: String): String = text.take(20)
+        private val TRAILING_SEPARATOR = Regex("[.,]$")
+        private val MAX_AMOUNT = BigDecimal(10_000_000)
+    }
 }
 
 /** IMSS (plan 4.7): the month's amount per app toward the need, the rule (M3) and the typed incentives (M4). */
@@ -97,8 +115,8 @@ class ImssViewModel @Inject constructor(
         saved["imssSheet"] = INCENTIVES + platform
     }
 
-    /** Whole pesos only. */
-    fun editDraft(text: String) { if (!saving.value) { saved["imssDraft"] = text.filter(Char::isDigit).take(7); saveError.value = false } }
+    /** Keeps what the driver typed; [IncentiveSheet.amount] decides whether it is an amount. */
+    fun editDraft(text: String) { if (!saving.value) { saved["imssDraft"] = IncentiveSheet.draftOf(text); saveError.value = false } }
 
     fun closeSheet() { if (!saving.value) { saved["imssSheet"] = null; saved[SHEET_MONTH] = null; saved["imssDraft"] = ""; saveError.value = false } }
 

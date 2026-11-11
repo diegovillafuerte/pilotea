@@ -10,9 +10,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -143,6 +145,39 @@ class ImssScreenTest {
         compose.onNodeWithText("Lo que DiDi te ha pagado este mes además de tus viajes.").assertExists()
         compose.onNodeWithText("Guardar").assertIsNotEnabled()
         compose.onNodeWithText("Quitar").assertDoesNotExist()
+    }
+
+    @Test fun `M4 says what to write when the amount cannot be read`() {
+        var draft by mutableStateOf("1.800")
+        compose.setContent { KomparaTheme { Host(fixture.m1(), "DIDI", draft) } }
+        val notice = "Escribe el total en pesos, sin centavos."
+        compose.onNodeWithText(notice).assertExists()
+        compose.onNodeWithText("Guardar").assertIsNotEnabled()
+        compose.runOnIdle { draft = "1500.50" }
+        compose.onNodeWithText(notice).assertDoesNotExist()
+        compose.onNodeWithText("Guardar").assertIsEnabled()
+        compose.runOnIdle { draft = "" }
+        compose.onNodeWithText(notice).assertDoesNotExist()
+        compose.onNodeWithText("Guardar").assertIsNotEnabled()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun `M4's field keeps what the driver types and a paste over the pesos keeps the centavos`() {
+        val month = fixture.m1()
+        var draft by mutableStateOf("")
+        compose.setContent { KomparaTheme { Column {
+            IncentivesContent(imssFixtureSheet(month, "DIDI", draft), { draft = IncentiveSheet.draftOf(it) }, {}, {})
+        } } }
+        val field = compose.onNodeWithContentDescription("Incentivos y bonos por referidos")
+        "1500.50".forEach { field.performTextInput(it.toString()) }
+        assertEquals("1500.50", compose.runOnIdle { draft })
+        compose.onNodeWithText("Guardar").assertIsEnabled()
+        // Paste over the pesos only: the field's text is the draft, so the cursor stays before the point.
+        field.performTextInputSelection(TextRange(0, 4))
+        field.performTextInput("\$180")
+        assertEquals("\$180.50", compose.runOnIdle { draft })
+        field.performKeyInput { pressKey(Key.Backspace) }
+        assertEquals("\$18.50", compose.runOnIdle { draft })
     }
 
     @Test fun `loading and error keep the month and retry`() {
