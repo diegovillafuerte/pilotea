@@ -420,3 +420,15 @@ text closes that class; round 2 passed. Tests: `IncentiveSheetTest` (the table o
 `ImssViewModelTest` (the keyboard's sequence saves 1,501; a grouped amount saves 1,200), `ImssScreenTest` (the
 notice; and through the real field: typed key by key, a paste over the pesos, then Backspace gives `$18.50`). Not
 covered: an input method that composes text, and anything on a phone. Open: TD-V4-16.
+
+**WP-AF (2026-11-11): the battery step stays when the driver comes back without lifting the restriction.** (C-02
+of the same review.) `OnboardingViewModel.refresh()` finished on every return from battery settings, although it
+had just re-read the restriction: a driver who opened the settings and came back without choosing anything
+completed first run with the reader still exposed to Samsung's freezer, the pause WP-Z's step exists for. Now a
+return finishes only when the restriction is gone. Otherwise P4 stays and its error line says "Aún falta elegir
+«Sin restricciones». Puedes intentarlo otra vez.", as the screen-capture page already does for its own missing
+permission. "Ahora no" and back still leave, in the first run and from the battery-only entry. Tests in
+`OnboardingReturnTest`: a restricted return stays, and "Ahora no" then completes first run; a lifted restriction
+finishes; a Samsung still not exempt stays and finishes on the second try; the battery-only entry stays and back
+exits; a return across process death stays. Codex: PASS. Not changed: what Ganancias says after "Ahora no"
+(TD-V4-17).

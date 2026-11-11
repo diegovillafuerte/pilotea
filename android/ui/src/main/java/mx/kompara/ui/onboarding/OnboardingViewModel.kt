@@ -125,7 +125,11 @@ class OnboardingViewModel @Inject constructor(
         if (!resumed) return
         val pending = saved.get<String>("pending")
         saved["pending"] = null
-        if (page.value == OnboardingPage.BATTERY && pending == "battery") { finish(); return }
+        // A return that changed nothing stays: finishing would leave the reader to the maker's app freezer. "Ahora no" and back still exit.
+        if (page.value == OnboardingPage.BATTERY && pending == "battery") {
+            if (battery) _error.value = "Aún falta elegir «Sin restricciones». Puedes intentarlo otra vez." else finish()
+            return
+        }
         if (page.value == OnboardingPage.CAPTURE) {
             if (!granted) { go(OnboardingPage.ACCESSIBILITY); _return.value = PermissionReturnState(missing = true) }
             else if (ScreenReaderState.running.value || ScreenReaderState.silentLaneActive.value) afterPermission()

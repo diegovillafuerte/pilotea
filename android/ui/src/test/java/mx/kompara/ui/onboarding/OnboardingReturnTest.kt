@@ -67,6 +67,7 @@ class OnboardingReturnTest {
         grant(false)
     }
     @After fun cleanup() { models.forEach { it.viewModelScope.cancel() }; Dispatchers.resetMain() }
+    private val stillRestricted = "Aún falta elegir «Sin restricciones». Puedes intentarlo otra vez."
 
     @Test fun `a saved page this build no longer shows restores as the first page`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -132,8 +133,52 @@ class OnboardingReturnTest {
         assertEquals(OnboardingPage.BATTERY, vm.page.value)
         support(BatterySettings.candidates(context).first()); vm.openSettings(); vm.onPause()
         grant(false); vm.onResume(); runCurrent()
-        assertEquals(OnboardingPage.DONE, vm.page.value)
+        // Back without choosing anything: the restriction is still there, so the step stays and says what is missing.
+        assertEquals(OnboardingPage.BATTERY, vm.page.value); assertEquals(stillRestricted, vm.error.value)
         assertEquals(false, reader.state.value.permission)
+        assertFalse(settings.isOnboardingCompleted())
+        vm.finish(); runCurrent() // "Ahora no"
+        assertEquals(OnboardingPage.DONE, vm.page.value); assertTrue(settings.isOnboardingCompleted())
+    }
+    @Test fun `a battery trip across process death that changed nothing stays on the battery step`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        shadowOf(context.getSystemService(ActivityManager::class.java)).setBackgroundRestricted(true); grant(true)
+        val saved = SavedStateHandle(); val first = vm(saved)
+        first.start(OnboardingEntry.FIRST_RUN); first.onResume(); runCurrent()
+        first.begin(); first.consent(true); runCurrent(); advanceTimeBy(800); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, first.page.value)
+        support(BatterySettings.candidates(context).first()); first.openSettings(); first.onPause()
+        first.viewModelScope.cancel()
+        val restored = vm(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
+        restored.start(OnboardingEntry.FIRST_RUN); restored.onResume(); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, restored.page.value); assertEquals(stillRestricted, restored.error.value)
+        assertFalse(settings.isOnboardingCompleted())
+    }
+    @Test fun `returning with the background restriction lifted finishes the first run`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val activities = shadowOf(context.getSystemService(ActivityManager::class.java))
+        activities.setBackgroundRestricted(true); grant(true)
+        val vm = vm(); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); vm.consent(true); runCurrent(); advanceTimeBy(800); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, vm.page.value)
+        support(BatterySettings.candidates(context).first()); vm.openSettings(); vm.onPause()
+        activities.setBackgroundRestricted(false); vm.onResume(); runCurrent()
+        assertEquals(OnboardingPage.DONE, vm.page.value); assertNull(vm.error.value)
+        assertTrue(settings.isOnboardingCompleted())
+    }
+    @Test fun `a samsung still not exempt on return stays on the battery step and can try again`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        ShadowBuild.setManufacturer("samsung"); exempt(false); grant(true)
+        val vm = vm(); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); vm.consent(true); runCurrent(); advanceTimeBy(800); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, vm.page.value)
+        support(BatterySettings.candidates(context).first()); vm.openSettings(); vm.onPause()
+        vm.onResume(); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, vm.page.value); assertEquals(stillRestricted, vm.error.value)
+        assertTrue(reader.state.value.batteryRestricted); assertFalse(settings.isOnboardingCompleted())
+        vm.openSettings(); vm.onPause()
+        exempt(true); vm.onResume(); runCurrent()
+        assertEquals(OnboardingPage.DONE, vm.page.value); assertTrue(settings.isOnboardingCompleted())
     }
     @Test fun `a maker that freezes apps gets the battery step and the exemption updates the reader on return`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -164,6 +209,17 @@ class OnboardingReturnTest {
         assertEquals(OnboardingPage.BATTERY, vm.page.value); assertEquals(false, reader.state.value.permission)
         vm.back(); runCurrent(); assertEquals(OnboardingPage.DONE, vm.page.value)
         assertFalse(settings.isOnboardingCompleted()); assertFalse(records.contains(OnboardingStep.ACCESSIBILITY_GRANTED))
+    }
+    @Test fun `battery only entry stays on a restricted return and back still exits to its opener`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        shadowOf(context.getSystemService(ActivityManager::class.java)).setBackgroundRestricted(true)
+        val vm = vm(); vm.start(OnboardingEntry.BATTERY); vm.onResume(); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, vm.page.value)
+        support(BatterySettings.candidates(context).first()); vm.openSettings(); vm.onPause()
+        vm.onResume(); runCurrent()
+        assertEquals(OnboardingPage.BATTERY, vm.page.value); assertEquals(stillRestricted, vm.error.value)
+        vm.back(); runCurrent(); assertEquals(OnboardingPage.DONE, vm.page.value)
+        assertFalse(settings.isOnboardingCompleted())
     }
     @Test fun `background and permission revocation cancel the success transition`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

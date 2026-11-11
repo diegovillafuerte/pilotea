@@ -934,3 +934,10 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** WP-AE. The incentives field keeps the driver's text exactly, so a pasted `$1,800.00` is drawn after the field's fixed "$" (two dollar signs) and saves $1,800. Text that is not an amount shows "Escribe el total en pesos, sin centavos.", although valid centavos are accepted and rounded: the line is right advice for `1.800` or `1,2a00`, and stricter than the rule for a driver who typed centavos correctly and something else wrong.
 - **Why deferred:** both are wording and drawing in states the kit does not show (M4 is drawn with a valid amount), and the founder has not seen the line.
 - **When to fix:** when the founder reviews M4's new line: hide the fixed "$" when the draft carries its own, and reword the line if it reads as a rule against centavos.
+
+## TD-V4-17: after "Ahora no" on the battery step, Ganancias says the semáforo is prepared
+
+- **Date / severity:** 2026-11-11 / Medium (on a Samsung the reader can be frozen with nothing on the main tab saying why).
+- **Context:** WP-AF keeps P4 open when the driver returns from battery settings with the restriction still on, but "Ahora no" is still an exit. After it, and until the first offer is read, `ReaderReadinessReducer` gives PREPARED (ATTENTION needs a verified read), so Ganancias shows "Semáforo preparado · permiso listo" and "Listo. Abre tu app de viajes." (`GananciasState`), while the Semáforo screen does say "Tu teléfono puede apagar el semáforo" and offers the battery step (`SemaforoState`). On a Samsung in "Optimizada" the freezer can stop the reader before any read, so the read that would raise the warning may never come. Found by the Codex Astra review of `ccb581c` (C-02, second half).
+- **Why deferred:** it changes what the main tab's status line and the first-day screen say in a state the kit does not draw; the wording and its place are the founder's.
+- **When to fix:** before a beta with Samsung phones. Simplest: the status line follows `batteryRestricted` whenever the reader is not off, read or no read, with the Semáforo screen's sentence and the battery step one tap away.
