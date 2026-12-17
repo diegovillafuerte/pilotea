@@ -67,6 +67,8 @@ class PrivacyScreenTest {
             else { assertTrue("Missing $name", baseline.exists()); BaselineComparison.assertMatches(BitmapFactory.decodeFile(baseline.path), bitmap, output) }
         }
     }
+    private val TRAY = "Pon Tu Precio: «Desde ◆ \$203 ▲ \$249» quiere decir que con \$203 llegas a tu mínimo y con \$249, a tu meta. " +
+        "Solo sale lo que aún te falta. Tú eliges cuánto ofrecer."
     @Test fun `help has five questions the first open and entry opens only its requested answer`() {
         var entry by mutableStateOf<String?>(null)
         compose.setContent { KomparaTheme { key(entry) { HelpContent(initialAnswer = entry, supportAvailable = true) } } }
@@ -80,6 +82,8 @@ class PrivacyScreenTest {
         compose.onNodeWithText("Amarillo: entre tu mínimo y tu meta.").assertExists()
         // C-08: "Sin lectura" also covers a card whose numbers contradict each other, not only a missing one.
         compose.onNodeWithText("Sin lectura: no pudimos leer esta oferta con seguridad. No mostramos una cifra.").assertExists()
+        // C-12: the counter-offer tray is explained where the colours are, with the kit's S5 sample.
+        compose.onNodeWithText(TRAY).assertExists()
         compose.onNodeWithText("La batería lo apagó: quita la restricción.").assertDoesNotExist()
         compose.onNodeWithText("¿Qué significan los colores?").performClick()
         compose.onNodeWithText("Amarillo: entre tu mínimo y tu meta.").assertDoesNotExist()

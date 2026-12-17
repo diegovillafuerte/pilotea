@@ -25,7 +25,10 @@ internal val helpAnswers = listOf(
         "La batería lo apagó: quita la restricción.")),
     HelpAnswer("colores", "¿Qué significan los colores?", listOf(
         "Verde: arriba de tu meta.", "Amarillo: entre tu mínimo y tu meta.", "Rojo: abajo de tu mínimo.",
-        "Sin lectura: no pudimos leer esta oferta con seguridad. No mostramos una cifra.")),
+        "Sin lectura: no pudimos leer esta oferta con seguridad. No mostramos una cifra.",
+        // C-12: the counter-offer tray, with the kit's S5 sample; only the limits the offer still misses are drawn.
+        "Pon Tu Precio: «Desde ◆ \$203 ▲ \$249» quiere decir que con \$203 llegas a tu mínimo y con \$249, a tu meta. " +
+            "Solo sale lo que aún te falta. Tú eliges cuánto ofrecer.")),
     HelpAnswer("lectura", "¿Qué lee Kompara?", listOf(
         "Lee cada oferta con el permiso de accesibilidad de Android: toma tarifa, distancia y tiempo de una captura de pantalla y la borra.",
         "Guarda tus cifras en este teléfono, nunca imágenes ni datos del pasajero.",
