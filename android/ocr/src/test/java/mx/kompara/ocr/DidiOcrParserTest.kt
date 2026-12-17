@@ -73,6 +73,38 @@ class DidiOcrParserTest {
         assertTrue(card.surge) // 1.3x
     }
 
+    /** The bid card with its headline and button amounts replaced. */
+    private fun bidCard(headline: String, button: String) = realBidCard.map {
+        when (it.text) {
+            "\$89.12 1.3x" -> it.copy(text = headline)
+            "Aceptar \$89.12" -> it.copy(text = button)
+            else -> it
+        }
+    }
+
+    // v5 (review A-03): the headline and the button's amount are two readings of one price. One dropped
+    // digit on either would otherwise paint at once: the first reveal is a single frame.
+    @Test
+    fun `a button amount that disagrees with the headline withholds the fare for the frame`() {
+        for (frame in listOf(bidCard("\$89.12 1.3x", "Aceptar \$9.12"), bidCard("\$9.12 1.3x", "Aceptar \$89.12"))) {
+            val card = parser.parse(frame)!!
+            assertNull(card.fare)
+            assertTrue(card.raw.isEmpty())
+            assertEquals(10.2, card.tripDistanceKm!!, 0.001)
+            assertEquals("bid", card.variant)
+            assertTrue("A withheld fare is still a card", parser.hasCardSignature(frame.filterNot { it.text == "21min (10.2km)" }))
+        }
+    }
+
+    @Test
+    fun `the counter-offer prices are never the headline`() {
+        val noHeadline = realBidCard.filterNot { it.text == "\$89.12 1.3x" }
+        assertEquals("The button alone is the fare", 89.12, parser.parse(noHeadline)!!.fare!!, 0.001)
+        val neither = noHeadline.filterNot { it.text.startsWith("Aceptar") }
+        assertTrue(parser.hasCardSignature(neither))
+        assertNull("A higher bid option below the legs is not the fare", parser.parse(neither)!!.fare)
+    }
+
     @Test
     fun `recovers a ×10 km leg whose decimal point OCR dropped, leaving meters intact`() {
         // The DiDi mirror of the Uber decimal-loss fix. From the live $200.85 offer (2026-06-15) whose

@@ -22,9 +22,11 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 
 /**
- * v5 (review A-01): what the pipeline does with a DiDi reading the parser withholds. A field withheld on
- * every frame paints no verdict: with no complete route there is no session, and the card gets the grey
- * "Sin lectura" notice. Withheld on one frame of a live session, it keeps the session and its payment.
+ * v5 (reviews A-01, A-03): what the pipeline does with a DiDi reading the parser withholds. A distance
+ * withheld on every frame paints no verdict: with no complete route there is no session, and the card gets
+ * the grey "Sin lectura" notice. Withheld on one frame of a live session, it keeps the session and its
+ * payment. A withheld fare on the first frame starts the session without payment; the next clear frame is
+ * the fare's first reveal.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -41,6 +43,13 @@ class DidiWithheldReadingPipelineTest {
         OcrBlock("4.84 293 viajes", OcrBounds(168, 1446, 527, 1499)), OcrBlock("Tarjeta bancaria verificada", OcrBounds(138, 1534, 756, 1580)),
         OcrBlock("6min (1.2km)", OcrBounds(139, 1692, 441, 1745)), OcrBlock("Calle Ficticia 10, Colonia Ejemplo,", OcrBounds(138, 1761, 934, 1811)),
         OcrBlock(trip, OcrBounds(156, 1902, 514, 1960)), OcrBlock("Privada Inventada 26, Colonia Prueba,", OcrBounds(139, 1968, 832, 2025)))
+
+    /** The real S25 Pon Tu Precio layout (2026-11-06), bounds verbatim; [headline] and [button] as given. */
+    private fun bidCard(headline: String, button: String) = listOf(
+        OcrBlock("X Rechazo permitido", OcrBounds(479, 156, 993, 212)), OcrBlock("Pon Tu Precio", OcrBounds(104, 471, 420, 529)),
+        OcrBlock(headline, OcrBounds(12, 618, 472, 730)), OcrBlock("8 min (1.2 km)", OcrBounds(176, 1337, 483, 1394)),
+        OcrBlock("14 min (2.1 km)", OcrBounds(150, 1547, 502, 1601)), OcrBlock(button, OcrBounds(357, 1823, 717, 1882)),
+        OcrBlock("\$42.58 \$43.58 \$45.58", OcrBounds(98, 1996, 795, 2045)))
 
     private fun run(frames: List<List<OcrBlock>>, stepMs: Long = 900): List<List<OfferEvent>> = runBlocking {
         val events = mutableListOf<OfferEvent>()
@@ -81,5 +90,15 @@ class DidiWithheldReadingPipelineTest {
         assertEquals("The held trip leg, not a guess", 3.0, held.tripDistanceKm!!, 0.001)
         assertEquals(first.sessionId, events[2].parsed()!!.sessionId)
         assertNull("Nothing hides the chip", events.flatten().firstOrNull { it is OfferEvent.NoCard })
+    }
+
+    @Test fun `a first frame whose button disagrees with its headline starts the session without payment`() {
+        val events = run(listOf(bidCard("\$41.58", "Aceptar \$1.58"), bidCard("\$41.58", "Aceptar \$41.58")))
+        val first = events[0].parsed()!!
+        assertNotNull(first.sessionId)
+        assertNull("No fare from a disagreement", first.fare)
+        val clear = events[1].parsed()!!
+        assertEquals("The same session", first.sessionId, clear.sessionId)
+        assertEquals("The clear frame is the first reveal", 41.58, clear.fare!!, 0.001)
     }
 }

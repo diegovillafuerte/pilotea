@@ -12,8 +12,8 @@ import kotlin.math.abs
  *
  * Strategy (geometry + pattern, never absolute coordinates):
  * - **Fare**: the `$NNN.NN` rendered far larger than anything else — pick the currency match in the
- *   tallest block. This separates the real fare ("$132.59") from the small dynamic-fare line
- *   ("$13.87 de tarifa base dinámica").
+ *   tallest block above the legs. This separates the real fare ("$132.59") from the small dynamic-fare
+ *   line ("$13.87 de tarifa base dinámica"). An "Aceptar $X" button must agree with it ([extractFare]).
  * - **Pickup / trip**: the two `Nmin (X.Ykm)` lines, top-to-bottom: first is pickup, second is trip.
  * - **Payment / surge**: keyword presence.
  *
@@ -33,8 +33,8 @@ class DidiOcrParser {
 
     fun parse(blocks: List<OcrBlock>): OfferCard? {
         if (!hasCardSignature(blocks)) return null
-        val fareHit = extractFare(blocks)
         val legs = extractLegs(blocks)
+        val fareHit = extractFare(blocks, legs.firstOrNull()?.bounds?.top)
         val pickup = legs.getOrNull(0)
         val trip = legs.getOrNull(1)
 
@@ -62,7 +62,7 @@ class DidiOcrParser {
             tripDurationMin = trip?.min,
             surge = surge,
             paymentType = payment,
-            raw = fareHit?.let { mapOf("fare" to String.format(Locale.US, "%.2f", it.value)) } ?: emptyMap(),
+            raw = fareHit?.value?.let { mapOf("fare" to String.format(Locale.US, "%.2f", it)) } ?: emptyMap(),
             contentBounds = unionBounds(fareHit?.bounds, pickup?.bounds, trip?.bounds),
             fareBounds = visibleFareBounds(blocks, legs.firstOrNull()?.bounds?.top),
             instanceEvidence = instanceEvidence(blocks, blocks),
@@ -74,7 +74,9 @@ class DidiOcrParser {
         val text = blocks.joinToString(" ") { it.text }
         if (Regex("""MX[N$]|\bUber\w*""", RegexOption.IGNORE_CASE)
                 .containsMatchIn(text)) return false
-        val fare = extractFare(blocks)
+        // Any amount where a fare stands, agreed or withheld and above the legs or not: presence never
+        // depends on which reading of the price wins.
+        val fare = extractFare(blocks, firstLegTop = null)
         val legs = extractLegs(blocks)
         val action = Regex("""\bAceptar\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
         // The wallet is independent of an offer's price; retain C4 when the action/route identify it.
@@ -86,7 +88,8 @@ class DidiOcrParser {
             (action && text.contains("DiDi", ignoreCase = true))
     }
 
-    private data class FareHit(val value: Double, val bounds: OcrBounds)
+    /** [value] null: the button and the headline disagree, so this frame's fare is withheld. */
+    private data class FareHit(val value: Double?, val bounds: OcrBounds)
 
     private val rateContext = Regex("""/\s*km\b|\bkm\s+est\b|\best\.""", RegexOption.IGNORE_CASE)
 
@@ -101,33 +104,35 @@ class DidiOcrParser {
         return rateContext.containsMatchIn(context)
     }
 
-    private fun extractFare(blocks: List<OcrBlock>): FareHit? {
+    /**
+     * The amount on the "Aceptar $X" button and the headline, the fare rendered far taller than any other
+     * currency text, are two readings of one price. Both read: they agree, or this frame's fare is withheld
+     * (review A-03: one dropped digit on either would otherwise paint at once, and a first reveal is one
+     * frame). One read: that one. The headline stands above the first leg ([firstLegTop]) or, with no leg
+     * read, above the button: below them sit the higher counter-offer prices of "Pon Tu Precio". Neither
+     * anchor: the tallest amount anywhere.
+     * A non-positive fare is never a real offer — it's the "$0.00" wallet/earnings pill (or Kompara's own
+     * "$0.00/km" chip text self-captured). Reject ≤0 in BOTH readings so the frame reads as "no card"
+     * instead of emitting a $0 verdict (the cross-app $0.00 chip bug).
+     */
+    private fun extractFare(blocks: List<OcrBlock>, firstLegTop: Int?): FareHit? {
         val paymentBlocks = blocks.filterNot { isRate(it, blocks) }
-        // A non-positive fare is never a real offer — it's the "$0.00" wallet/earnings pill (or
-        // Kompara's own "$0.00/km" chip text self-captured). Reject ≤0 in BOTH paths so the frame
-        // reads as "no card" instead of emitting a $0 verdict (the cross-app $0.00 chip bug).
-        // Most reliable: the amount on the "Aceptar $X" button echoes the current price — and on the
-        // "Pon Tu Precio" bid card it disambiguates the real fare from the higher bid options.
-        for (b in paymentBlocks) {
-            acceptRegex.find(b.text)?.let { m ->
-                m.groupValues[1].replace(",", "").toDoubleOrNull()
-                    ?.takeIf { it > 0.0 }
-                    ?.let { return FareHit(it, b.bounds) }
-            }
+        fun amount(m: MatchResult) = m.groupValues[1].replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 }
+        val button = paymentBlocks.firstNotNullOfOrNull { b ->
+            acceptRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) }
         }
-        // Fallback: the fare is rendered far taller than any other currency text; tallest wins.
-        return paymentBlocks
-            .filterNot { it.text.contains("tarifa base", ignoreCase = true) ||
+        val above = firstLegTop ?: button?.bounds?.top
+        val headline = paymentBlocks
+            .filterNot { acceptRegex.containsMatchIn(it.text) || it.text.contains("tarifa base", ignoreCase = true) ||
                 it.text.contains("bono", ignoreCase = true) || it.text.trimStart().startsWith("+") }
-            .mapNotNull { b ->
-                fareRegex.find(b.text)?.let { m ->
-                    m.groupValues[1].replace(",", "").toDoubleOrNull()
-                        ?.takeIf { it > 0.0 }
-                        ?.let { FareHit(it, b.bounds) to (b.bounds.bottom - b.bounds.top) }
-                }
-            }
-            .maxByOrNull { it.second }
-            ?.first
+            .filter { above == null || it.bounds.bottom <= above }
+            .mapNotNull { b -> fareRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) } }
+            .maxByOrNull { it.bounds.bottom - it.bounds.top }
+        return when {
+            button == null -> headline
+            headline == null || headline.value == button.value -> button
+            else -> button.copy(value = null)
+        }
     }
 
     /**
