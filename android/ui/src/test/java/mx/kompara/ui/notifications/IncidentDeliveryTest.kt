@@ -44,10 +44,12 @@ class IncidentDeliveryTest {
     }, settings, reader, NoticeChannels(context, settings), NoticePoster(context))
     @Before fun setup() { allowNotices(context) }
     private fun outage(reader: ReaderReadinessRepository) { reader.bound(); reader.disconnected(false) }
+    /** The driver said "Acepto": stored, and published live by the readiness monitor. */
+    private suspend fun accepted(reader: ReaderReadinessRepository) { settings.setReaderDisclosureAccepted(true); reader.disclosure(true) }
 
     @Test fun `H6b overnight and recreated watchdog preserve original cause timestamp and one notice until repair`() = runTest {
         settings.setOnboardingCompleted(true)
-        val reader = ReaderReadinessRepository(store, clock); outage(reader)
+        val reader = ReaderReadinessRepository(store, clock); accepted(reader); outage(reader)
         val firstScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         watchdog(reader).start(firstScope); runCurrent()
         val first = shadowOf(manager).allNotifications.single()
@@ -85,7 +87,7 @@ class IncidentDeliveryTest {
     @Test fun `Android denial is not delivered and permission return retries same unresolved incident`() = runTest {
         settings.setOnboardingCompleted(true)
         shadowOf(manager).setNotificationsEnabled(false)
-        val reader = ReaderReadinessRepository(store, clock); outage(reader)
+        val reader = ReaderReadinessRepository(store, clock); accepted(reader); outage(reader)
         watchdog(reader).start(backgroundScope); runCurrent()
         assertFalse(reader.state.value.incident!!.notified)
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
@@ -96,7 +98,7 @@ class IncidentDeliveryTest {
     }
     @Test fun `capture stopped and permission lost share one slot and paused incidents remain silent`() = runTest {
         settings.setOnboardingCompleted(true)
-        val reader = ReaderReadinessRepository(store, clock)
+        val reader = ReaderReadinessRepository(store, clock); accepted(reader)
         reader.bound(); reader.captureRunning(true); reader.pauseUntilTomorrow(); reader.captureRunning(false)
         watchdog(reader).start(backgroundScope); runCurrent()
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
@@ -115,7 +117,7 @@ class IncidentDeliveryTest {
     }
     @Test fun `legacy delivered notice upgrades its tap without another timestamp or duplicate`() = runTest {
         settings.setOnboardingCompleted(true)
-        val reader = ReaderReadinessRepository(store, clock); outage(reader)
+        val reader = ReaderReadinessRepository(store, clock); accepted(reader); outage(reader)
         reader.markNotified(reader.state.value.incident!!)
         manager.createNotificationChannel(android.app.NotificationChannel(NoticeChannels.READER, "Estado del lector", NotificationManager.IMPORTANCE_HIGH))
         manager.notify(4036, Notification.Builder(context, NoticeChannels.READER).setSmallIcon(android.R.drawable.ic_menu_view)
@@ -157,5 +159,39 @@ class IncidentDeliveryTest {
         // An outage after the yes is still announced.
         reader.bound(); reader.disconnected(false); runCurrent(); advanceTimeBy(5001); runCurrent()
         assertEquals(now, shadowOf(manager).allNotifications.single().`when`)
+    }
+    /**
+     * Codex 3, finding 5: a cold start with a stored "No acepto" and an outage persisted unannounced. The watchdog samples
+     * before the readiness monitor publishes the stored answer (live still unresolved): no notice, ever, for a refusal.
+     */
+    @Test fun `a stored refusal posts no outage notice while the live answer is still loading`() = runTest {
+        settings.setOnboardingCompleted(true); settings.setReaderDisclosureAccepted(false)
+        store.value = ReaderMemory(everBound = true, incident = ReaderIncident(ReaderIncidentCause.PERMISSION_LOST, now))
+        val reader = ReaderReadinessRepository(store, clock)
+        watchdog(reader).start(backgroundScope); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertNull(reader.state.value.disclosureAccepted)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+    }
+    /** The notice needs a yes both stored and live: it waits while the live answer loads, then goes out once. */
+    @Test fun `an outage notice waits for the live answer and needs both answers to be yes`() = runTest {
+        settings.setOnboardingCompleted(true); settings.setReaderDisclosureAccepted(true)
+        store.value = ReaderMemory(everBound = true, incident = ReaderIncident(ReaderIncidentCause.PERMISSION_LOST, now))
+        val reader = ReaderReadinessRepository(store, clock)
+        watchdog(reader).start(backgroundScope); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        reader.disclosure(true); runCurrent()
+        assertEquals(now, shadowOf(manager).allNotifications.single().`when`)
+    }
+    /** The live answer is read again right before posting: a sample that still said yes cannot post after a refusal. */
+    @Test fun `the live answer is checked again right before posting`() = runTest {
+        settings.setOnboardingCompleted(true)
+        val reader = ReaderReadinessRepository(store, clock); accepted(reader); outage(reader)
+        val sampled = MutableStateFlow(reader.state.value)
+        reader.disclosure(false)
+        ServiceWatchdog(context, object : ServiceStatusProvider {
+            override val connected = MutableStateFlow(true)
+            override val readiness = sampled
+        }, settings, reader, NoticeChannels(context, settings), NoticePoster(context)).start(backgroundScope); runCurrent()
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
 }
