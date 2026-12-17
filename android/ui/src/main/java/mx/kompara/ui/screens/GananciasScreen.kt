@@ -39,7 +39,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import mx.kompara.ui.R
 import mx.kompara.ui.components.*
-import mx.kompara.ui.notifications.NotificationPermissionRequest
+import mx.kompara.ui.notifications.NotificationAsk
+import mx.kompara.ui.notifications.rememberNotificationAsk
 import mx.kompara.ui.stats.*
 import mx.kompara.ui.theme.KomparaTheme
 import mx.kompara.ui.theme.KomparaType
@@ -83,7 +84,7 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
     var rideApp by remember { mutableStateOf(HoyHostLinks.rideApp(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { rideApp = HoyHostLinks.rideApp(context) }
     val askNotifications by viewModel.askNotifications.collectAsStateWithLifecycle()
-    NotificationPermissionRequest(askNotifications, viewModel::notificationsAnswered)
+    val notifications = rememberNotificationAsk(askNotifications, viewModel::notificationsAnswered)
     // C-09: "Ver mis ganancias" while the reader is off, kept until the cause changes.
     var earnings by rememberSaveable(state.off?.headline) { mutableStateOf(false) }
     val showEarnings = earnings && state.mode == HoyMode.OFF && state.earnings
@@ -94,7 +95,8 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
             OffAction.RESUME -> viewModel.resume()
             else -> onRecovery()
         } },
-        onBattery, { viewModel.retry(); today.retry() }, { earnings = true }), modifier, message.takeIf { selected == null }, rideApp, showEarnings)
+        onBattery, { viewModel.retry(); today.retry() }, { earnings = true }), modifier, message.takeIf { selected == null }, rideApp, showEarnings,
+        notifications)
     if (state.mode == HoyMode.DAY || showEarnings) DaySheets(today, loaded, message)
     val drawn = week.week
     if (weekSheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
@@ -115,15 +117,18 @@ fun WeekScreen(onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier, viewMo
 
 /**
  * [rideApp] is the installed app the first day's button opens; null draws no button. [earnings]: with the reader off, the
- * driver chose "Ver mis ganancias" (C-09).
+ * driver chose "Ver mis ganancias" (C-09). [notifications]: the notices' ask is due, and this tap shows Android's dialog.
  */
 @Composable
 fun GananciasContent(state: GananciasUiState, period: Int, today: DayDetailUiState, week: WeekUiState, actions: GananciasActions,
-    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER, earnings: Boolean = false) {
+    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER, earnings: Boolean = false,
+    notifications: (() -> Unit)? = null) {
     // C-09: the days and weeks under the off status line, which then opens the Semáforo screen (the cause and its button).
     val shown = earnings && state.mode == HoyMode.OFF && state.earnings
     Column(modifier.fillMaxSize()) {
         state.status?.let { StatusRow(if (shown) it.copy(opens = true) else it, actions.semaforo) }
+        // C-07: the notices' permission is asked from a row that says what they are for.
+        notifications?.let { Column(Modifier.padding(horizontal = 20.dp)) { FirstDayRow(NotificationAsk.LABEL, NotificationAsk.WHY, null, it) } }
         when (if (shown) HoyMode.DAY else state.mode) {
             HoyMode.LOADING -> Column(Modifier.padding(20.dp)) { StaticSkeleton(Modifier.fillMaxWidth().height(160.dp)) }
             HoyMode.ERROR -> Column(Modifier.padding(20.dp)) {

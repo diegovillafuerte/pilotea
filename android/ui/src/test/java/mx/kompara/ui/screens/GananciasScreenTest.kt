@@ -147,6 +147,39 @@ class GananciasScreenTest {
         }
     }
 
+    /** C-07: the notices' permission is asked from a row that says what they are for; only its tap opens Android's dialog. */
+    @Test fun `the notices are asked for from a row that says why`() {
+        val f = fixture
+        var asks = 0
+        var due by mutableStateOf(true)
+        compose.setContent { KomparaTheme { GananciasContent(f.ganancias("L2"), 0, DayDetailUiState.Loading(""), f.weekState("L5"),
+            GananciasActions(), notifications = if (due) ({ asks++ }) else null) } }
+        compose.onNodeWithText("Recibe un aviso si dejamos de leer tus ofertas y cuando tu semana esté lista.").assertIsDisplayed()
+        compose.onNodeWithText("Activar avisos").assertIsDisplayed().performClick()
+        assertEquals(1, asks)
+        compose.runOnIdle { due = false }
+        compose.onNodeWithText("Activar avisos").assertDoesNotExist()
+        compose.onNodeWithText("Listo. Abre tu app de viajes.").assertExists()
+    }
+
+    /** C-07's row has no kit frame: "avisos" is L2 with the ask due, day at 393 dp and night at 320 dp / 2×. */
+    @Test fun `the notices' row matches its reviewed baselines`() {
+        var dark by mutableStateOf(false)
+        var font by mutableFloatStateOf(1f)
+        var width by mutableIntStateOf(393)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme(darkTheme = dark) {
+            Box(Modifier.width(width.dp).height(852.dp)) { GananciasFixtureHost("avisos", Modifier.fillMaxSize()) }
+        } } }
+        for (case in listOf(Case("avisos", false, 1f, 393), Case("avisos", true, 2f, 320))) {
+            compose.runOnIdle { dark = case.dark; font = case.font; width = case.width }
+            compose.waitForIdle()
+            compose.onNodeWithText("Activar avisos").assertIsDisplayed()
+            val name = V4Snapshot.name("ganancias", case.frame, case.dark, case.width, case.font)
+            V4Snapshot.assertNothingClipped(compose, name)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+        }
+    }
+
     @Test fun `Hoy and Semana open the Semáforo screen the offer sheet the calculation and the days`() {
         val f = fixture
         val day = f.dayPresentation("L1")
