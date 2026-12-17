@@ -7,7 +7,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import mx.kompara.data.model.City
@@ -16,6 +15,8 @@ import mx.kompara.ui.components.*
 import mx.kompara.ui.screens.*
 import mx.kompara.ui.stats.*
 import mx.kompara.ui.theme.KomparaTheme
+import mx.kompara.ui.theme.SheetColors
+import mx.kompara.ui.theme.sheetScrim
 
 /** Tu perfil (G9 and its profile state); Tus datos and Ayuda are J5 and J6 in [SettingsFixture]. */
 @Composable
@@ -27,11 +28,11 @@ fun PrivacyFixtureHost(frame: String) {
         "profile" -> AccountContent(profile, supportAvailable = true)
         "G9" -> Box(Modifier.fillMaxSize()) {
             AccountContent(profile, supportAvailable = true)
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)))
-            Surface(Modifier.align(Alignment.BottomCenter).heightIn(max = 360.dp), color = KomparaTheme.colors.paper,
+            Box(Modifier.fillMaxSize().background(KomparaTheme.colors.sheetScrim))
+            SheetColors { Surface(Modifier.align(Alignment.BottomCenter).heightIn(max = 360.dp), color = KomparaTheme.colors.paper,
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)) {
                 SheetContent("Tu ciudad") { ProfileCityChoices(City.CDMX) }
-            }
+            } }
             SettingsConfirmation("¿Cambiar a Monterrey?", cityConfirmation(profile, City.MONTERREY), "Cambiar", {}, {})
         }
     }

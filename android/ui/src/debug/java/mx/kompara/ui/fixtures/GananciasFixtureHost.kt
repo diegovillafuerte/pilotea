@@ -7,7 +7,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
@@ -21,6 +20,8 @@ import mx.kompara.ui.nav.NavigationHeader
 import mx.kompara.ui.screens.*
 import mx.kompara.ui.stats.DayDetailUiState
 import mx.kompara.ui.theme.KomparaTheme
+import mx.kompara.ui.theme.SheetColors
+import mx.kompara.ui.theme.sheetScrim
 
 /**
  * One Ganancias frame (L1–L8, "empty", "short", "stopped", "avisos", "declined", "capture") in the real shell, from
@@ -53,8 +54,8 @@ fun GananciasFixtureHost(frame: String, modifier: Modifier = Modifier) {
         }
         if (frame == "L7" || frame == "L8") {
             val day = fixture.dayPresentation("L1")
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)))
-            Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            Box(Modifier.fillMaxSize().background(KomparaTheme.colors.sheetScrim))
+            SheetColors { Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                 color = KomparaTheme.colors.paper) {
                 Column {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).size(32.dp, 4.dp)
@@ -64,7 +65,7 @@ fun GananciasFixtureHost(frame: String, modifier: Modifier = Modifier) {
                         SheetContent(model.title, heading = { OfferDetailHeading(model) }) { OfferDetailContent(model, {}, {}) }
                     } else SheetContent(day.calculation.title) { PeriodCalculationContent(day.calculation) }
                 }
-            }
+            } }
         }
     }
     LaunchedEffect(frame) {
