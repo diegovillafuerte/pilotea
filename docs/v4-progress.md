@@ -451,10 +451,11 @@ inside `GananciasScreen`. `docs/launch-runbook.md` still names another package f
 
 Version **0.3.1** (`versionCode` 31). Four review-and-fix rounds against the Codex Astra review of `ccb581c` and
 two later Codex reviews, merged on `feat/v5-quality`, then a fifth round on `wip/v5-trips` for the third Codex
-review's five findings. Each rule below is stated as the code has it now. Every fix has a test that failed before it.
-Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,433 unit tests, none
+review's five findings, then a product check on `wip/v5-polish` (six fixes). Each rule below is stated as the code has
+it now. Every fix has a test that failed before it.
+Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,442 unit tests, none
 failed or skipped. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
-never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-32.
+never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-34.
 
 **Reading fares and distances**
 - *DiDi whole km.* A km token of two or more digits with no separator has two readings, as printed and with the
@@ -536,7 +537,10 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   Averages, Comparar · Tú and IMSS use read fares only.
 - *Around midnight.* An offer seen before midnight and taken after it keeps its status and "Quitar de mi día" on
   the day it was seen ("cuenta para el día siguiente"); its money counts on the trip's start day.
-- *Semana* and the Monday summary read the captured week; a dormant statement no longer changes it.
+- *Semana* and the Monday summary read the captured week; a dormant statement no longer changes it. Semana opens on
+  the week in progress at every visit: the Monday notice opens its finished week, and the arrows choose another, for
+  that visit only (kept while that screen lives, never stored). Why: the choice was stored, so after one notice or
+  arrow every later visit opened on a closed week.
 
 **Recovery and health**
 - A failed ledger write costs that one signal: the trip-ledger collector and the overlay keep running, and the
@@ -550,6 +554,11 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   notice's UNREAD is held per host; a publication within 15 s whose read fare and trip leg do not differ is the
   same card read. Replay: 22 FAILED, 312 READ, 3 UNREAD. Only `_total` rows are uploaded, and each acknowledged
   total is subtracted before the next request.
+- Below Android 11 the only lane is screen sharing, and it ends with the process. A bind after a reboot or a killed
+  app that finds no capture records the stopped capture when the driver had it running and never stopped it, so
+  "Se apagó el semáforo" and the stopped tab over the ride app appear; a new grant clears it. Never granted,
+  "Detener", a pause or "No acepto" record nothing; Android 11 and later never take this path. Why: no stop was ever
+  seen, so neither signal appeared and offers came with no chip.
 - Debug OCR recordings are capped at the newest 1,500 frames (about 2 h of driving) after every frame, erased by
   "Borrar datos del teléfono", and erased at start by a release build.
 
@@ -563,7 +572,11 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
 - The notification ask is a tap: Ganancias shows "Activar avisos" with its reason and opens Android's dialog from
   that row. The Semáforo screen shows the same row whenever notices cannot arrive (app or category blocked, never
   granted, or a stored no from 0.2.x) and opens the matching settings page.
-- "Borrar datos del teléfono" also cancels summaries already in the shade, under the delivery lock.
+- "Borrar datos del teléfono" also cancels summaries already in the shade, under the delivery lock. It also turns off
+  "Enviar conteos de lectura" without saying so (TD-V4-33).
+- Summaries wait only for evidence live in the current shift: a pending offer whose last frame, or an open trip whose
+  own or its shift's last event, is under 30 min old. Why: DiDi's last offer of each shift stays pending (TD-065), so
+  "Tu semana está lista" almost never came for a DiDi driver.
 - MainActivity keeps only a notice's own action and URI from its launch intent; no app data leaves by cloud backup
   or device transfer.
 
@@ -571,19 +584,25 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
 - Ganancias, Ajustes and the Semáforo screen share one screen-sharing condition; when it is missing Ganancias says
   "Semáforo apagado · falta otro permiso" with "Continuar".
 - With the battery restricted before any read, Ganancias says "Batería con restricciones · puede apagar el
-  semáforo" (closes TD-V4-17).
+  semáforo" with "Que no se vuelva a apagar" under its main button, and Ajustes says "Preparado · batería con
+  restricciones" (closes TD-V4-17).
+- The first day's example chip moves under its "Ejemplo" label at any text size above 1×; centred, it covered the
+  label from about 1.2×.
 - With the reader off, "Ver mis ganancias" sits above L3's buttons and opens Hoy and Semana.
 - The first day says a card went unread only on the day it did.
 - P2's "Acepto" comes after the whole disclosure at large text; P3 says Kompara never taps buttons before the steps.
 - Contrast: chart bars 3.50:1 by day, 3.95:1 by night; offers not taken 6.80 / 7.77; the chip's neto/bruto word at
-  full colour. Comparar says "últimas 4 semanas, hasta ayer" and "por km" (the kit's K1 still needs the same edit,
+  full colour. By night a sheet sits on the secondary surface under a 60% scrim: its edge against the dimmed page is
+  1.33:1 (1.04:1 before, the most these tokens give); fields and rules inside it take the page colour, and text on it
+  stays at 4.5:1 or more. The day theme is unchanged. Comparar says "últimas 4 semanas, hasta ayer" and "por km" (the kit's K1 still needs the same edit,
   TD-V4-28). Help explains the "Desde ◆ ▲" tray.
 
 **Not yet shown by any phone:** a fast whole-km DiDi trip; a Pon Tu Precio card whose button and headline
 disagree; any request during a running trip, taken or declined; a saved frame of Uber's accepted screen; the
 15-attempt stand-down; the chip at 2× text; the "Activar avisos" row and the Semáforo way back; a refusal while
 the reader is live; Android 10's screen-sharing page from Ganancias; an offer taken after a break of 30 min or more
-with the reader alive; an update over 0.3.0 with another app's trip left open.
+with the reader alive; an update over 0.3.0 with another app's trip left open; a reboot below Android 11 with screen
+sharing on; the Monday notice on a DiDi week; a night sheet on a real screen.
 
 ### Device checklist for 0.3.1 (S25)
 
@@ -605,3 +624,5 @@ session to audit: debug builds keep only the newest 1,500 frames.
 9. "Activar avisos" on Ganancias, decline, then the Semáforo row. Success: Android's settings page for the app
    opens, and the row leaves once notices are allowed.
 10. "Borrar datos del teléfono" with a weekly summary in the shade. Success: the summary goes and does not return.
+11. Dark mode, then an offer row on Hoy and "Cómo se calculó". Success: each sheet stands off the dimmed page.
+12. Semana, one week back, then close Kompara from recent apps and open it again. Success: the week in progress.

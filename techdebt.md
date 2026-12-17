@@ -798,7 +798,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 
 ## TD-065: DiDi offers stay PENDING when no idle marker is seen
 
-- **Date / severity:** 2026-11-09 / Low (history label only; the chip, the fare and the verdict are unaffected).
+- **Date / severity:** 2026-11-09 / Low (history label only; the chip, the fare and the verdict are unaffected). Until 0.3.1's product check these rows also held back every summary; summaries now wait only for a pending offer seen within the last 30 min (`SummarySafety`).
 - **Context:** an offer leaves PENDING as `NOT_TAKEN` on `LifecycleSignal.IdleStateEntered` (`TripLifecycleTracker`), which needs idle text from `OcrTripMarkers`. On the S25 run of 2026-11-09 no idle marker was seen after the one DiDi offer, so row 495 kept outcome PENDING and reads "Sin confirmar" (`DayDetail.outcomeLabel`), where the eight Uber rows read "Se fue sin tomar". The reader stalled under a minute after that offer's last frame (12:50:45, fixed in 0.2.20), so the run gives no longer window.
 - **Why deferred:** the fix needs DiDi's actual idle-screen text, and only numbers were reviewed from this run.
 - **When to fix:** add DiDi's idle-screen text to the idle markers from a privately reviewed frame (sanitized before any repository use), failing-test-first, the next time a DiDi idle screen is recorded.
@@ -854,20 +854,21 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 ## TD-V4-06: the v4 kit has no night frames
 
 - **Date / severity:** 2026-11-09 / Low.
-- **Context:** the kit draws every frame in day colours only. The night baselines in `snapshots/v4` follow the day design with the existing night tokens (`NightColors`); nobody has reviewed them against a night design.
+- **Context:** the kit draws every frame in day colours only. The night baselines in `snapshots/v4` follow the day design with the existing night tokens (`NightColors`); nobody has reviewed them against a night design. 0.3.1's product check changed one thing at night: a sheet sits on `paperSecondary` under a 60% scrim, with fields and rules inside it in `paper` (`SheetColors`, `sheetScrim`); its edge against the dimmed page is 1.33:1, the most these tokens give (the day sheet's is 2.43:1).
 - **When to fix:** when the design adds night frames; re-record the `_night_` baselines after review.
 
 ## TD-V4-07: a stopped reader can still come from the screen-capture fallback
 
 - **Date / severity:** 2026-11-09 / Low (below Android 11 only; the driver can turn it back on).
 - **Context:** the launch set has no pause, but `OcrCaptureService`'s own notification action "Detener" (`:ocr`, the MediaProjection lane below Android 11) still calls `pauseUntilTomorrow`. 0.3.0 shows any stored pause as a stopped reader: Ganancias (L3) and the Semáforo screen (J4) say "Detuviste el semáforo", "Enciéndelo cuando quieras; mientras tanto no leemos tus ofertas." and one button, "Encender el semáforo", which clears it (`ReaderReadinessRepository.resume`). After that the MediaProjection consent is needed again (J4 then offers "Continuar"; Ganancias shows "Semáforo preparado"). Not verified on a device below Android 11.
+- **0.3.1 (product check):** below Android 11 a bind that finds no screen sharing after a reboot or a killed app records the stopped capture when it was running and not stopped on purpose (`ReaderMemory.captureWasRunning`, `ReaderReadinessRepository.captureNotRestored`). An install updated from 0.3.0 learns that capture ran at its first capture start, so a reboot before it says nothing; each rebind dates the outage anew and notifies again. Not verified on a device below Android 11.
 - **Why deferred:** the build does not change `:ocr` or `:capture`.
 - **When to fix:** the next time `:ocr` is open: make "Detener" a plain stop (no pause stored), then remove `ReaderPhase.PAUSED`, `pauseUntilTomorrow`, `ReaderPauseUpgrade` and the stopped state.
 
 ## TD-V4-08: code the v4 integration kept because it may be dormant rather than dead
 
 - **Date / severity:** 2026-11-09 / Low.
-- **Kept, possibly needed when a dormant surface returns:** `statementDifferences` (Cuadrar), `WeekMoneySnapshot.importedWeeks`/`selectedStatements` (import weeks), `SettingsRepository.setDailySummaryEnabled`/`setImportReminderEnabled`/`setShareWeeklyReminderEnabled` (only the dormant workers' tests set them), `SettingsRepository.setDebugPremium` (its Ajustes row is gone), `SelectedPeriod.month`/`selectMonth` (read by the dormant premium's `LocalPremiumSales`), `ReaderReadiness.noRoomCount` (fed by `:capture`'s suppression count; the Semáforo screen no longer shows it).
+- **Kept, possibly needed when a dormant surface returns:** `statementDifferences` (Cuadrar), `WeekMoneySnapshot.importedWeeks`/`selectedStatements` (import weeks), `SettingsRepository.setDailySummaryEnabled`/`setImportReminderEnabled`/`setShareWeeklyReminderEnabled` (only the dormant workers' tests set them), `SettingsRepository.setDebugPremium` (its Ajustes row is gone), `SelectedPeriod.month`/`selectMonth` (read by the dormant premium's `LocalPremiumSales`), `SelectedPeriod.week`/`select`/`followCurrentWeek` (since 0.3.1's product check Semana keeps its week per visit; only the dormant `PremiumEligibility` reads the stored week), `ReaderReadiness.noRoomCount` (fed by `:capture`'s suppression count; the Semáforo screen no longer shows it).
 - **Dead before the rebuild, left alone:** `CompareBars`, `StepperField`, `StatusDoor`, `RootScaffold`, `DrillScaffold`, `Observation`, `MaskedValue`, `StateLegend`, drawables `v3_clock`, `v3_more`, `v3_person`, `mipmap/ic_launcher_round`, `app` string `share_import_needs_account`.
 - **Contract gap:** `V4ContractTest` proves a reviewed PNG exists for each frame, not that a test still compares it; a stale baseline whose test stopped rendering it would pass.
 - **When to fix:** decide with each surface's return; delete the pre-rebuild dead code in a cleanup pass.
@@ -940,7 +941,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 
 ## TD-V4-17: after "Ahora no" on the battery step, Ganancias says the semáforo is prepared — RESOLVED (0.3.1)
 
-- **Resolved 2026-12-17 (0.3.1):** while the reader is prepared with the battery restricted, the status line reads "Batería con restricciones · puede apagar el semáforo" and opens the Semáforo screen, and the first day drops "Listo." (`GananciasState`; `GananciasStatsTest`, the "battery" baselines).
+- **Resolved 2026-12-17 (0.3.1):** while the reader is prepared with the battery restricted, the status line reads "Batería con restricciones · puede apagar el semáforo" and opens the Semáforo screen, and the first day drops "Listo." (`GananciasState`; `GananciasStatsTest`, the "battery" baselines). The product check added L3's "Que no se vuelva a apagar" under the first day's main button and "Preparado · batería con restricciones" in Ajustes (`settingsReaderText`). The Semáforo screen keeps its "Semáforo preparado" title with the battery sentence under it.
 
 - **Date / severity:** 2026-11-11 / Medium (on a Samsung the reader can be frozen with nothing on the main tab saying why).
 - **Context:** WP-AF keeps P4 open when the driver returns from battery settings with the restriction still on, but "Ahora no" is still an exit. After it, and until the first offer is read, `ReaderReadinessReducer` gives PREPARED (ATTENTION needs a verified read), so Ganancias shows "Semáforo preparado · permiso listo" and "Listo. Abre tu app de viajes." (`GananciasState`), while the Semáforo screen does say "Tu teléfono puede apagar el semáforo" and offers the battery step (`SemaforoState`). On a Samsung in "Optimizada" the freezer can stop the reader before any read, so the read that would raise the warning may never come. Found by the Codex Astra review of `ccb581c` (C-02, second half).
@@ -1051,3 +1052,17 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** `OcrLifecycleClassifier.reset()` and `onCaptureEnd()` have no production caller (the pipeline calls `onObservationLost`; the `reset()` KDoc is stale). `DayDetailBuilder` still computes shift timeline, funnel, best hours and completeness that `DayPresentation` never reads. `TripEntity` has no index on `offerId`. Every new offer and every bid frame takes the writer connection through `ensureTypicalVersion`, so the chip can wait on a ledger transaction (not measured). `OfferRecorder.record` touches the held row on a replacement's frames, so its `lastSeenAt` can belong to another card.
 - **Why deferred:** none affects what the driver sees today.
 - **When to fix:** when those files are next touched, or if trips grow into the thousands.
+
+## TD-V4-33: "Borrar datos del teléfono" also turns off "Enviar conteos de lectura" without saying so
+
+- **Date / severity:** 2026-12-17 / Low (only the founder's parse-health counts stop, for drivers who erase).
+- **Context:** 0.3.1 product check. `TusDatosViewModel` erases through `uploads.revoke(deleting = true)`, and `UploadPrivacy.revoke` then calls `telemetry(false)`: `telemetryEnabled` is saved false and the upload is cancelled. The dialog and the result line say "Tu cuenta, tus costos y tus límites se conservan" and do not name the switch, which shows off after "Continuar" until the driver turns it back on. The same deleting path serves account deletion and is tested (`PrivacyViewModelsTest`, "deletion cancels telemetry too").
+- **Why deferred:** it errs toward privacy, the copy is the founder's, and the product check left it for later.
+- **When to fix:** with the next Tus datos wording pass: either keep the driver's choice on a local erase (erasing the counters already clears local data), or name it in the dialog and the result line ("… y se apaga Enviar conteos de lectura").
+
+## TD-V4-34: the debug recorder lists and sorts every frame file after each recorded frame
+
+- **Date / severity:** 2026-12-17 / Low (debug builds only; release builds record nothing).
+- **Context:** 0.3.1 product check. `OfferFramePipeline` writes one fixture per session or lookalike frame and then calls `pruneFixtures`, which lists the whole `ocr-fixtures` directory (an `isFile` stat per entry), sorts it by a selector that parses each name on every comparison, and deletes the overflow; once the cap of 1,500 files is reached (about 2 h of driving) that is over 1,500 stats and about 16,000 comparisons per recorded frame, inside the capture lock (`ownership.withOwner`), so the next screenshot and a lane stop or start wait for it. The current frame's chip is emitted before recording. Not measured; estimated at tens of ms per recorded frame on a mid-range phone.
+- **Why deferred:** only the founder's debug phone runs it, and the product check left it for later.
+- **When to fix:** if debug sessions on the S25 show frame gaps or late chips after about 2 h: prune by count (every 100 writes, or from an in-memory list seeded at lane start), filter by name before `isFile`, sort by the name itself (13-digit millisecond names sort as text), and prune outside the capture lock.
