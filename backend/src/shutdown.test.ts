@@ -1,5 +1,5 @@
 /**
- * Graceful shutdown (TD-046 item 6): a real node:http server behind the Hono
+ * Graceful shutdown (TD-V4-50 item 6): a real node:http server behind the Hono
  * adapter, wired the way src/index.ts wires it, with a gated in-flight route
  * and an injected pool and exit, so each phase of the drain is asserted in
  * order without sleeps.

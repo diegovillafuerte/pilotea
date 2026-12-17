@@ -167,7 +167,7 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
   //      snapshot (its originals weren't deleted): then 409, and the retry's snapshot includes it.
   //      While the lock is held, a racing import insert blocks on its FK check, then fails once
   //      the driver is gone, and POST /v1/imports removes that upload itself.
-  // So the account is never deleted while an original it references survives (gaps: TD-046).
+  // So the account is never deleted while an original it references survives (gaps: TD-V4-50).
   app.delete("/me", guard, async (c) => {
     const driverId = c.get("driverId");
 

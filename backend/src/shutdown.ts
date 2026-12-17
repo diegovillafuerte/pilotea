@@ -1,5 +1,5 @@
 /**
- * Graceful shutdown on SIGTERM/SIGINT (techdebt TD-046 item 6).
+ * Graceful shutdown on SIGTERM/SIGINT (techdebt TD-V4-50 item 6).
  *
  * Render SIGTERMs the old instance on every deploy. Without a handler Node
  * exits on the spot and every in-flight request dies with it; for
@@ -15,7 +15,7 @@ import type { Server, ServerResponse } from "node:http";
  * Render SIGKILLs an instance that is still running 30 s after SIGTERM (its
  * default shutdown delay; render.yaml sets no `maxShutdownDelaySeconds`).
  * Give up a few seconds earlier, so a stalled request (R2 calls have no
- * timeout yet: TD-046 item 5) ends in a logged exit 1, not a silent SIGKILL.
+ * timeout yet: TD-V4-50 item 5) ends in a logged exit 1, not a silent SIGKILL.
  */
 const DEADLINE_MS = 25_000;
 

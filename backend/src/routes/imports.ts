@@ -121,7 +121,7 @@ function aggregateValuesFrom(metrics: ParsedMetrics): AggregateColumns {
  * Best-effort delete of an import's stored originals once no `imports` row will ever point at
  * them: DELETE /v1/me reaches originals only through `imports.file_key`, so they would outlive the
  * account. `deleteFile` is idempotent, so a key that was never stored is harmless. A failed delete
- * is only logged; the caller's own failure response stands (TD-046).
+ * is only logged; the caller's own failure response stands (TD-V4-50).
  */
 async function removeOriginals(
   storage: StorageAdapter,
