@@ -78,7 +78,8 @@ object GananciasStats {
             ReaderPhase.PAUSED -> GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, opens = false)
         }
         val yesterday = snapshot.yesterday.money.takeIf { it.trips > 0 }?.tripContribution?.let { value ->
-            DayLine("${Formatters.formatDatedRelativeLabel(date.minusDays(1), date)}, ganaste ", Formatters.formatMxnWhole(value), ".", date.minusDays(1))
+            DayLine("${Formatters.formatDatedRelativeLabel(date.minusDays(1), date)}, ganaste ", Formatters.formatMxnWhole(value),
+                "." + missingFaresSuffix(snapshot.yesterday.unreadFares), date.minusDays(1))
         }
         if (reader.phase == ReaderPhase.OFF || reader.paused) {
             val off = when {
@@ -92,7 +93,8 @@ object GananciasStats {
             }
             val unread = snapshot.today.offers.isEmpty()
             return GananciasUiState(HoyMode.OFF, status, off, yesterday,
-                money.tripContribution?.takeUnless { unread }?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), ".", date) }, unread,
+                money.tripContribution?.takeUnless { unread || money.trips == 0 && snapshot.today.unreadFares > 0 }
+                    ?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), "." + missingFaresSuffix(snapshot.today.unreadFares), date) }, unread,
                 earnings = hasHistory)
         }
         if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings)
@@ -103,6 +105,9 @@ object GananciasStats {
                 ?.let { first.copy(line = "Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.") } ?: first })
         return GananciasUiState(HoyMode.DAY, status, yesterday = yesterday)
     }
+
+    /** M2: " Falta la tarifa de 1 viaje." after a day's amount that lacks it. */
+    private fun missingFaresSuffix(unreadFares: Int) = if (unreadFares > 0) " ${missingFares(unreadFares)}." else ""
 
     private fun firstDay(snapshot: TodayMoneySnapshot, settings: Settings): FirstDay {
         val hour = settings.preferredMetric == PreferredMetric.IPH
@@ -122,7 +127,7 @@ object GananciasStats {
         }
         val rate = sample.rate(settings.preferredMetric, settings.rateBasis)
         val unit = if (hour) ReglaUnit.HOUR else ReglaUnit.KM
-        val example = if (rate != null && position != null) ReglaModel.rated(position, rate, unit, settings.rateBasis, sample.verdict.under)
+        val example = if (rate != null && position != null) ReglaModel.rated(position, rate, unit, settings.rateBasis, sample.verdict.under, sample.verdict.over)
             else ReglaModel(ReglaBand.Unavailable(ReglaUnavailable.UNCONFIRMED), unit, settings.rateBasis)
         val words = unitWords(settings.preferredMetric, settings.rateBasis).replaceFirstChar { it.uppercase() }
         return FirstDay("Tu meta ${limit(goal)} · tu mínimo ${limit(minimum)}",

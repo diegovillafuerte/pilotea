@@ -2,6 +2,7 @@ package mx.kompara.ui.stats
 
 import mx.kompara.data.accounting.RunningCostMode
 import mx.kompara.data.db.entity.*
+import mx.kompara.data.rollup.unreadFareTrips
 import mx.kompara.data.settings.PreferredMetric
 import mx.kompara.data.settings.RateBasis
 import mx.kompara.data.settings.Settings
@@ -22,17 +23,21 @@ private val spanish = Locale.forLanguageTag("es-MX")
 internal fun basisWord(basis: RateBasis) = if (basis == RateBasis.GROSS) "bruto" else "neto"
 /** The words every list of rates carries: "por km, neto" (plan 4.2). */
 internal fun unitWords(metric: PreferredMetric, basis: RateBasis) = "${if (metric == PreferredMetric.IPH) "por hora" else "por km"}, ${basisWord(basis)}"
-internal fun formatRate(value: BigDecimal, metric: PreferredMetric) =
-    if (metric == PreferredMetric.IPH) Formatters.formatPerHourWhole(value) else Formatters.formatPerKm(value)
 /** B-11: the limit a row's frozen mark puts its judged rate under (its minimum when red, its goal when yellow). */
 private val OfferRowModel.under: BigDecimal? get() = when (mark) {
     OfferMarkState.BELOW -> evaluation?.minimum
     OfferMarkState.MEETS -> evaluation?.goal
     else -> null
 }?.toBigDecimalOrNull()
-/** A row's rate in the unit and basis it was judged in, printed under the limit its mark puts it under. */
-private fun OfferRowModel.judgedRate(raw: OfferEntity): BigDecimal? = rate(raw, judgedMetric, judgedBasis)?.let {
-    Formatters.rateUnder(it, if (judgedMetric == PreferredMetric.IPH) 0 else 2, under)
+/** M1: the limit a row's frozen mark says its judged rate reached (its goal when green, its minimum when yellow). */
+private val OfferRowModel.over: BigDecimal? get() = when (mark) {
+    OfferMarkState.ABOVE -> evaluation?.goal
+    OfferMarkState.MEETS -> evaluation?.minimum
+    else -> null
+}?.toBigDecimalOrNull()
+/** A row's rate in pesos, in the unit and basis it was judged in, printed inside the band its mark puts it in. */
+private fun OfferRowModel.judgedRate(raw: OfferEntity): String? = rate(raw, judgedMetric, judgedBasis)?.let {
+    Formatters.formatJudgedRate(it, if (judgedMetric == PreferredMetric.IPH) 0 else 2, over, under)
 }
 /** "Lunes 19 oct", the title of a past day (L6). */
 internal fun LocalDate.dayTitle(today: LocalDate): String = format(spanishDate(
@@ -49,25 +54,36 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val isToday = date == today
     val rows = DayDetailBuilder.build(date.toString(), PeriodStats.EMPTY, snapshot.shifts, snapshot.offerTrips, snapshot.offers, emptyList()).offers.rows
     /** B-08: listed offers whose trip started after this day; it counts there, never in this day's money. */
-    private val countedLater = (snapshot.offerTrips - snapshot.trips.toSet()).mapNotNull { it.offerId }.toSet()
+    private val laterTrips = snapshot.offerTrips - snapshot.trips.toSet()
+    private val countedLater = laterTrips.mapNotNull { it.offerId }.toSet()
     private fun later(row: OfferRowModel) = row.counts && row.offerId in countedLater
+    /** M2: those of them whose fare was never read. */
+    private val laterUnread = unreadFareTrips(laterTrips, snapshot.offers, money.window.asOf.toEpochMilli()).mapNotNull { it.offerId }.toSet()
+    /** M2: the day's taken trips, a trip whose fare was never read included; the money has only the fares read. */
+    val trips = money.trips + snapshot.unreadFares
     val title = date.dayTitle(today)
     val label = if (isToday) "Hoy llevas" else "Ganaste"
-    val amount: String? = money.tripContribution?.let(Formatters::formatMxnWhole)
+    /** No figure when no taken trip's fare was read: $0 would invent the missing fares. */
+    val amount: String? = money.tripContribution?.takeIf { money.trips > 0 || snapshot.unreadFares == 0 }?.let(Formatters::formatMxnWhole)
     /** Only a day with taken trips opens Cómo se calculó. */
     val calculable = money.trips > 0
     val quietLine: String = when {
-        money.trips == 0 -> if (isToday) "Aún no hay viajes hoy" else if (rows.isEmpty()) "No registramos ofertas este día"
-            else if (rows.any(::later)) "Tu viaje cuenta para el día siguiente" else "No tomaste ofertas este día"
-        amount == null -> "${tripsLabel(money.trips)}\nFaltan datos para calcular lo que ${if (isToday) "llevas" else "ganaste"}"
-        else -> tripsLabel(money.trips) + (money.hoursOnline.takeIf { it.signum() > 0 }?.let {
+        trips == 0 -> if (isToday) "Aún no hay viajes hoy" else if (rows.isEmpty()) "No registramos ofertas este día"
+            else if (rows.any(::later)) "Tu viaje cuenta para el día siguiente" +
+                (if (rows.any { later(it) && it.offerId in laterUnread }) "\nFalta su tarifa" else "")
+            else "No tomaste ofertas este día"
+        amount == null -> "${tripsLabel(trips)}\n" +
+            if (money.trips == 0) missingFares(snapshot.unreadFares) else "Faltan datos para calcular lo que ${if (isToday) "llevas" else "ganaste"}"
+        else -> tripsLabel(trips) + (money.hoursOnline.takeIf { it.signum() > 0 }?.let {
             " · " + Formatters.formatDuration(it.multiply(BigDecimal(60)).setScale(0, RoundingMode.HALF_UP).toLong())
-        } ?: "") + "\nYa restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste"
+        } ?: "") + (if (snapshot.unreadFares > 0) "\n" + missingFares(snapshot.unreadFares) else "") +
+            "\nYa restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste"
     }
     val section = if (isToday) "Ofertas de hoy" else "Ofertas del día"
     val column = unitWords(settings.preferredMetric, settings.rateBasis)
     /** "Cómo se calculó · hoy", or the day's own title in lower case: "· lunes 19 oct". */
-    val calculation get() = periodCalculation(money, if (isToday) "hoy" else title.replaceFirstChar { it.lowercase(spanish) }, label)
+    val calculation get() = periodCalculation(money, if (isToday) "hoy" else title.replaceFirstChar { it.lowercase(spanish) }, label,
+        snapshot.unreadFares)
 
     fun clock(row: OfferRowModel) = Formatters.formatClock(row.seenAt, money.window.zone)
     fun detail(row: OfferRowModel) = "${clock(row)} · ${outcome(row)}"
@@ -81,7 +97,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
      * follows the rate ("$12.33/km bruto"). None for an unread offer.
      */
     fun rate(row: OfferRowModel): String? = row.judgedRate(raw(row))?.let {
-        formatRate(it, row.judgedMetric) + if (row.judgedBasis != settings.rateBasis) " ${basisWord(row.judgedBasis)}" else ""
+        it + (if (row.judgedMetric == PreferredMetric.IPH) "/h" else "/km") + if (row.judgedBasis != settings.rateBasis) " ${basisWord(row.judgedBasis)}" else ""
     }
     private fun suppressed(row: OfferRowModel): OfferPresentationEntity? {
         val session = raw(row).sessionId ?: return null
@@ -97,9 +113,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
         val basis = row.judgedBasis
         val legacy = raw.inputProvenance == "LEGACY_UNSPECIFIED"
         val cost = snapshot.runningCosts.firstOrNull { it.id == evaluation?.costVersionId }
-        val rate = row.judgedRate(raw)?.let {
-            (if (metric == PreferredMetric.IPH) Formatters.formatMxnWhole(it) + " por hora" else Formatters.formatMxn(it) + " por km") + " " + basisWord(basis)
-        }
+        val rate = row.judgedRate(raw)?.let { it + (if (metric == PreferredMetric.IPH) " por hora" else " por km") + " " + basisWord(basis) }
         val suffix = row.historicalLimitSuffix(settings.effectiveThreshold, settings.preferredMetric, settings.rateBasis)
         val why = if (rate != null && suffix != null && evaluation != null) {
             fun limit(value: String) = value.toBigDecimal().let { if (metric == PreferredMetric.IPH && it.stripTrailingZeros().scale() <= 0) Formatters.formatMxnWhole(it) else Formatters.formatMxn(it) }

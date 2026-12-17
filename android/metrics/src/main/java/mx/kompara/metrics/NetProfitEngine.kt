@@ -41,21 +41,24 @@ class NetProfitEngine @Inject constructor() {
         val cost = costPerKm?.takeIf { it.signum() >= 0 }
         val driverPayment = offer.paymentBasis == "DRIVER_PAYMENT"
         val net = if (driverPayment && cost != null && km != null) gross?.subtract(cost.multiply(km)) else null
-        fun judged(value: BigDecimal?, unit: PreferredMetric): BigDecimal? = value?.let { amount ->
-            (if (unit == PreferredMetric.IPK) km else minutes)?.takeIf { it.signum() > 0 }?.let { judgedRate(amount, it, unit) }
+        // B-02: the judged amount over the cost's denominator, exactly: the net (fare × d − n × km) or the fare (over one).
+        val exact = exactCost?.takeIf { cost != null }
+        val exactNet = exact?.let { e -> km?.let { k -> net?.let { ScaledAmount(requireNotNull(gross).multiply(e.denominator).subtract(e.numerator.multiply(k)), e.denominator) } } }
+        val fare = gross?.let { ScaledAmount(it, BigDecimal.ONE) }
+        // M1: a rate is that same exact amount over its km or minutes, one division, so it sits where the verdict put it.
+        fun judged(value: ScaledAmount?, unit: PreferredMetric): BigDecimal? = value?.let { amount ->
+            (if (unit == PreferredMetric.IPK) km else minutes)?.takeIf { it.signum() > 0 }?.let { judgedRate(amount.amount, it.multiply(amount.scale), unit) }
         }
-        val perKm = judged(net, PreferredMetric.IPK)
+        val netAmount = exactNet ?: net?.let { ScaledAmount(it, BigDecimal.ONE) }
+        val perKm = judged(netAmount, PreferredMetric.IPK)
         val perMin = rate(net, minutes)
-        val perHour = judged(net, PreferredMetric.IPH)
-        val grossPerKm = judged(gross, PreferredMetric.IPK)
-        val grossPerHour = judged(gross, PreferredMetric.IPH)
+        val perHour = judged(netAmount, PreferredMetric.IPH)
+        val grossPerKm = judged(fare, PreferredMetric.IPK)
+        val grossPerHour = judged(fare, PreferredMetric.IPH)
         val judgeNet = rateBasis == RateBasis.NET
         val judgedKm = if (judgeNet) perKm else grossPerKm?.takeIf { driverPayment }
         val judgedHour = if (judgeNet) perHour else grossPerHour?.takeIf { driverPayment }
-        // B-02: the judged amount over the cost's denominator, exactly: the net (fare × d − n × km) or the fare (over one).
-        val exact = exactCost?.takeIf { cost != null }
-        val scaled = if (!judgeNet) gross?.let { ScaledAmount(it, BigDecimal.ONE) }
-            else exact?.let { e -> km?.let { k -> net?.let { ScaledAmount(requireNotNull(gross).multiply(e.denominator).subtract(e.numerator.multiply(k)), e.denominator) } } }
+        val scaled = if (!judgeNet) fare else exactNet
         val kmLevel = judgedKm?.let { classify(scaled, km, PreferredMetric.IPK, threshold.minPerKmMxn, threshold.redPerKmMxn) }
         val hourLevel = judgedHour?.let { classify(scaled, minutes, PreferredMetric.IPH, threshold.minPerHourMxn, threshold.redPerHourMxn) }
         val chosen = if (preferredMetric == PreferredMetric.IPK) kmLevel else hourLevel

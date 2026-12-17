@@ -76,6 +76,23 @@ class DayPresentationTest {
         assertEquals("$199/h", hourDay.rate(hourDay.row("14:32")))
     }
 
+    /** M1: a row's figure stays inside the band of its mark; where whole pesos would leave it, the figure keeps its cents. */
+    @Test fun `a row's rate prints inside its band, with cents when whole pesos would leave it`() {
+        val day = fixture.dayPresentation("L1")
+        val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
+        fun with(row: mx.kompara.data.db.entity.OfferEntity) = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map { if (it.id == raw.id) row else it }), day.settings)
+        // A row saved with the old division residue: yellow on the $67.50 minimum, once printed $67.
+        val residue = with(raw.copy(verdict = "YELLOW", evaluation = raw.evaluation!!.copy(unit = "IPH",
+            perHour = "67.49999999999999999999999999999999", goal = "90", minimum = "67.5")))
+        assertEquals("$67.50/h", residue.rate(residue.row("14:32")))
+        // Screens LOW: $157.65 in 30 min is $315.30 an hour in bruto, green over a $315.25 goal, once printed $315.
+        val green = with(raw.copy(verdict = "GREEN", fareMxn = 157.65, durationMin = 30.0, evaluation = raw.evaluation!!.copy(unit = "IPH",
+            rateBasis = RateBasis.GROSS.name, goal = "315.25", minimum = "250")))
+        assertEquals("$315.30/h bruto", green.rate(green.row("14:32")))
+        assertEquals("$315.30 por hora bruto", green.offer(raw.id)!!.rate)
+        assertTrue(green.offer(raw.id)!!.why.startsWith("$315.30 por hora bruto · arriba de tu meta de $315.25"))
+    }
+
     @Test fun `no figure subtracts the car`() {
         val day = fixture.dayPresentation("L1")
         assertTrue(day.money.carConfigured)

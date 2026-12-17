@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.map
 import mx.kompara.data.accounting.*
 import mx.kompara.data.db.KomparaDatabase
 import mx.kompara.data.rollup.capturedIncomeRecords
+import mx.kompara.data.rollup.unreadFareTrips
 import mx.kompara.data.settings.CarCostRepository
 import mx.kompara.data.settings.CostProfileRepository
 import mx.kompara.metrics.compare.ConfirmedStatement
@@ -74,7 +75,7 @@ class PeriodMoneyRepository @Inject constructor(
             database.importDao().selections().map { "statement:${it.statementId}" }.filter { id ->
                 (week.contributions + week.paymentOnly).any { it.record.id == id }
             }.toSet(), localStatements.mapNotNull { it.confirmedStatement() },
-            CarWeek.of(costs.car, window, days.map { it?.tripContribution }))
+            CarWeek.of(costs.car, window, days.map { it?.tripContribution }), captured.unreadFares)
     }
 
     /** Rows, presentations and money come from one transaction and one as-of instant. */
@@ -95,7 +96,7 @@ class PeriodMoneyRepository @Inject constructor(
         DayMoneySnapshot(PeriodAccounting.calculate(window, records, costs,
             shifts.map { TimeInterval(it.startedAt, it.endAsOf(window.asOf.toEpochMilli())) }), visibleOffers, trips, shifts,
             database.offerPresentationDao().seenBetween(from, until), costs.runningAt(window.asOf.toEpochMilli()), costs.running,
-            offerTrips)
+            offerTrips, unreadFareTrips(trips, offers, window.asOf.toEpochMilli()).size)
     }
 
     /** Comparar · Tú: the ledger's taken trips of the 28 days before [asOf]'s day, by app, weekday and hour block. */
@@ -140,6 +141,8 @@ data class DayMoneySnapshot(
     val runningCosts: List<RunningCostVersion> = listOfNotNull(activeCost),
     /** [trips], plus the trip of a listed offer taken after the window (B-08): status and cancellation, never money. */
     val offerTrips: List<mx.kompara.data.db.entity.TripEntity> = trips,
+    /** M2: taken trips of the window whose fare was never read: trips, never [money]. */
+    val unreadFares: Int = 0,
 )
 data class TodayMoneySnapshot(val today: DayMoneySnapshot, val yesterday: DayMoneySnapshot, val hasHistory: Boolean)
 
@@ -157,6 +160,8 @@ data class WeekMoneySnapshot(
     val confirmedStatements: List<ConfirmedStatement> = emptyList(),
     /** The week's car bill against its per-day contribution (v4 Semana); bill null when no car cost. */
     val car: CarWeek = CarWeek(null, days.map { it?.tripContribution }),
+    /** M2: the week's taken trips whose fare was never read: trips, never money. */
+    val unreadFares: Int = 0,
 )
 
 data class MonthMoneySnapshot(

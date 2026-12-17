@@ -60,12 +60,17 @@ data class WeekPresentation(val snapshot: WeekMoneySnapshot) {
     val open get() = start == today.monday()
     val title get() = weekRange(start, today) + if (open) " · en curso" else ""
     val label get() = if (open) "Esta semana llevas" else "Ganaste"
-    val amount: String? get() = money.tripContribution?.let(Formatters::formatMxnWhole)
+    /** M2: the week's taken trips, a trip whose fare was never read included; the money has only the fares read. */
+    val trips get() = money.trips + snapshot.unreadFares
+    /** No figure when no taken trip's fare was read: $0 would invent the missing fares. */
+    val amount: String? get() = money.tripContribution?.takeIf { money.trips > 0 || snapshot.unreadFares == 0 }?.let(Formatters::formatMxnWhole)
     val calculable get() = money.trips > 0
     val quietLine get() = when {
-        money.trips == 0 -> if (open) "Todavía no hay viajes esta semana" else "No tuviste viajes esa semana."
-        amount == null -> "${tripsLabel(money.trips)}\nFaltan datos para calcular lo que ${if (open) "llevas" else "ganaste"}"
-        else -> "${tripsLabel(money.trips)} · ya restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste"
+        trips == 0 -> if (open) "Todavía no hay viajes esta semana" else "No tuviste viajes esa semana."
+        amount == null -> "${tripsLabel(trips)}\n" +
+            if (money.trips == 0) missingFares(snapshot.unreadFares) else "Faltan datos para calcular lo que ${if (open) "llevas" else "ganaste"}"
+        else -> "${tripsLabel(trips)} · ya restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste" +
+            if (snapshot.unreadFares > 0) "\n" + missingFares(snapshot.unreadFares) else ""
     }
     val bars: List<WeekBar> get() {
         val values = snapshot.car.days.map { it?.coerceAtLeast(BigDecimal.ZERO) }
@@ -92,7 +97,7 @@ data class WeekPresentation(val snapshot: WeekMoneySnapshot) {
             "${Formatters.formatMxnWhole(car.earned)} de ${Formatters.formatMxnWhole(bill)}",
             if (open) "Te faltan" else "Te faltaron", Formatters.formatMxnWhole(car.missing!!))
     }
-    val calculation get() = periodCalculation(money, "semana", label)
+    val calculation get() = periodCalculation(money, "semana", label, snapshot.unreadFares)
     /** Read by the dormant premium eligibility (plan §3, after launch). */
     val breakdownAvailable get() = money.byApp.values.any { it.ratePerKm != null } || snapshot.days.any { it?.contributions?.isNotEmpty() == true }
 }

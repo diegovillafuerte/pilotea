@@ -54,4 +54,11 @@ data class Verdict(
         VerdictLevel.YELLOW -> goal
         else -> null
     }
+
+    /** M1: the limit [level] says the judged rate reached (the goal for green, the minimum for yellow); no figure prints under it. */
+    val over: BigDecimal? get() = when (level) {
+        VerdictLevel.GREEN -> goal
+        VerdictLevel.YELLOW -> minimum
+        else -> null
+    }
 }

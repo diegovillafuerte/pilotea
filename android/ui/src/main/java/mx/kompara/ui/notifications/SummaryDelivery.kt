@@ -101,20 +101,23 @@ class SummaryDelivery @Inject constructor(
             val end = when (kind) { NoticeKind.MONTH -> YearMonth.parse(period).atEndOfMonth(); NoticeKind.WEEK, NoticeKind.IMPORT -> start.plusDays(6); else -> start }
             val window = PeriodWindow(start, end, now.toInstant(), zone)
             val week = if (kind == NoticeKind.WEEK || kind == NoticeKind.IMPORT) money.weekSnapshot(window) else null
+            val day = if (kind == NoticeKind.DAY) money.daySnapshot(window) else null
             val snapshot = when (kind) {
                 NoticeKind.MONTH -> money.monthSnapshot(window).money
                 NoticeKind.WEEK, NoticeKind.IMPORT -> week!!.readerMoney
-                else -> money.snapshot(window)
+                else -> day!!.money
             }
             val records = (snapshot.contributions + snapshot.paymentOnly).map { it.record }
-            val hasData = if (kind == NoticeKind.IMPORT) needsImportReminder(week!!) else records.isNotEmpty()
+            // M2: a taken trip whose fare was never read is a trip of its day and week, as Hoy and Semana count it.
+            val unreadFares = week?.unreadFares ?: day?.unreadFares ?: 0
+            val hasData = if (kind == NoticeKind.IMPORT) needsImportReminder(week!!) else records.isNotEmpty() || unreadFares > 0
             val fresh = settings.settings.first()
             if (!hasData && kind == NoticeKind.DAY && start == now.toLocalDate() && enabled(kind, fresh)) return@withLock true
             when (WeekCloseDecision.decide(enabled(kind, fresh), period, handled.firstOrNull { it == period }, hasData,
                 busy = safety.busy(), allowed = poster.allowed(NoticeChannels.SUMMARIES))) {
                 WeekCloseAction.DEFER -> return@withLock true
                 WeekCloseAction.POST -> {
-                    val facts = SummaryFacts(records.sumOf { it.trips }.takeIf { records.all { r -> r.tripsKnown } },
+                    val facts = SummaryFacts(records.sumOf { it.trips }.plus(unreadFares).takeIf { records.all { r -> r.tripsKnown } },
                         snapshot.hoursOnline.multiply(java.math.BigDecimal(60)).setScale(0, java.math.RoundingMode.HALF_UP).toLong())
                     val copy = summaryCopy(context, target, facts, now.toLocalDate())
                     if (!poster.post(target, copy.first, copy.second, clock.nowMs())) return@withLock true
