@@ -451,9 +451,10 @@ inside `GananciasScreen`. `docs/launch-runbook.md` still names another package f
 
 Version **0.3.1** (`versionCode` 31). Four review-and-fix rounds against the Codex Astra review of `ccb581c` and
 two later Codex reviews, merged on `feat/v5-quality`, then a fifth round on `wip/v5-trips` for the third Codex
-review's five findings, then a product check on `wip/v5-polish` (six fixes). Each rule below is stated as the code has
-it now. Every fix has a test that failed before it.
-Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,443 unit tests, none
+review's five findings, then a product check on `wip/v5-polish` (six fixes), then three more there: TD-V4-36 (1) and
+(2), and one found by the update evidence below. Each rule below is stated as the code has it now. Every fix has a test
+that failed before it.
+Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,447 unit tests, none
 failed or skipped. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
 never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-36.
 
@@ -531,7 +532,10 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   acceptance, nor its end, nor its cancellation, also right after an update: 0.2.x and 0.3.0 began a shift without
   retiring other apps' trips, and the update could resume inside that shift. A recognised trip screen or a
   confirmed online screen touches the shift at most every 5 min, so a long wait on one screen stays in the shift.
-  An open shift's shown hours stop at its last event once 30 min pass without one.
+  An open shift's shown hours stop at its last event once 30 min pass without one. An offer still pending from an
+  earlier shift is "Sin confirmar" (UNKNOWN) whatever the next shift shows; an idle screen says "Se fue sin tomar" only
+  in the offer's own shift. Why: on the saved ledgers 0.3.0 resolved one DiDi offer as not taken 13.5 h after its last
+  frame, and 0.2.20 one Uber offer 6.5 days and one DiDi offer 44 h after, each from the next shift's first idle screen.
 - *Missing fares.* A trip taken before its fare was read counts as a trip and never as money: no figure instead of
   $0, and "Falta la tarifa de 1 viaje" on Hoy, past days, Semana, Cómo se calculó and the summaries; TalkBack reads
   that day's bar the same way. Semana's car bar is hidden while a fare is missing and the car is not covered.
@@ -540,8 +544,10 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   the day it was seen ("cuenta para el día siguiente"); its money counts on the trip's start day.
 - *Semana* and the Monday summary read the captured week; a dormant statement no longer changes it. Semana opens on
   the week in progress at every visit: the Monday notice opens its finished week, and the arrows choose another, for
-  that visit only (kept while that screen lives, never stored). Why: the choice was stored, so after one notice or
-  arrow every later visit opened on a closed week.
+  that visit only (kept while that screen lives, never stored). Back on screen (from another app, tab or day), a week
+  chosen today is kept if the screen was away less than 5 minutes; after a longer absence, or on a later day, Semana
+  is on the week in progress again (TD-V4-36). Why: the choice was stored, so after one notice or arrow every later
+  visit opened on a closed week; then a warm return kept it, so Semana could show a past week days later.
 
 **Recovery and health**
 - A failed ledger write costs that one signal: the trip-ledger collector and the overlay keep running, and the
@@ -595,8 +601,23 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
 - Contrast: chart bars 3.50:1 by day, 3.95:1 by night; offers not taken 6.80 / 7.77; the chip's neto/bruto word at
   full colour. By night a sheet sits on the secondary surface under a 60% scrim: its edge against the dimmed page is
   1.33:1 (1.04:1 before, the most these tokens give); fields and rules inside it take the page colour, and text on it
-  stays at 4.5:1 or more. The day theme is unchanged. Comparar says "últimas 4 semanas, hasta ayer" and "por km" (the kit's K1 still needs the same edit,
+  stays at 4.5:1 or more. The text field ("Tu nombre") takes them too: 1.24:1 against the sheet, where it took the
+  sheet's own colour (1.00:1, its edge 1.08:1) until focused. The day theme is unchanged. Comparar says "últimas 4 semanas, hasta ayer" and "por km" (the kit's K1 still needs the same edit,
   TD-V4-28). Help explains the "Desde ◆ ▲" tray.
+
+**Update evidence (no phone):** the 0.3.0 ledger (S25, 2026-11-11: 25 offers, 0 trips, 7 shifts, schema 10) and the
+0.2.20 ledger (2026-11-10: 501 offers, 10 trips, 23 shifts, schema 9) were opened at 0.3.1 through the real database,
+migrations and repositories. Every row survives unchanged (offers, trips, shifts, offer presentations, cost versions).
+Per-day, per-week and month totals, Comparar · Tú and IMSS equal what 0.3.0 (`238903d`) computes from the same files,
+except hours online the next morning: 0.3.0 kept the last open shift running until "now" (15.9 h and 9 h on two days
+of the 0.3.0 ledger, 16.4 h and 9 h on the 0.2.20 one), 0.3.1 ends it at its last event (B-10). No 0.3.0 settings
+store was saved; the 0.2.20 one reads the same at 0.3.0 and 0.3.1 (limits, metric and basis, the stored disclosure
+yes, no pause, the same cost versions), and the reader gate stays closed until that answer loads, then opens with no
+new question. Neither ledger holds a captured trip with money (the 10 old trips are LEGACY_UNSPECIFIED) or an open
+trip, so the money paths were run on these ledgers only with new signals: the first signals of a new day (an offer
+taken, one declined, a trip screen first, a cancellation, each app) book once on the new day, close the old shift at
+its last event and change no earlier day; a synthetic open trip from the old shift became END_UNOBSERVED and kept its
+day's money once.
 
 **Not yet shown by any phone:** a fast whole-km DiDi trip; a Pon Tu Precio card whose button and headline
 disagree; any request during a running trip, taken or declined; a saved frame of Uber's accepted screen; the
@@ -627,3 +648,5 @@ session to audit: debug builds keep only the newest 1,500 frames.
 10. "Borrar datos del teléfono" with a weekly summary in the shade. Success: the summary goes and does not return.
 11. Dark mode, then an offer row on Hoy and "Cómo se calculó". Success: each sheet stands off the dimmed page.
 12. Semana, one week back, then close Kompara from recent apps and open it again. Success: the week in progress.
+    Then one week back, another app for a minute and back (Success: the week chosen), and for 5 minutes or more and
+    back (Success: the week in progress).

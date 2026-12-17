@@ -1089,3 +1089,14 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
   pushes the limit and cost rows below the fold (TD-V4-31 class).
 - **Why deferred:** none shows a wrong amount, and the build was frozen for phone testing.
 - **When to fix:** (1) and (2) in the first round after the S25 run; (3) and (4) if a driver meets them.
+- **Update (2026-12-17, `wip/v5-polish`):** (1) FIXED: back on screen (from another app, tab or day), a week chosen by an
+  arrow or the Monday notice is kept only if it was chosen today and the screen was away less than 5 minutes; otherwise
+  Semana is on the week in progress (`GananciasViewModel.returned`, also on the notice's week page; the times live in
+  the saved state, so a restored process follows the same rule). Cost: reading a past week's day for 5 minutes or more
+  and coming back opens the week in progress. (2) FIXED: `KomparaTextField` takes its fill and resting edge from
+  Kompara's paper tokens (the Material scheme's by day), so inside a night sheet it takes the page colour like the
+  incentives field: 1.24:1 against the sheet (1.00:1 before, its edge 1.08:1). By night the field and a disabled
+  "Guardar" are the same colour, as on the incentives sheet. Found by the update evidence on the saved 0.3.0 and
+  0.2.20 ledgers and FIXED: an offer still pending from an earlier shift was called "Se fue sin tomar" by the next
+  shift's first idle screen of its app (one DiDi offer 13.5 h later on the 0.3.0 ledger; one Uber offer 6.5 days and
+  one DiDi offer 44 h later on the 0.2.20 one); it is now "Sin confirmar". Still open: (3) and (4).
