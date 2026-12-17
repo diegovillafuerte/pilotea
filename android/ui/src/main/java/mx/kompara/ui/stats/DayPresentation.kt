@@ -48,13 +48,17 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val today: LocalDate = money.window.asOf.atZone(money.window.zone).toLocalDate()
     val isToday = date == today
     val rows = DayDetailBuilder.build(date.toString(), PeriodStats.EMPTY, snapshot.shifts, snapshot.offerTrips, snapshot.offers, emptyList()).offers.rows
+    /** B-08: listed offers whose trip started after this day; it counts there, never in this day's money. */
+    private val countedLater = (snapshot.offerTrips - snapshot.trips.toSet()).mapNotNull { it.offerId }.toSet()
+    private fun later(row: OfferRowModel) = row.counts && row.offerId in countedLater
     val title = date.dayTitle(today)
     val label = if (isToday) "Hoy llevas" else "Ganaste"
     val amount: String? = money.tripContribution?.let(Formatters::formatMxnWhole)
     /** Only a day with taken trips opens Cómo se calculó. */
     val calculable = money.trips > 0
     val quietLine: String = when {
-        money.trips == 0 -> if (isToday) "Aún no hay viajes hoy" else if (rows.isEmpty()) "No registramos ofertas este día" else "No tomaste ofertas este día"
+        money.trips == 0 -> if (isToday) "Aún no hay viajes hoy" else if (rows.isEmpty()) "No registramos ofertas este día"
+            else if (rows.any(::later)) "Tu viaje cuenta para el día siguiente" else "No tomaste ofertas este día"
         amount == null -> "${tripsLabel(money.trips)}\nFaltan datos para calcular lo que ${if (isToday) "llevas" else "ganaste"}"
         else -> tripsLabel(money.trips) + (money.hoursOnline.takeIf { it.signum() > 0 }?.let {
             " · " + Formatters.formatDuration(it.multiply(BigDecimal(60)).setScale(0, RoundingMode.HALF_UP).toLong())
@@ -66,7 +70,8 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val calculation get() = periodCalculation(money, if (isToday) "hoy" else title.replaceFirstChar { it.lowercase(spanish) }, label)
 
     fun clock(row: OfferRowModel) = Formatters.formatClock(row.seenAt, money.window.zone)
-    fun detail(row: OfferRowModel) = "${clock(row)} · ${row.outcomeLabel}"
+    fun detail(row: OfferRowModel) = "${clock(row)} · ${outcome(row)}"
+    private fun outcome(row: OfferRowModel) = row.outcomeLabel + if (later(row)) " · cuenta para el día siguiente" else ""
     /** Offers that did not become a counted trip are dimmed. */
     fun dim(row: OfferRowModel) = !row.counts
     private fun raw(row: OfferRowModel) = snapshot.offers.first { it.id == row.offerId }
@@ -119,7 +124,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
             } else km?.let { CalculationRow("Por km, ${basisWord(basis)}", Formatters.formatMxn(value), Formatters.formatKm(it)) }
         }
         val trip = snapshot.offerTrips.firstOrNull { it.offerId == id }
-        return OfferDetailModel(id, row.mark, "${clock(row)} · ${appName(raw.platform)} · ${row.outcomeLabel.replaceFirstChar { it.lowercase(spanish) }}",
+        return OfferDetailModel(id, row.mark, "${clock(row)} · ${appName(raw.platform)} · ${outcome(row).replaceFirstChar { it.lowercase(spanish) }}",
             row.contributionLabel, evaluation?.contribution?.toBigDecimalOrNull()?.takeIf { row.contributionLabel != null }?.let(Formatters::formatMxnWhole),
             rate?.takeIf { why.startsWith(it) }, why,
             suppressed(row)?.let {

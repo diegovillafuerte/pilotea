@@ -132,6 +132,10 @@ class PeriodMoneyRepositoryTest {
             assertFalse(october.dim(october.rows.single()))
             assertEquals(trip, october.offer(offer)!!.cancellableTripId)
             assertEquals(0, october.money.trips)
+            // Review: October's money leaves it out, so its page says where it counts, never "No tomaste ofertas".
+            assertEquals("Tu viaje cuenta para el día siguiente", october.quietLine)
+            assertTrue(october.detail(october.rows.single()).endsWith(" · En curso · cuenta para el día siguiente"))
+            assertTrue(october.offer(offer)!!.title.endsWith(" · en curso · cuenta para el día siguiente"))
             val november = repo.daySnapshot(PeriodWindow(day.plusDays(1), day.plusDays(1), asOf, zone))
             assertEquals(1, november.money.trips)
             assertTrue(november.offers.isEmpty())
