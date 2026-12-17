@@ -38,7 +38,7 @@ class OfferRecorder @Inject constructor(
                 val version = costs.runningVersions().firstOrNull { it.id == saved.costVersionId }
                 val result = engine.evaluate(TripOffer(offer.platform, enriched.fareMxn, enriched.pickupKm,
                     enriched.pickupMin, enriched.tripKm, enriched.tripMin, enriched.paymentBasis),
-                    version?.inputs?.costPerKm, threshold, unit, RateBasis.fromName(saved.rateBasis))
+                    version?.inputs?.costPerKm, threshold, unit, RateBasis.fromName(saved.rateBasis), version?.inputs?.exactCostPerKm)
                 enriched.copy(distanceKm = result.totalKm, durationMin = result.totalMin,
                     verdict = result.verdict.level.name, evaluation = saved.copy(
                         paymentBasis = enriched.paymentBasis, contribution = result.contributionDecimal,
@@ -51,7 +51,8 @@ class OfferRecorder @Inject constructor(
         }
         val saved = settings.settings.first()
         val version = CostSchedule(costs.runningVersions()).runningAt(seenAt)
-        val result = engine.evaluate(offer, version?.inputs?.costPerKm, saved.effectiveThreshold, saved.preferredMetric, saved.rateBasis)
+        val result = engine.evaluate(offer, version?.inputs?.costPerKm, saved.effectiveThreshold, saved.preferredMetric, saved.rateBasis,
+            version?.inputs?.exactCostPerKm)
         val threshold = saved.effectiveThreshold
         val km = saved.preferredMetric == PreferredMetric.IPK
         val row = OfferEntity(seenAt = seenAt, platform = offer.platform.uppercase(), fareMxn = offer.fareMxn,
@@ -66,6 +67,10 @@ class OfferRecorder @Inject constructor(
         val id = offers.insert(row)
         if (id == -1L) requireNotNull(offers.forSession(sessionId)) else row.copy(id = id)
     }
+
+    /** Pon Tu Precio for [row]: its frozen limits, unit and basis, with the exact running cost it was judged with. */
+    suspend fun counterOffers(row: OfferEntity): CounterOffers? =
+        row.counterOffers(costs.runningVersions().firstOrNull { it.id == row.evaluation?.costVersionId }?.inputs?.exactCostPerKm)
 }
 
 /** Rehydrate the frozen evaluation; never run old offers through today's limits or costs. */

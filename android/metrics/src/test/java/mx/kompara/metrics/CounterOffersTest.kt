@@ -19,17 +19,19 @@ import java.math.RoundingMode
  */
 class CounterOffersTest {
     private val engine = NetProfitEngine()
-    private val cost = RunningCostInputs(RunningCostMode.GAS, BigDecimal("0.8"), BigDecimal("24.5"), BigDecimal("12")).costPerKm!!
+    private val inputs = RunningCostInputs(RunningCostMode.GAS, BigDecimal("0.8"), BigDecimal("24.5"), BigDecimal("12"))
+    private val cost = inputs.costPerKm!!
+    private val exact = inputs.exactCostPerKm!!
     private val neto = PlatformThreshold(8.0, 200.0, 6.0, 150.0)
     private val bruto = PlatformThreshold(11.0, 280.0, 9.0, 230.0)
 
     private fun bid(fare: Double, km: Double, minutes: Double) = TripOffer("DIDI", fare, 0.0, 0.0, km, minutes)
     private fun counters(offer: TripOffer, limits: PlatformThreshold, unit: PreferredMetric, basis: RateBasis): Pair<VerdictLevel, CounterOffers?> {
-        val m = engine.evaluate(offer, cost, limits, unit, basis)
+        val m = engine.evaluate(offer, cost, limits, unit, basis, exact)
         val km = unit == PreferredMetric.IPK
         val goal = (if (km) limits.minPerKmMxn else limits.minPerHourMxn).toBigDecimal()
         val minimum = (if (km) limits.redPerKmMxn else limits.redPerHourMxn).toBigDecimal()
-        return m.verdict.level to CounterOffers.of(m, goal, minimum, unit, basis)
+        return m.verdict.level to CounterOffers.of(m, goal, minimum, unit, basis, exact)
     }
 
     @Test fun `neto per km, below the minimum, shows both`() {
@@ -80,14 +82,18 @@ class CounterOffersTest {
             counters(bid(99.0, 10.0, 25.0), PlatformThreshold(11.0, 240.0, 9.0, 228.0), PreferredMetric.IPH, RateBasis.GROSS))
     }
 
-    @Test fun `a counter-offer is a fare the engine itself rates at the limit`() {
-        // $216, 40 km, 62 min, neto per hour against 200 / 100: 100 × 62 / 60 + 113.6667 = 217.00 on paper, but the
-        // engine rates $217 at 99.9999…/h (still red), so the minimum's counter is $218; the goal's 320.33 → 321.
+    /**
+     * B-02: $216, 40 km, 62 min, neto per hour against 200 / 100. The running expense is 341/120 × 40 = 113⅔, so $217 leaves
+     * 103⅓: exactly $100 an hour, on the minimum (yellow), and the minimum's counter is $217; the goal's 320.33 → 321.
+     * This test used to assert red at $217 and a $218 counter: the rounded cost (2.841…667) rated $217 at 99.99…/h.
+     */
+    @Test fun `a counter-offer is a fare the engine itself rates at the limit, exactly on it included`() {
         val offer = bid(216.0, 40.0, 62.0)
         val limits = PlatformThreshold(8.0, 200.0, 6.0, 100.0)
-        assertEquals(VerdictLevel.RED, engine.evaluate(bid(217.0, 40.0, 62.0), cost, limits, PreferredMetric.IPH, RateBasis.NET).verdict.level)
-        assertEquals(VerdictLevel.YELLOW, engine.evaluate(bid(218.0, 40.0, 62.0), cost, limits, PreferredMetric.IPH, RateBasis.NET).verdict.level)
-        assertEquals(VerdictLevel.RED to CounterOffers(218, 321), counters(offer, limits, PreferredMetric.IPH, RateBasis.NET))
+        assertEquals(VerdictLevel.RED, engine.evaluate(offer, cost, limits, PreferredMetric.IPH, RateBasis.NET, exact).verdict.level)
+        assertEquals(VerdictLevel.YELLOW, engine.evaluate(bid(217.0, 40.0, 62.0), cost, limits, PreferredMetric.IPH, RateBasis.NET, exact).verdict.level)
+        assertEquals(VerdictLevel.RED to CounterOffers(217, 321), counters(offer, limits, PreferredMetric.IPH, RateBasis.NET))
+        assertEquals(VerdictLevel.YELLOW to CounterOffers(null, 321), counters(bid(217.0, 40.0, 62.0), limits, PreferredMetric.IPH, RateBasis.NET))
     }
 
     @Test fun `every counter-offer reaches its limit and a peso less does not`() {
@@ -97,7 +103,7 @@ class CounterOffersTest {
         for (fare in listOf(37.0, 90.05, 99.0, 148.0, 216.0, 333.33)) for (km in listOf(1.3, 10.4, 22.9, 40.0))
             for (minutes in listOf(7.0, 22.0, 25.0, 40.0, 62.0, 95.0)) for (limits in kmLimits)
                 for (unit in PreferredMetric.entries) for (basis in RateBasis.entries) {
-                    fun level(at: Double) = engine.evaluate(bid(at, km, minutes), cost, limits, unit, basis).verdict.level
+                    fun level(at: Double) = engine.evaluate(bid(at, km, minutes), cost, limits, unit, basis, exact).verdict.level
                     val (now, found) = counters(bid(fare, km, minutes), limits, unit, basis)
                     val offers = requireNotNull(found)
                     val case = "$fare, $km km, $minutes min, $limits, $unit, $basis"

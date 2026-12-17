@@ -10,6 +10,9 @@ fun Double.decimal(): BigDecimal = BigDecimal.valueOf(this)
 fun BigDecimal.per(divisor: BigDecimal): BigDecimal? =
     if (divisor.signum() <= 0) null else divide(divisor, MONEY_CONTEXT)
 
+/** A cost per km kept exact as [numerator] ÷ [denominator] ([denominator] > 0), never divided out. */
+data class ExactCostPerKm(val numerator: BigDecimal, val denominator: BigDecimal)
+
 enum class RunningCostMode { GAS, ELECTRIC, DIRECT, LEGACY }
 enum class CostConfirmation { TYPICAL, CONFIRMED, LEGACY_CONFIRMED }
 
@@ -35,6 +38,18 @@ data class RunningCostInputs(
                 RunningCostMode.DIRECT -> directPerKm
                 RunningCostMode.LEGACY -> directPerKm?.add(wearPerKm)
             }
+        }
+
+    /**
+     * [costPerKm] without its rounding (B-02): GAS is (price + wear × km per litre) ÷ km per litre, which often has no
+     * finite decimal (24.50 ÷ 12 + 0.80); the other modes are finite decimals over one. A verdict compares its limits
+     * with this, so an offer exactly at a limit is judged at it, not a residue below it.
+     */
+    val exactCostPerKm: ExactCostPerKm?
+        get() {
+            val rounded = costPerKm ?: return null
+            return if (mode == RunningCostMode.GAS) ExactCostPerKm(fuelPricePerLitre!!.add(wearPerKm.multiply(kmPerLitre!!)), kmPerLitre)
+                else ExactCostPerKm(rounded, BigDecimal.ONE)
         }
 
     companion object {
