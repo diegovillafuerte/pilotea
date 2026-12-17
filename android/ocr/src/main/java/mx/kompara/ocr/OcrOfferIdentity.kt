@@ -30,6 +30,21 @@ internal data class OcrOfferIdentity(
     }
 }
 
+/** The readable parts of a card's trip leg, normalized as [OcrOfferIdentity.tripKey] compares them. */
+private data class TripReading(val min: Int?, val km: String?) {
+    /** Any part read by both that differs: each part contradicts on its own. */
+    fun disagreesWith(held: TripReading) = min != null && held.min != null && min != held.min ||
+        km != null && held.km != null && km != held.km
+
+    companion object {
+        fun of(card: OfferCard): TripReading {
+            fun readable(value: Double?) = value?.takeIf { it.isFinite() && it >= 0.0 }
+            return TripReading(readable(card.tripDurationMin)?.roundToInt(),
+                readable(card.tripDistanceKm)?.let { String.format(Locale.US, "%.1f", it) })
+        }
+    }
+}
+
 /**
  * Durable, presence-based session. Numbers and OCR geometry are observations, never IDs.
  * A new offer is a different TRIP leg (main's device-validated key; pickup is corroboration only,
@@ -90,13 +105,20 @@ internal class OcrOfferSessionTracker {
     private var startedAt = 0L
     private var replacementPending = false
     /**
-     * Latched by a self-contradictory frame (0.2.15 round 2): until a frame re-establishes the held
+     * Latched by a self-contradictory frame (0.2.15 round 2) or by a trip leg disagreement two frames read
+     * ([tripDisagreement]): until a frame re-establishes the held
      * identity — its own readable trip leg equals the held one and, on a modern card, its own arithmetic
      * validates it (CONSISTENT or REPAIRED, certain selection) — or a replacement is confirmed or the
      * session ends, every frame of this session publishes without payment. An UNVERIFIABLE frame never
      * clears it: an unread next card would otherwise borrow the held payment.
      */
     private var contradictionLatched = false
+    /**
+     * Review A-01 (round 2): the readable parts of a route-incomplete frame's trip leg that disagreed with the held
+     * trip. Each part can contradict it on its own; the same disagreement on the next frame latches
+     * [contradictionLatched]. One misread frame never does: a correct chip must not flicker.
+     */
+    private var tripDisagreement: TripReading? = null
 
     fun isPresent() = presence.isPresent()
     fun obscuredBy(mask: HostRect?): Boolean {
@@ -114,13 +136,14 @@ internal class OcrOfferSessionTracker {
         votes = emptyMap()
         pendingTrip = null
         pendingVote = null
+        tripDisagreement = null
         if (!presence.isPresent()) return false
         val gone = observedGone || presence.onMiss(cardLike, nowMs)
         if (gone) reset()
         return gone
     }
 
-    fun suspendObservation() { votes = emptyMap(); pendingTrip = null; pendingVote = null }
+    fun suspendObservation() { votes = emptyMap(); pendingTrip = null; pendingVote = null; tripDisagreement = null }
 
     /** A parsed frame without a complete route is card-like, not a parse: the 15 s ceiling still runs. */
     fun parseCeilingExpired(nowMs: Long): Boolean {
@@ -183,6 +206,10 @@ internal class OcrOfferSessionTracker {
                 votes = mapOf("trip" to 1))
         }
         pendingTrip = null
+        // A route-incomplete frame (a withheld distance, an unread pickup) still reads parts of its trip leg.
+        val reading = TripReading.of(card).takeIf { trip == null && extractionCertain && it.disagreesWith(TripReading.of(old)) }
+        if (reading != null && reading == tripDisagreement) contradictionLatched = true
+        tripDisagreement = reading
         val changes = linkedMapOf<String, Any>()
         fun changed(key: String, a: String?, b: String?) {
             if (a != null && b != null && a != b) changes[key] = b
@@ -281,6 +308,7 @@ internal class OcrOfferSessionTracker {
         votes = emptyMap()
         pendingTrip = null
         pendingVote = null
+        tripDisagreement = null
         val old = baseline ?: return Decision(null, Confidence.UNCERTAIN,
             rejection = OcrPublicationRejectionReason.PARSED_CONTRADICTORY)
         previous = card
@@ -352,6 +380,7 @@ internal class OcrOfferSessionTracker {
         startedAt = 0L
         replacementPending = false
         contradictionLatched = false
+        tripDisagreement = null
     }
 
     /** Disappearance or a host boundary: nothing survives. */
