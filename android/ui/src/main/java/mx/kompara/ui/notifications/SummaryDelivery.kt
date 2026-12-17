@@ -7,7 +7,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mx.kompara.data.accounting.PeriodWindow
 import mx.kompara.data.db.dao.OfferDao
+import mx.kompara.data.db.dao.ShiftDao
 import mx.kompara.data.db.dao.TripDao
+import mx.kompara.data.db.entity.ShiftEntity
 import mx.kompara.data.service.DrivingActivity
 import mx.kompara.data.settings.Settings
 import mx.kompara.data.settings.SettingsRepository
@@ -25,12 +27,23 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Raw lifecycle evidence survives switching to navigation and process restart. An observation
- * gap never finishes a trip, and a static foreground host never times out into a safe moment. */
+/** Raw lifecycle evidence survives switching to navigation and process restart, and a static foreground host never
+ * times out into a safe moment. Only evidence live in the current shift defers: a pending offer or an open trip with
+ * no event for the shift's inactivity gap was left by a shift that has ended (DiDi's last offer of a shift stays
+ * pending, TD-065), and holding the summary for it withheld the summary for good. An open trip is live while its
+ * own shift is: the reader's heartbeat moves the shift, not the trip. */
 @Singleton
-class SummarySafety @Inject constructor(private val offers: OfferDao, private val trips: TripDao) {
+class SummarySafety @Inject constructor(
+    private val offers: OfferDao, private val trips: TripDao, private val shifts: ShiftDao, private val clock: AppClock,
+) {
     suspend fun busy(): Boolean = DrivingActivity.mayBeDriving ||
-        offers.latestPending() != null || trips.latestOpen() != null || DrivingActivity.mayBeDriving
+        liveOffer() || liveTrip() || DrivingActivity.mayBeDriving
+
+    private suspend fun liveOffer() = offers.latestPending()?.let { live(it.lastSeenAt) } == true
+    private suspend fun liveTrip() = trips.allOpen().any { trip ->
+        live(maxOf(trip.lastObservedAt, trip.shiftId?.let { shifts.findById(it)?.lastEventAt } ?: trip.lastObservedAt))
+    }
+    private fun live(lastEventAt: Long) = clock.nowMs() - lastEventAt < ShiftEntity.INACTIVITY_GAP_MS
 }
 
 object SummaryCalendar {

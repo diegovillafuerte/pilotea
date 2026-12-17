@@ -36,7 +36,7 @@ class SummaryWorkerTest {
     private lateinit var db: KomparaDatabase
     private val manager get() = context.getSystemService(NotificationManager::class.java)
     private fun delivery() = SummaryDelivery(context, settings, NoticeChannels(context, settings), NoticePoster(context),
-        SummarySafety(db.offerDao(), db.tripDao()), PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()),
+        SummarySafety(db.offerDao(), db.tripDao(), db.shiftDao(), clock), PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()),
             CarCostRepository(db.carCostDao())), clock, zone)
     @Before fun setup() {
         db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
@@ -79,12 +79,14 @@ class SummaryWorkerTest {
         DrivingActivity.foreground("com.google.android.apps.maps")
         val offer = db.offerDao().insert(OfferEntity(seenAt = now, platform = "DIDI", fareMxn = null, distanceKm = null, durationMin = null))
         assertEquals(ListenableWorker.Result.retry(), first.doWork())
-        val tripId = db.tripDao().accept(TripEntity(offerId = offer, startedAt = now, platform = "DIDI", grossMxn = null,
+        db.tripDao().accept(TripEntity(offerId = offer, startedAt = now, platform = "DIDI", grossMxn = null,
             distanceKm = null, durationMin = null, lifecycle = "IN_PROGRESS"))
         assertEquals(ListenableWorker.Result.retry(), first.doWork())
-        now += Duration.ofHours(11).toMillis()
+        now += ShiftEntity.INACTIVITY_GAP_MS - 1
         assertEquals(ListenableWorker.Result.retry(), worker(NoticeKind.DAY, delivery()).doWork())
-        db.tripDao().cancel(tripId, now)
+        // 0.3.1: 30 min without an event ends the shift. The open trip and the pending offer were left by a shift that
+        // has ended (their end went unseen), so they no longer hold the summary back; before, they held it forever.
+        now += Duration.ofHours(11).toMillis()
         assertEquals(ListenableWorker.Result.success(), worker(NoticeKind.DAY, delivery()).doWork())
         assertEquals(NoticeTarget(NoticeKind.DAY, "2026-10-19"), target())
         assertEquals("Tu resumen del 19 oct está listo", shadowOf(manager).allNotifications.single().extras.getString(android.app.Notification.EXTRA_TITLE))
@@ -167,10 +169,32 @@ class SummaryWorkerTest {
         assertFalse(delivery.deliver(NoticeKind.DAY))
         assertEquals(NoticeTarget(NoticeKind.DAY, "2026-10-19"), target())
     }
-    @Test fun `unknown open trip remains unsafe without assuming end from elapsed minutes`() = runTest {
-        db.tripDao().insert(TripEntity(startedAt = now - Duration.ofDays(1).toMillis(), platform = "UBER",
+    /**
+     * An open trip stays unsafe while its shift is live, however long past its advertised minutes, and the reader's
+     * heartbeat on the shift keeps it live. This used to assert that a day-old open trip kept busy() true: that
+     * contradicted 0.3.1's own rule that 30 min without an event ends the shift, and a DiDi trip whose end went
+     * unseen then withheld every summary until the next shift's first signal.
+     */
+    @Test fun `unknown open trip remains unsafe while its shift is live without assuming end from elapsed minutes`() = runTest {
+        val safety = SummarySafety(db.offerDao(), db.tripDao(), db.shiftDao(), clock)
+        val start = now - Duration.ofMinutes(50).toMillis()
+        val shift = db.shiftDao().insert(ShiftEntity(startedAt = start, lastEventAt = now - Duration.ofMinutes(4).toMillis()))
+        db.tripDao().insert(TripEntity(shiftId = shift, startedAt = start, platform = "UBER",
             grossMxn = null, distanceKm = null, durationMin = 1.0, lifecycle = "UNKNOWN"))
-        assertTrue(SummarySafety(db.offerDao(), db.tripDao()).busy())
+        assertTrue(safety.busy())
+        now += Duration.ofMinutes(26).toMillis()
+        assertFalse(safety.busy())
+    }
+    @Test fun `an offer left pending and a trip left open by an earlier shift do not hold back Monday's week summary`() = runTest {
+        settings.setOnboardingCompleted(true); seed("2026-10-12")
+        val sunday = LocalDate.parse("2026-10-18").atTime(23, 10).atZone(zone).toInstant().toEpochMilli()
+        val shift = db.shiftDao().insert(ShiftEntity(startedAt = sunday, lastEventAt = sunday))
+        db.offerDao().insert(OfferEntity(seenAt = sunday, platform = "DIDI", fareMxn = 90.0, distanceKm = 5.0,
+            durationMin = 15.0, shiftId = shift))
+        db.tripDao().insert(TripEntity(shiftId = shift, startedAt = sunday, platform = "DIDI", grossMxn = null,
+            distanceKm = null, durationMin = null, lifecycle = "UNKNOWN"))
+        assertEquals(ListenableWorker.Result.success(), worker(NoticeKind.WEEK, delivery()).doWork())
+        assertEquals(NoticeTarget(NoticeKind.WEEK, "2026-10-12"), target())
     }
 
     private suspend fun imported(platform: String = "UBER", end: String = "2026-10-18", trips: Int = 1) {
