@@ -64,7 +64,7 @@ class GananciasFixture(context: Context) {
     }
 
     fun today(frame: String): TodayMoneySnapshot = when (frame) {
-        "L2", "battery" -> TodayMoneySnapshot(empty(date, afternoon, typical = true), empty(date.minusDays(1), afternoon, typical = true), false)
+        "L2", "battery", "capture" -> TodayMoneySnapshot(empty(date, afternoon, typical = true), empty(date.minusDays(1), afternoon, typical = true), false)
         "L3", "stopped", "empty", "declined" -> {
             val now = if (frame == "empty") at(date.plusDays(1), "7:10") else nextMorning
             TodayMoneySnapshot(empty(date.plusDays(1), now), day(now), true)
@@ -76,12 +76,13 @@ class GananciasFixture(context: Context) {
      * "stopped": the next morning with a stored pause, the screen-capture fallback's own stop (below Android 11).
      * "battery": L2 after "Ahora no" on the battery step, the restriction still on (TD-V4-17).
      * "declined": the next morning after "No acepto", Android's permission still granted (S1).
+     * "capture": L2 after "Ahora no" on the screen-sharing step, on a phone that reads only while sharing it (S7).
      */
     fun readiness(frame: String): ReaderReadiness {
-        val phase = when (frame) { "L2", "battery", "empty" -> ReaderPhase.PREPARED; "L3", "declined" -> ReaderPhase.OFF
+        val phase = when (frame) { "L2", "battery", "empty", "capture" -> ReaderPhase.PREPARED; "L3", "declined" -> ReaderPhase.OFF
             "stopped" -> ReaderPhase.PAUSED; else -> ReaderPhase.WORKING }
         val readerDate = if (frame in setOf("L3", "stopped", "empty", "declined")) date.plusDays(1) else date
-        val proof = when (frame) { "L2", "battery" -> null; "L3", "stopped", "empty", "declined" -> at(date, "20:10").toEpochMilli()
+        val proof = when (frame) { "L2", "battery", "capture" -> null; "L3", "stopped", "empty", "declined" -> at(date, "20:10").toEpochMilli()
             else -> at(date, "14:32").toEpochMilli() }
         val granted = frame != "L3"
         return ReaderReadiness(phase, granted, granted, phase !in setOf(ReaderPhase.OFF, ReaderPhase.PAUSED), frame == "battery",
@@ -92,7 +93,8 @@ class GananciasFixture(context: Context) {
             disclosureAccepted = frame != "declined")
     }
 
-    fun ganancias(frame: String, settings: Settings = Settings.DEFAULT): GananciasUiState = GananciasStats.of(today(frame), readiness(frame), settings)
+    fun ganancias(frame: String, settings: Settings = Settings.DEFAULT): GananciasUiState =
+        GananciasStats.of(today(frame), readiness(frame), settings, needsCaptureConsent = frame == "capture")
 
     /** Hoy (L1), the empty morning, or a past day (L6). */
     fun dayPresentation(frame: String, settings: Settings = Settings.DEFAULT): DayPresentation = when (frame) {

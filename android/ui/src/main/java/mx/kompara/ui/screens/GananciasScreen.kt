@@ -1,5 +1,6 @@
 package mx.kompara.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.ui.R
 import mx.kompara.ui.components.*
 import mx.kompara.ui.notifications.NotificationAsk
@@ -93,6 +95,8 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
         onLimits, onCosts, { HoyHostLinks.openRideApp(context, it) }, { when (state.off?.action) {
             OffAction.SEMAFORO -> onSemaforo()
             OffAction.RESUME -> viewModel.resume()
+            // S7: Android's screen-sharing question, as onboarding's "Continuar" asks it.
+            OffAction.CAPTURE -> runCatching { context.startActivity(Intent(ScreenReaderState.ACTION_START).setPackage(context.packageName)) }
             else -> onRecovery()
         } },
         onBattery, { viewModel.retry(); today.retry() }, { earnings = true }), modifier, message.takeIf { selected == null }, rideApp, showEarnings,

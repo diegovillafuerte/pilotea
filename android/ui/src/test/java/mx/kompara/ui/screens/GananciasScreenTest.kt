@@ -291,8 +291,12 @@ class GananciasScreenTest {
         V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) })
     }
 
-    /** No kit frame: L3 after "No acepto" with Android's permission still granted (S1). Day at 393 dp and night at 320 dp / 2×. */
-    @Test fun `a refused disclosure says why and matches its reviewed baselines`() {
+    /**
+     * No kit frame: L3 after "No acepto" with Android's permission still granted (S1, "declined"), and the first day after
+     * "Ahora no" on the screen-sharing step of a phone that reads only while sharing it (S7, "capture"). Day at 393 dp and
+     * night at 320 dp / 2×.
+     */
+    @Test fun `a refused disclosure and a missing screen share say why and match their reviewed baselines`() {
         var frame by mutableStateOf("declined")
         var dark by mutableStateOf(false)
         var font by mutableFloatStateOf(1f)
@@ -300,18 +304,69 @@ class GananciasScreenTest {
         compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme(darkTheme = dark) {
             Box(Modifier.width(width.dp).height(852.dp)) { key(frame) { GananciasFixtureHost(frame, Modifier.fillMaxSize()) } }
         } } }
-        for (case in listOf(Case("declined", false, 1f, 393), Case("declined", true, 2f, 320))) {
+        for (case in listOf(Case("declined", false, 1f, 393), Case("declined", true, 2f, 320), Case("capture", false, 1f, 393),
+                Case("capture", true, 2f, 320))) {
             compose.runOnIdle { frame = case.frame; dark = case.dark; font = case.font; width = case.width }
             compose.waitForIdle()
             compose.onNodeWithText("Semáforo apagado", substring = true).assertHasNoClickAction()
-            compose.onNodeWithText("Activa el semáforo").assertExists()
-            compose.onNodeWithText("Para leer tus ofertas, acepta lo que hace Kompara.").assertExists()
-            compose.onNodeWithText("Activar el semáforo").assertIsDisplayed()
-            compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed()
+            if (case.frame == "declined") {
+                compose.onNodeWithText("Activa el semáforo").assertExists()
+                compose.onNodeWithText("Para leer tus ofertas, acepta lo que hace Kompara.").assertExists()
+                compose.onNodeWithText("Activar el semáforo").assertIsDisplayed()
+                compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed()
+            } else {
+                compose.onNodeWithText("falta otro permiso", substring = true).assertExists()
+                compose.onNodeWithText("Este teléfono necesita otro permiso").assertExists()
+                compose.onNodeWithText("Continuar").assertIsDisplayed()
+                compose.onNodeWithText("Semáforo preparado", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("Listo. Abre tu app de viajes.").assertDoesNotExist()
+                compose.onNodeWithText("En tu primera oferta verás el semáforo.").assertDoesNotExist()
+            }
             compose.onNodeWithText(GananciasStats.SECONDARY).assertDoesNotExist()
             val name = V4Snapshot.name("ganancias", case.frame, case.dark, case.width, case.font)
             V4Snapshot.assertNothingClipped(compose, name)
             V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+        }
+    }
+
+    /** S7: the live tab's "Continuar" asks Android to share the screen at once, as onboarding's does. */
+    @Test fun `with screen sharing missing Continuar asks Android to share the screen`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val f = fixture
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, mx.kompara.data.db.KomparaDatabase::class.java).allowMainThreadQueries().build()
+        val prefs = mx.kompara.data.settings.SettingsRepository(object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+            override val data = kotlinx.coroutines.flow.MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
+            override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) ->
+                androidx.datastore.preferences.core.Preferences) = transform(data.value).also { data.value = it }
+        })
+        val running = mx.kompara.data.settings.CostProfileRepository(db.costProfileDao())
+        kotlinx.coroutines.runBlocking { running.saveRunningCosts(f.fixture.schedule.running.single().inputs, 0, 0) }
+        val repo = mx.kompara.metrics.PeriodMoneyRepository(db, running, mx.kompara.data.settings.CarCostRepository(db.carCostDao()))
+        val clock = mx.kompara.ui.stats.AppClock { f.afternoon.toEpochMilli() }
+        val snapshots = mx.kompara.ui.stats.TodaySnapshots(clock, repo, f.zone)
+        val reader = mx.kompara.data.service.ReaderReadinessRepository(object : mx.kompara.data.service.ReaderMemoryStore {
+            override fun load() = mx.kompara.data.service.ReaderMemory()
+            override fun save(memory: mx.kompara.data.service.ReaderMemory) = Unit
+        }, java.time.Clock.fixed(f.afternoon, f.zone)).apply { disclosure(true); observeEnvironment(true, false); bound() }
+        val rollup = mx.kompara.metrics.rollup.RollupRecomputer(db, db.offerDao(), db.tripDao(), db.shiftDao(), db.aggregateDao(), running,
+            java.time.Clock.fixed(f.afternoon, f.zone))
+        val vm = mx.kompara.ui.stats.GananciasViewModel(androidx.lifecycle.SavedStateHandle(), mx.kompara.ui.stats.SelectedPeriod(prefs),
+            snapshots, reader, prefs, repo, clock, f.zone)
+        val day = mx.kompara.ui.stats.DayDetailViewModel(androidx.lifecycle.SavedStateHandle(), snapshots, repo, prefs,
+            mx.kompara.metrics.OfferCorrections(db, rollup, f.zone), clock)
+        val store = androidx.lifecycle.ViewModelStore().apply { put("ganancias", vm); put("day", day) }
+        mx.kompara.data.service.ScreenReaderState.setRunning(false); mx.kompara.data.service.ScreenReaderState.setSilentLaneActive(false)
+        mx.kompara.data.service.ScreenReaderState.setSilentLaneFailed(true)
+        try {
+            compose.setContent { KomparaTheme { GananciasScreen({}, {}, {}, {}, {}, {}, viewModel = vm, today = day) } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Continuar").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Continuar").performClick()
+            val started = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
+            assertEquals(mx.kompara.data.service.ScreenReaderState.ACTION_START, started.action)
+            assertEquals(compose.activity.packageName, started.`package`)
+        } finally {
+            mx.kompara.data.service.ScreenReaderState.setSilentLaneFailed(false)
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.DESTROYED); store.clear(); db.close()
         }
     }
 
