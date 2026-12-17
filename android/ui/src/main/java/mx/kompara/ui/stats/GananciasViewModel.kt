@@ -26,7 +26,6 @@ import javax.inject.Inject
 @HiltViewModel
 class GananciasViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
-    private val selectedPeriod: SelectedPeriod,
     private val snapshots: TodaySnapshots,
     private val reader: ReaderReadinessRepository,
     private val settings: SettingsRepository,
@@ -38,19 +37,18 @@ class GananciasViewModel @Inject constructor(
     val period = savedStateHandle.getStateFlow(PERIOD, if (savedStateHandle.get<String>(ARG_WEEK_START) != null) 1 else 0)
     val weekSheet = savedStateHandle.getStateFlow(WEEK_SHEET, false)
     private val initialWeek = SelectedPeriod.resolve(savedStateHandle[ARG_WEEK_START], Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate())
-    init {
-        // Consume a dated route once; later visits keep the shared choice.
-        if (savedStateHandle.get<String>(ARG_WEEK_START) != null && savedStateHandle.get<Boolean>(WEEK_ARG_CONSUMED) != true) {
-            viewModelScope.launch { selectedPeriod.select(initialWeek); savedStateHandle[WEEK_ARG_CONSUMED] = true }
-        }
-    }
+    /**
+     * This visit's week: a dated route's (the Monday notice), then the arrows'; null follows the week in progress. Kept
+     * for the visit only: a stored past week used to open every later visit on a closed week.
+     */
+    private val chosenWeek = savedStateHandle.getStateFlow<String?>(WEEK_CHOICE, savedStateHandle[ARG_WEEK_START])
 
     /** S7: onboarding's screen-sharing condition, so Ganancias never calls a phone with nothing to read with prepared. */
     val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings, captureConsentNeeded) { result, readiness, prefs, capture ->
         result.fold({ GananciasStats.of(it, readiness, prefs, capture) }, { GananciasUiState(HoyMode.ERROR) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GananciasUiState())
 
-    private val weekData: Flow<WeekUiState> = combine(selectedPeriod.week, snapshots.state) { selected, today -> selected to today }
+    private val weekData: Flow<WeekUiState> = combine(chosenWeek, snapshots.state) { selected, today -> selected to today }
         .flatMapLatest { (selected, today) ->
             val window = today.getOrNull()?.today?.money?.window
                 ?: return@flatMapLatest flowOf(WeekUiState(initialWeek, loading = false, error = true))
@@ -73,11 +71,12 @@ class GananciasViewModel @Inject constructor(
     fun notificationsAnswered() { viewModelScope.launch { settings.setNotificationsAsked() } }
 
     fun selectPeriod(index: Int) { savedStateHandle[PERIOD] = index }
-    /** One week back or forward; never past the current week. */
+    /** One week back or forward; never past the current week, which is followed rather than dated. */
     fun step(offset: Long) {
         val state = week.value
         val next = state.weekStart.plusWeeks(offset)
-        if (state.week?.today?.monday()?.let { next > it } != true) viewModelScope.launch { selectedPeriod.select(next) }
+        val current = state.week?.today?.monday()
+        if (current?.let { next > it } != true) savedStateHandle[WEEK_CHOICE] = next.takeIf { it != current }?.toString()
     }
     fun showWeekCalculation(show: Boolean) { savedStateHandle[WEEK_SHEET] = show }
     fun retry() = snapshots.retry()
@@ -88,7 +87,7 @@ class GananciasViewModel @Inject constructor(
         const val ARG_WEEK_START = "weekStart"
         private const val PERIOD = "gananciasPeriod"
         private const val WEEK_SHEET = "weekCalculation"
-        private const val WEEK_ARG_CONSUMED = "weekArgConsumed"
+        private const val WEEK_CHOICE = "weekChoice"
     }
 }
 

@@ -69,7 +69,7 @@ class GananciasViewModelTest {
             day.trips.forEach { db.tripDao().insert(it) }
             day.shifts.forEach { db.shiftDao().insert(it) }
         }
-        fun vm(handle: SavedStateHandle = SavedStateHandle()) = GananciasViewModel(handle, selected, snapshots, reader, prefs, repo, clock, zone)
+        fun vm(handle: SavedStateHandle = SavedStateHandle()) = GananciasViewModel(handle, snapshots, reader, prefs, repo, clock, zone)
             .also { store.put("${id++}", it); jobs += it.viewModelScope.coroutineContext[Job]!! }
         private val jobs = mutableListOf<Job>()
         // Wait for the cleared ViewModels' Room work to finish before @After resets Dispatchers.Main (a concurrent
@@ -229,7 +229,27 @@ class GananciasViewModelTest {
             val routed = h.vm(SavedStateHandle(mapOf(GananciasViewModel.ARG_WEEK_START to "2026-10-14")))
             assertEquals(1, routed.period.value)
             assertEquals(LocalDate.parse("2026-10-12"), routed.awaitWeek { it.start == LocalDate.parse("2026-10-12") }.start)
-            assertEquals("2026-10-12", h.selected.week.first())
+            // The dated route carries its own week; it no longer writes a stored choice that a later visit would open on.
+            assertNull(h.selected.week.first())
+        }
+    }
+
+    /**
+     * The Monday notice opens the finished week; an arrow choice holds for its visit. A later visit to Semana opens on
+     * the week in progress: a stored past week used to open every visit after it, until the driver tapped ›.
+     */
+    @Test fun `a later visit opens Semana on the week in progress after the notice's week or an arrow choice`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val notice = h.vm(SavedStateHandle(mapOf(GananciasViewModel.ARG_WEEK_START to "2026-10-12")))
+            assertEquals("Ganaste", notice.awaitWeek { it.start == LocalDate.parse("2026-10-12") }.label)
+            val visit = h.vm()
+            assertEquals(h.fixture.date, visit.awaitWeek().start)
+            visit.step(-1)
+            assertEquals("Ganaste", visit.awaitWeek { it.start == LocalDate.parse("2026-10-12") }.label)
+            val next = h.vm()
+            val week = next.awaitWeek()
+            assertEquals(h.fixture.date, week.start); assertTrue(week.open)
         }
     }
 

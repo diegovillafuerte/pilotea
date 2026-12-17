@@ -350,7 +350,7 @@ class GananciasScreenTest {
         }, java.time.Clock.fixed(f.afternoon, f.zone)).apply { disclosure(true); observeEnvironment(true, false); bound() }
         val rollup = mx.kompara.metrics.rollup.RollupRecomputer(db, db.offerDao(), db.tripDao(), db.shiftDao(), db.aggregateDao(), running,
             java.time.Clock.fixed(f.afternoon, f.zone))
-        val vm = mx.kompara.ui.stats.GananciasViewModel(androidx.lifecycle.SavedStateHandle(), mx.kompara.ui.stats.SelectedPeriod(prefs),
+        val vm = mx.kompara.ui.stats.GananciasViewModel(androidx.lifecycle.SavedStateHandle(),
             snapshots, reader, prefs, repo, clock, f.zone)
         val day = mx.kompara.ui.stats.DayDetailViewModel(androidx.lifecycle.SavedStateHandle(), snapshots, repo, prefs,
             mx.kompara.metrics.OfferCorrections(db, rollup, f.zone), clock)
