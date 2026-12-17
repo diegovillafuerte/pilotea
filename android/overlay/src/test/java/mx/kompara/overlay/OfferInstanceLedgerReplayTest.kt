@@ -433,6 +433,63 @@ class OfferInstanceLedgerReplayTest {
         assertNull(a.endedAt)
     }
 
+    /** DiDi card B on [didiOffer]'s layout; [trip] null: its trip row is not read (still sliding in, or unreadable). */
+    private fun didiNext(trip: String? = "49 min (6.3 km)") = didiOffer().mapNotNull {
+        when (it.text) {
+            "$79.45" -> it.copy(text = "$147.46")
+            "1 min (0.2 km)" -> it.copy(text = "4 min (0.7 km)")
+            "24 min (2.4 km)" -> trip?.let { row -> it.copy(text = row) }
+            else -> it
+        }
+    }
+
+    // Codex finding 2: a recognised card that never gets a session (its route incomplete or withheld) still hides
+    // which card is taken. The driver declines paid offer A; marker-free waiting frames end its session with A pending.
+    // Card B, which the reader never resolves, is accepted 7.65 s after A: the trip links no offer, never A's fare.
+    @Test fun `accepting a card the reader never resolved does not book the declined offer before it`() {
+        val didi = "com.didiglobal.driver"
+        val waiting = listOf(OcrBlock("Buscando", OcrBounds(120, 2150, 960, 2210)))
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            repeat(4) { frame(waiting, 850 + it * 850L, chip = null, host = didi) }
+            repeat(4) { frame(didiNext(trip = null), 4_250 + it * 850L, chip = null, host = didi) }
+            frame(accepted, 7_650, chip = null, host = didi)
+            frame(accepted, 8_500, chip = null, host = didi)
+        }
+        assertEquals(listOf(79.45), result.offers.all().map { it.fareMxn })
+        assertEquals("UNKNOWN", result.offers.all().single().outcome)
+        val trip = result.trips.all().single()
+        assertNull(trip.offerId)
+        assertNull(trip.grossMxn)
+    }
+
+    // Codex finding 2: trip A's to-pickup marker is read, two slide-in frames hide it, then three frames of card B
+    // whose trip row is not read yet (no session) and B whole at 5.1 s. The screen under B is frozen at its first
+    // recognised frame, when A's marker was read 2.55 s before: declined, A's screen comes back and B is not booked.
+    @Test fun `a card recognised before it publishes keeps the trip screen under it`() {
+        val didi = "com.didiglobal.driver"
+        val toPickup = listOf(OcrBlock("Calle de prueba", OcrBounds(200, 600, 700, 660)),
+            OcrBlock("Llegué por el pasajero", OcrBounds(120, 1995, 960, 2075)))
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            frame(toPickup, 300, host = didi)
+            frame(toPickup, 900, chip = null, host = didi)
+            frame(toPickup, 59_200, chip = null, host = didi)
+            repeat(2) { frame(toPickup.take(1), 60_050 + it * 850L, chip = null, host = didi) }
+            repeat(3) { frame(didiNext(trip = null), 61_750 + it * 850L, host = didi) }
+            repeat(2) { frame(didiNext(), 64_300 + it * 850L, host = didi) }
+            frame(toPickup, 66_000, chip = null, host = didi)
+            frame(toPickup, 66_850, chip = null, host = didi)
+        }
+        assertEquals(listOf(79.45, 147.46), result.offers.all().map { it.fareMxn })
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
+    }
+
     // A-04 review, round 2: trip A's screen, one unread frame, then the driver leaves Uber (capture ends). Minutes
     // later card B is the first frame back; declined, A's screen returns. The time away was not watched, so A's
     // screen is still what was under B: B is not booked.

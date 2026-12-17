@@ -107,7 +107,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
      *   (not the last offer's platform) — a second target app can't mutate the first's ledger.
      * @param timestampMs wall-clock epoch ms, used to stamp the signal (matches `OfferEntity.seenAt`).
      * @param identityUnresolved the pipeline could not tell this card from the next offer (a pending
-     *   replacement or a contradiction); a trip screen after it links no offer (A-02).
+     *   replacement, a contradiction, or a recognised card it never publishes); a trip screen after it links no
+     *   offer until a card re-establishes an identity (A-02).
      * @return a signal to publish, or null when nothing changed (steady phase / same offer session).
      */
     fun onFrame(
@@ -144,7 +145,9 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             // The card hides the screen under it: what was under it stays known until the card leaves.
             screen = tripScreenBeforeOffer; unreadForMs = 0L
             phase = Phase.OFFER
-            if (card == null) return null // garbled frame: hold the session, nothing to emit yet
+            // A garbled frame holds the session, nothing to emit yet. A card the pipeline cannot tell from the next
+            // offer, one it never publishes among them (Codex 2), leaves the held offer no acceptance candidate.
+            if (card == null) { if (identityUnresolved) offerIdentityUnresolved = true; return null }
             // Until a card re-establishes the held identity, the held offer is no acceptance candidate.
             offerIdentityUnresolved = identityUnresolved
             // The pipeline assigns an instance UUID before payment confirmation. A structural

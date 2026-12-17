@@ -317,6 +317,22 @@ class OcrLifecycleClassifierTest {
         assertNull(trip.tripScreenBeforeOffer)
     }
 
+    // Codex finding 2: a recognised card the pipeline never publishes (no session) reaches the classifier as a card on
+    // screen of unresolved identity. It freezes the screen under it at its first frame, and a trip screen after it
+    // links no offer until a resolved card publishes. It emits nothing, so it makes no offer row.
+    @Test fun `a card no frame publishes freezes the screen under it and links no offer`() {
+        val host = "com.ubercab.driver"
+        classifier.onFrame(acceptedScreen, null, false, host, 0)
+        classifier.onFrame("mapa ilegible", null, false, host, 850)
+        (1_700L..5_100L step 850).forEach { assertNull(classifier.onFrame("", null, true, host, it, identityUnresolved = true)) }
+        val doubtful = classifier.onFrame(acceptedScreen, null, false, host, 5_950) as LifecycleSignal.TripStateEntered
+        assertEquals(true, doubtful.tripScreenBeforeOffer)
+        assertTrue(doubtful.offerIdentityUnresolved)
+        assertTrue(classifier.onFrame("", uberCard, true, host, 6_800) is LifecycleSignal.OfferSeen)
+        val resolved = classifier.onFrame(acceptedScreen, null, false, host, 7_650) as LifecycleSignal.TripStateEntered
+        assertEquals(false, resolved.offerIdentityUnresolved)
+    }
+
     // A wall clock that steps back is no watched time, never negative: it cannot stretch a trip screen read past 5 s.
     @Test fun `a wall clock stepping back adds no watched time`() {
         val host = "com.ubercab.driver"
