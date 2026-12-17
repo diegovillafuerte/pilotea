@@ -50,7 +50,7 @@ data class OcrTripMarkers(
         val excluded = excludedMarkers.any { windowText.contains(it, ignoreCase = true) }
         if (excluded) return OcrLifecycleTransition.UNKNOWN
         if (local == OcrLifecycleTransition.UNDERWAY) return local
-        if (CONFIRMED_TRIP_MARKERS.any { windowText.contains(it, ignoreCase = true) }) {
+        if (CONFIRMED_TRIP_MARKERS.any { hasMarker(windowText, it) }) {
             return OcrLifecycleTransition.ACCEPTED
         }
         if (local != OcrLifecycleTransition.UNKNOWN) return local
@@ -63,9 +63,10 @@ data class OcrTripMarkers(
     /**
      * S25 idle home chrome: "Buscando viajes" (2026-06-18); "Buscando solicitud de viaje",
      * "Estás conectado" and the empty Trip Radar pill "Radar de solicitud de viaje 0"
-     * (shot-131226 / shot-131245, 2026-10-30). An offer frame never prints the empty pill.
+     * (shot-131226 / shot-131245, 2026-10-30). An offer frame never prints the empty pill. All of it is online:
+     * offline ("Estás desconectado") is none of it.
      */
-    private fun isConfirmedIdleChrome(text: String): Boolean =
+    fun isConfirmedIdleChrome(text: String): Boolean =
         listOf("Buscando viajes", "Buscando solicitud de viaje", "Estás conectado").any { text.contains(it, ignoreCase = true) } ||
             EMPTY_RADAR_PILL.containsMatchIn(text)
 
@@ -76,7 +77,18 @@ data class OcrTripMarkers(
      */
     fun isTripLike(text: String): Boolean =
         excludedMarkers.none { text.contains(it, ignoreCase = true) } &&
-            tripMarkers.any { text.contains(it, ignoreCase = true) }
+            tripMarkers.any { hasMarker(text, it) }
+
+    /**
+     * Whether [text] carries [marker]. Uber's accepted header "Agenda de viajes" also heads the idle home sheet: all 17
+     * saved S25 frames of it (8 June clusters) show home chrome and none lists a trip, while the accepted screen captured
+     * for B-084 shows the header over its itinerary. So the header counts only with an itinerary line in one OCR block
+     * ("Inicio UberX", "Destino UberX"; a bare "Inicio" is also a separate map/tab label) and never with home-sheet
+     * chrome. A missed acceptance leaves the offer unconfirmed; a home sheet read as one invented a trip.
+     */
+    private fun hasMarker(text: String, marker: String): Boolean = text.contains(marker, ignoreCase = true) &&
+        (!marker.equals(UBER_AGENDA, ignoreCase = true) ||
+            UBER_ITINERARY.containsMatchIn(text) && UBER_HOME_SHEET.none { text.contains(it, ignoreCase = true) })
 
     fun isUnderWay(text: String): Boolean = isTripLike(text) &&
         listOf("Viaje en curso", "Finalizar viaje", "Terminar viaje").any { text.contains(it, ignoreCase = true) }
@@ -91,6 +103,12 @@ data class OcrTripMarkers(
         } || EMPTY_RADAR_PILL.containsMatchIn(text))
 
     companion object {
+        private const val UBER_AGENDA = "Agenda de viajes"
+        /** One OCR block of the accepted screen's itinerary: "Inicio UberX", "Destino UberX" (B-084). */
+        private val UBER_ITINERARY = Regex("""\b(Inicio|Destino)\s+Uber""", RegexOption.IGNORE_CASE)
+        /** Idle home-sheet chrome on 16 of its 17 saved frames, every cluster (S25, June). */
+        private val UBER_HOME_SHEET = listOf("DESCONECTARSE", "Más tarde hoy", "Ver tendencias de ganancias")
+
         /** Trip-screen phrases (es-MX). The first block is confirmed from real captures (B-084). */
         val CONFIRMED_TRIP_MARKERS: List<String> = listOf(
             // DiDi offer-accepted / to-pickup navigation, confirmed on-device 2026-06-15 (B-084).
@@ -98,12 +116,12 @@ data class OcrTripMarkers(
             "Llegué por el pasajero",
             "La grabación iniciará al empezar el viaje",
             "¡Vamos!",
-            // Uber offer-accepted / to-pickup screen, confirmed on-device 2026-06-18 (B-084). The
-            // itinerary header "Agenda de viajes" shows only on the accepted/to-pickup screen — never
-            // on the idle/searching home or an offer card — so it cleanly marks an accepted Uber ride.
-            // (Uber's accepted screen is Uber-specific text the DiDi anchors above never matched, so
-            // accepted Uber rides used to open an orphan bare trip instead of linking the offer.)
-            "Agenda de viajes",
+            // Uber offer-accepted / to-pickup screen, confirmed on-device 2026-06-18 (B-084): the
+            // itinerary header "Agenda de viajes". The idle home sheet shares it, so it counts only
+            // over its itinerary and without home chrome (see hasMarker). (Uber's accepted screen is
+            // Uber-specific text the DiDi anchors above never matched, so accepted Uber rides used to
+            // open an orphan bare trip instead of linking the offer.)
+            UBER_AGENDA,
         )
 
         val DEFAULT_TRIP_MARKERS: List<String> = CONFIRMED_TRIP_MARKERS + listOf(

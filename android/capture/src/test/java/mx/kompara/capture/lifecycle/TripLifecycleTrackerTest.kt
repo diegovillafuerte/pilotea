@@ -662,6 +662,28 @@ class TripLifecycleTrackerTest {
         assertEquals(resume, all[1].startedAt)
         assertNull(all[1].endedAt)
     }
+
+    // Codex finding 5: a shift starts at 9:00 with trip A taken; offer B is pending at 9:20, then a recognised screen
+    // is read for 40 minutes. Its heartbeats keep the shift going, so the offer at 10:00 is in the same shift. A
+    // heartbeat moves only the shift: no trip, offer or pending resolution.
+    @Test
+    fun `shift heartbeats keep a watched shift open and touch nothing else`() = runTest {
+        val offers = FakeOfferDao(); val trips = FakeTripDao(offers); val shifts = FakeShiftDao()
+        val t = tracker(offers, trips, shifts, CountingRollupTrigger())
+        val nine = 9 * 60 * minute
+        t.handle(LifecycleSignal.OfferSeen(uber, nine, card()))
+        t.handle(LifecycleSignal.TripStateEntered(uber, nine + 5_000))
+        t.handle(LifecycleSignal.OfferSeen(uber, nine + 20 * minute, card(150.0)))
+        val tripsBefore = trips.all(); val offersBefore = offers.all()
+        (1..7).forEach { t.handle(LifecycleSignal.ShiftHeartbeat(uber, nine + (20 + it * 5) * minute)) }
+        assertEquals(tripsBefore, trips.all())
+        assertEquals(offersBefore, offers.all())
+        t.handle(LifecycleSignal.OfferSeen(uber, nine + 60 * minute, card(120.0)))
+        val shift = shifts.all().single()
+        assertEquals(nine, shift.startedAt)
+        assertNull(shift.endedAt)
+        assertEquals(nine + 60 * minute, shift.lastEventAt)
+    }
 }
 
 // --- In-memory fakes -------------------------------------------------------------------------

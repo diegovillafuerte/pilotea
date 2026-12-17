@@ -26,6 +26,13 @@ sealed interface LifecycleSignal {
         val card: OfferCard,
     ) : LifecycleSignal
 
+    /**
+     * Codex 5: the host is still being read on a recognised online or active-trip screen, a phase whose repeats emit
+     * nothing else. Throttled by its producer (about every 5 minutes), it only keeps the open shift from ending at
+     * the phase's first read: never a trip, offer or pending resolution, and none while the host is gone or offline.
+     */
+    data class ShiftHeartbeat(override val packageName: String, override val timestampMs: Long) : LifecycleSignal
+
     /** No readable lifecycle evidence. Never synonymous with idle or completion. */
     data class ObservationLost(override val packageName: String, override val timestampMs: Long) : LifecycleSignal
 

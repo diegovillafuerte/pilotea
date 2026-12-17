@@ -23,7 +23,8 @@ data class ShiftEntity(
     /**
      * Epoch millis of the most recent capture event attributed to this shift. Drives the inactivity
      * close heuristic (B-039): a gap of [INACTIVITY_GAP_MS] without events closes the shift, retro-
-     * actively at [lastEventAt]. While the shift is open this advances on every event.
+     * actively at [lastEventAt]. While the shift is open this advances on every event, including the reader's
+     * throttled heartbeat while a recognised online or active-trip screen stays up (Codex 5).
      */
     val lastEventAt: Long = startedAt,
 

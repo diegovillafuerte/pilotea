@@ -61,7 +61,7 @@ class OfferInstanceLedgerReplayTest {
     }
 
     private class Replay {
-        val pipeline = OfferFramePipeline()
+        var pipeline = OfferFramePipeline()
         val offers = ReplayOfferDao()
         val trips = ReplayTripDao(offers)
         val shifts = ReplayShiftDao()
@@ -139,6 +139,29 @@ class OfferInstanceLedgerReplayTest {
         OcrBlock("Destino UberX", OcrBounds(120, 1100, 960, 1180)),
         OcrBlock("Pasajero de prueba", OcrBounds(120, 1200, 960, 1280)),
         OcrBlock("Hoja de ruta", OcrBounds(120, 1400, 960, 1480)),
+    )
+
+    /** The S25 home screen with its sheet collapsed and no idle label read: generic strings at the saved June frames' rounded positions. */
+    private fun s25Home(): List<OcrBlock> = listOf(
+        OcrBlock("Ver tiempo de conducción", OcrBounds(120, 1710, 960, 1750)),
+        OcrBlock("Hoja de ruta", OcrBounds(120, 1900, 960, 1945)),
+    )
+
+    /**
+     * Uber's idle home sheet, which shares the accepted screen's header (17 saved June frames, 8 clusters: all with home
+     * chrome, none listing a trip). [scrolling]: the one frame, mid-scroll, with none of the three home-only strings.
+     */
+    private fun s25HomeSheet(scrolling: Boolean = false): List<OcrBlock> = if (scrolling) listOf(
+        OcrBlock("Agenda de viajes", OcrBounds(120, 263, 960, 330)),
+        OcrBlock("Ver próximas promociones", OcrBounds(120, 934, 960, 973)),
+        OcrBlock("Ver tiempo de conducción", OcrBounds(120, 1162, 960, 1205)),
+        OcrBlock("Hoja de ruta", OcrBounds(120, 1464, 960, 1511)),
+    ) else listOf(
+        OcrBlock("Agenda de viajes", OcrBounds(120, 195, 960, 262)),
+        OcrBlock("Ver próximas promociones", OcrBounds(120, 860, 960, 899)),
+        OcrBlock("Ver tiempo de conducción", OcrBounds(120, 1092, 960, 1131)),
+        OcrBlock("Hoja de ruta", OcrBounds(120, 1387, 960, 1436)),
+        OcrBlock("DESCONECTARSE", OcrBounds(120, 2076, 960, 2113)),
     )
 
     /** 0.2.15: another offer carries its own consistent TOTAL row ($147.46 over 7.0 km or 2.6 km). */
@@ -410,6 +433,63 @@ class OfferInstanceLedgerReplayTest {
         assertNull(a.endedAt)
     }
 
+    /** DiDi card B on [didiOffer]'s layout; [trip] null: its trip row is not read (still sliding in, or unreadable). */
+    private fun didiNext(trip: String? = "49 min (6.3 km)") = didiOffer().mapNotNull {
+        when (it.text) {
+            "$79.45" -> it.copy(text = "$147.46")
+            "1 min (0.2 km)" -> it.copy(text = "4 min (0.7 km)")
+            "24 min (2.4 km)" -> trip?.let { row -> it.copy(text = row) }
+            else -> it
+        }
+    }
+
+    // Codex finding 2: a recognised card that never gets a session (its route incomplete or withheld) still hides
+    // which card is taken. The driver declines paid offer A; marker-free waiting frames end its session with A pending.
+    // Card B, which the reader never resolves, is accepted 7.65 s after A: the trip links no offer, never A's fare.
+    @Test fun `accepting a card the reader never resolved does not book the declined offer before it`() {
+        val didi = "com.didiglobal.driver"
+        val waiting = listOf(OcrBlock("Buscando", OcrBounds(120, 2150, 960, 2210)))
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            repeat(4) { frame(waiting, 850 + it * 850L, chip = null, host = didi) }
+            repeat(4) { frame(didiNext(trip = null), 4_250 + it * 850L, chip = null, host = didi) }
+            frame(accepted, 7_650, chip = null, host = didi)
+            frame(accepted, 8_500, chip = null, host = didi)
+        }
+        assertEquals(listOf(79.45), result.offers.all().map { it.fareMxn })
+        assertEquals("UNKNOWN", result.offers.all().single().outcome)
+        val trip = result.trips.all().single()
+        assertNull(trip.offerId)
+        assertNull(trip.grossMxn)
+    }
+
+    // Codex finding 2: trip A's to-pickup marker is read, two slide-in frames hide it, then three frames of card B
+    // whose trip row is not read yet (no session) and B whole at 5.1 s. The screen under B is frozen at its first
+    // recognised frame, when A's marker was read 2.55 s before: declined, A's screen comes back and B is not booked.
+    @Test fun `a card recognised before it publishes keeps the trip screen under it`() {
+        val didi = "com.didiglobal.driver"
+        val toPickup = listOf(OcrBlock("Calle de prueba", OcrBounds(200, 600, 700, 660)),
+            OcrBlock("Llegué por el pasajero", OcrBounds(120, 1995, 960, 2075)))
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            frame(toPickup, 300, host = didi)
+            frame(toPickup, 900, chip = null, host = didi)
+            frame(toPickup, 59_200, chip = null, host = didi)
+            repeat(2) { frame(toPickup.take(1), 60_050 + it * 850L, chip = null, host = didi) }
+            repeat(3) { frame(didiNext(trip = null), 61_750 + it * 850L, host = didi) }
+            repeat(2) { frame(didiNext(), 64_300 + it * 850L, host = didi) }
+            frame(toPickup, 66_000, chip = null, host = didi)
+            frame(toPickup, 66_850, chip = null, host = didi)
+        }
+        assertEquals(listOf(79.45, 147.46), result.offers.all().map { it.fareMxn })
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
+    }
+
     // A-04 review, round 2: trip A's screen, one unread frame, then the driver leaves Uber (capture ends). Minutes
     // later card B is the first frame back; declined, A's screen returns. The time away was not watched, so A's
     // screen is still what was under B: B is not booked.
@@ -429,6 +509,99 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(result.offers.all().first().id, a.offerId)
         assertEquals(79.45, a.grossMxn!!, 0.001)
         assertNull(a.endedAt)
+    }
+
+    // The reader restarts mid-trip (the lane builds a new pipeline) on a screen no marker reads, and watches it for more
+    // than 5 s at its ~0.85 s captures. Nothing was read since the restart, so what is under card B stays unknown:
+    // declined, A's screen comes back, B is not booked and A stays open with its money.
+    @Test fun `a card after a reader restart mid-trip is not booked over the open trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            pipeline = OfferFramePipeline()
+            repeat(8) { frame(listOf(OcrBlock("Hoja de ruta", OcrBounds(120, 1400, 960, 1480))), 120_000 + it * 850L, chip = null) }
+            repeat(3) { frame(nextOffer(changedLegs = true), 126_800 + it * 850L) }
+            frame(s25AcceptedScreen(), 129_350)
+            frame(s25AcceptedScreen(), 130_200, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
+        assertNull(a.endedAt)
+    }
+
+    // The card leaves onto the home screen (its idle label unread) and the driver opens the home sheet, whose header
+    // is the accepted screen's. The offer is not taken: no trip, the offer stays unconfirmed. The real accepted screen
+    // after the same frames (the header over its itinerary) still books it.
+    @Test fun `an offer that leaves before the driver opens the home sheet is not booked`() {
+        for (sheet in listOf(s25HomeSheet(), s25HomeSheet(scrolling = true))) {
+            val result = replay {
+                frame(fixture(), 0)
+                frame(s25Home(), 850, chip = null)
+                frame(sheet, 1_700, chip = null)
+                frame(sheet, 2_550, chip = null)
+            }
+            assertTrue(result.trips.all().isEmpty())
+            assertEquals(listOf("PENDING"), result.offers.all().map { it.outcome })
+            assertTrue(result.signals.none { it is LifecycleSignal.TripStateEntered })
+        }
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25Home(), 850, chip = null)
+            frame(s25AcceptedScreen(), 1_700, chip = null)
+            frame(s25AcceptedScreen(), 2_550, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED"), result.offers.all().map { it.outcome })
+        val trip = result.trips.all().single()
+        assertEquals(result.offers.all().single().id, trip.offerId)
+        assertEquals(79.45, trip.grossMxn!!, 0.001)
+    }
+
+    // Nor does the home sheet end or alter an open trip. Trip A's end went unseen; the home screen is watched more than
+    // 5 s, card B leaves onto it and the driver opens the sheet: B is not booked and A is untouched.
+    @Test fun `the home sheet neither books a card nor ends the open trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            val a = trips.all().single()
+            repeat(8) { frame(s25Home(), 53_000 + it * 850L, chip = null) }
+            repeat(3) { frame(nextOffer(changedLegs = true), 60_000 + it * 850L) }
+            frame(s25Home(), 62_550, chip = null)
+            frame(s25HomeSheet(), 63_400, chip = null)
+            frame(s25HomeSheet(), 64_250, chip = null)
+            assertEquals(a, trips.all().single())
+        }
+        assertEquals(listOf("ACCEPTED", "PENDING"), result.offers.all().map { it.outcome })
+    }
+
+    // Codex finding 5: the driver waits 35 minutes on Uber's recognised searching screen, read every ~0.85 s, then gets
+    // an offer. A repeated phase emits nothing, so the shift used to stop at the first idle read and the offer opened a
+    // new shift, dropping the wait. The wait stays in the shift. An offline screen or another app in front adds none.
+    @Test fun `waiting on the recognised searching screen stays in the shift`() {
+        val minute = 60_000L
+        val searching = listOf(OcrBlock("Buscando viajes", OcrBounds(240, 1940, 840, 2030)))
+        val waited = replay {
+            (0L until 35 * minute step 850).forEach { frame(searching, it, chip = null) }
+            frame(fixture(), 35 * minute)
+        }
+        val shift = waited.shifts.all().single()
+        assertNull(shift.endedAt)
+        assertEquals(35 * minute, shift.lastEventAt - shift.startedAt)
+
+        val offline = listOf(OcrBlock("Estás desconectado", OcrBounds(240, 1940, 840, 2030)))
+        val stopped = replay {
+            (0L until 10 * minute step 850).forEach { frame(searching, it, chip = null) }
+            (10 * minute until 25 * minute step 850).forEach { frame(offline, it, chip = null) }
+            (25 * minute until 40 * minute step 850).forEach { frame(searching, it, chip = null, host = null) }
+        }
+        assertTrue("Offline or away adds no shift time", stopped.shifts.all().single().let { it.lastEventAt - it.startedAt } <= 10 * minute)
+        assertTrue(stopped.trips.all().isEmpty())
+        assertTrue(stopped.offers.all().isEmpty())
     }
 
     @Test fun `documented cancellation above card retires pending without a phantom trip or inherited offer`() {

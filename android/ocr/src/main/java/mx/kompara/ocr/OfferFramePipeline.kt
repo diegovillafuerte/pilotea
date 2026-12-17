@@ -369,7 +369,7 @@ class OfferFramePipeline(
         }
         // WP-AD: a card on screen that no frame publishes, with no session, gets the grey unread notice when
         // [UnreadCardNotice] says so. A notice, never an offer: its card carries placement only, it mints no
-        // session, payment or row, and this frame still reaches neither the lifecycle classifier nor the ledger.
+        // session, payment or row; the lifecycle classifier sees this frame only as a card on screen (Codex 2).
         if (shownCard != null || parsed != null && decision == null) {
             // A publication takes the window over in place under its own key. A host the reader may no longer read
             // gets the hide too (round 4): a stale token can leave the overlay's own readiness gate unchanged.
@@ -436,14 +436,17 @@ class OfferFramePipeline(
         if (signature && (shownCard == null || shownCard.fare == null)) {
             readiness?.failedOffer(hostPackage, token)
         }
-        if (!ownUi && !(signature && shownCard == null && !sessions.isPresent()) &&
-            readiness?.canRead(hostPackage, token) != false) {
+        if (!ownUi && readiness?.canRead(hostPackage, token) != false) {
             // sessions.isPresent() is the DEBOUNCED "card on screen" state (held through garble),
             // so the offer session doesn't split on a single OCR dropout — same policy as the chip.
             // Both consumers receive the same stabilized card and immutable session identity.
+            // Codex 2: a recognised card no frame publishes (no session: its route incomplete or withheld) is still a
+            // card on screen. It freezes the screen under it and leaves the earlier offer no acceptance candidate.
+            val unpublished = signature && shownCard == null && !sessions.isPresent()
             lifecycleClassifier.onFrame("", shownCard, signature || sessions.isPresent(), hostPackage, capturedAtMs,
                 observedIdle = observedAbsent, transition = transition,
-                identityUnresolved = decision?.identityUnresolved == true || contradicts)
+                identityUnresolved = unpublished || decision?.identityUnresolved == true || contradicts,
+                online = markers.isConfirmedIdleChrome(joined))
                 ?.let { OcrLifecycleBus.tryEmit(it) }
         }
 

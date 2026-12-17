@@ -10,8 +10,8 @@ import mx.kompara.parsers.model.OfferCard
  *
  * OCR runs ~3×/s, so this emits only on a phase change, a new offer session or newly read fields.
  * The tracker's idle/trip handlers and shift heartbeat would otherwise be hammered with a DB write every frame.
- * Transitions are enough — the 30-min shift inactivity gap means a single idle signal keeps a shift
- * alive across normal between-offer waits.
+ * A transition keeps a shift alive across normal between-offer waits (the 30-min inactivity gap); a recognised
+ * online or trip screen read on for longer sends a shift-only heartbeat every 5 minutes (Codex 5).
  *
  * Phases:
  *  - **OFFER** — an offer card is on screen, per the caller's **debounced** [offerPresent] flag
@@ -61,6 +61,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     private var unreadForMs = 0L
     /** The last frame folded in; null at start and after observation was lost. */
     private var lastFrameAt: Long? = null
+    /** Codex 5: when this host's last phase signal or shift heartbeat went out. */
+    private var lastSignalAt: Long? = null
 
     /**
      * Reset to the initial phase. Called when capture restarts (re-consent) so a stale OFFER phase
@@ -75,6 +77,7 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         offerIdentityUnresolved = false
         tripScreenBeforeOffer = null
         screen = null; unreadForMs = 0L; lastFrameAt = null
+        lastSignalAt = null
     }
 
     /**
@@ -107,8 +110,11 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
      *   (not the last offer's platform) — a second target app can't mutate the first's ledger.
      * @param timestampMs wall-clock epoch ms, used to stamp the signal (matches `OfferEntity.seenAt`).
      * @param identityUnresolved the pipeline could not tell this card from the next offer (a pending
-     *   replacement or a contradiction); a trip screen after it links no offer (A-02).
-     * @return a signal to publish, or null when nothing changed (steady phase / same offer session).
+     *   replacement, a contradiction, or a recognised card it never publishes); a trip screen after it links no
+     *   offer until a card re-establishes an identity (A-02).
+     * @param online the frame shows confirmed online idle chrome ([OcrTripMarkers.isConfirmedIdleChrome]).
+     * @return a signal to publish, or null when nothing changed (steady phase / same offer session), except a
+     *   throttled [LifecycleSignal.ShiftHeartbeat] while a recognised online or trip screen keeps being read.
      */
     fun onFrame(
         joinedText: String,
@@ -119,6 +125,7 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         observedIdle: Boolean = false,
         transition: OcrLifecycleTransition = markers.transition(joinedText),
         identityUnresolved: Boolean = false,
+        online: Boolean = markers.isConfirmedIdleChrome(joinedText),
     ): LifecycleSignal? {
         val hostChanged = lastHost != hostPackage
         if (hostChanged) {
@@ -126,8 +133,9 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             tripScreenBeforeOffer = null; screen = null; unreadForMs = 0L; lastFrameAt = null
         }
         lastHost = hostPackage
-        // A-04 review: a gap with no frames (a frozen reader, another app, Kompara's own screen) is not watched time.
-        lastFrameAt?.let { timestampMs - it }?.takeIf { it <= SCREEN_SPAN_MS }?.let { unreadForMs += it }
+        // A-04 review: a gap with no frames (a frozen reader, another app, Kompara's own screen) is not watched time,
+        // nor is a wall clock stepping back.
+        lastFrameAt?.let { timestampMs - it }?.takeIf { it in 0..SCREEN_SPAN_MS }?.let { unreadForMs += it }
         lastFrameAt = timestampMs
         // OFFER phase: an offer card is on screen (debounced), parsed this frame or not.
         if (offerPresent) {
@@ -135,13 +143,17 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             if (entering) {
                 offerEmitted = false // a fresh offer session begins
                 // A trip screen already up before the card comes back alike whether it is taken or not. The card
-                // slides up over the bottom markers, so the captures just before it may read nothing.
-                tripScreenBeforeOffer = if (unreadForMs > SCREEN_SPAN_MS) false else screen // watched a while: not one
+                // slides up over the bottom markers, so the captures just before it may read nothing. A screen read and
+                // then watched a while without a marker is not one; a screen never read (a reader restarted mid-trip)
+                // stays unknown however long it is watched.
+                tripScreenBeforeOffer = screen?.let { if (unreadForMs > SCREEN_SPAN_MS) false else it }
             }
             // The card hides the screen under it: what was under it stays known until the card leaves.
             screen = tripScreenBeforeOffer; unreadForMs = 0L
             phase = Phase.OFFER
-            if (card == null) return null // garbled frame: hold the session, nothing to emit yet
+            // A garbled frame holds the session, nothing to emit yet. A card the pipeline cannot tell from the next
+            // offer, one it never publishes among them (Codex 2), leaves the held offer no acceptance candidate.
+            if (card == null) { if (identityUnresolved) offerIdentityUnresolved = true; return null }
             // Until a card re-establishes the held identity, the held offer is no acceptance candidate.
             offerIdentityUnresolved = identityUnresolved
             // The pipeline assigns an instance UUID before payment confirmation. A structural
@@ -176,8 +188,16 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             Phase.IDLE, Phase.CANCELLED -> { screen = false; unreadForMs = 0L }
             else -> Unit
         }
-        if (next == phase) return null
+        if (next == phase) {
+            // Codex 5: a repeated phase emits nothing, so a recognised online or trip screen read on and on beats the
+            // shift every SHIFT_HEARTBEAT_MS. Offline, unread and offer screens never do; no frames, no beats.
+            val working = next == Phase.TRIP || next == Phase.ACCEPTED || next == Phase.IDLE && online
+            if (!working || lastSignalAt?.let { timestampMs - it in 0 until SHIFT_HEARTBEAT_MS } == true) return null
+            lastSignalAt = timestampMs
+            return LifecycleSignal.ShiftHeartbeat(hostPackage, timestampMs)
+        }
         phase = next
+        lastSignalAt = timestampMs
         return when (next) {
             Phase.TRIP -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs, inProgress = true,
                 offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
@@ -197,6 +217,12 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
          * 66 June card entries that came within 20 s of a marker.
          */
         const val SCREEN_SPAN_MS = 5_000L
+
+        /**
+         * Codex 5: how often a recognised online or trip screen read on and on touches the shift. A sixth of the
+         * shift's 30-minute inactivity gap: a few writes an hour, and a shift ends at most 5 minutes before its last read.
+         */
+        const val SHIFT_HEARTBEAT_MS = 5 * 60_000L
     }
 }
 

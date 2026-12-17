@@ -372,7 +372,8 @@ class ClearLifecycleBoundaryReplayTest {
         val result = replay {
             frame(fixture(), 0)
             val offered = offers.all().single()
-            frame(listOf(OcrBlock("Agenda de viajes", OcrBounds(100, 1800, 900, 1900))), 900)
+            frame(listOf(OcrBlock("Agenda de viajes", OcrBounds(100, 1800, 900, 1900)),
+                OcrBlock("Inicio UberX", OcrBounds(100, 1920, 900, 2000))), 900)
             assertEquals("A positively observed accepted UI is not OCR dropout", 1, trips.all().size)
             assertEquals(offered.id, trips.all().single().offerId)
             assertEquals(79.45, trips.all().single().grossMxn!!, 0.001)

@@ -27,6 +27,9 @@ class OwnedLifecycleEvidenceTest {
     private val display = HostRect(0, 0, 1080, 2340)
     private val chip = ScreenRect(325, 242, 1040, 572)
     private val header = block("Agenda de viajes", 140, 220)
+    /** Uber's accepted screen is the header over its itinerary (the header alone is also the home sheet's); the
+     * itinerary line is modeled below the former card: above a live card the Uber parser reads "UberX" as its product. */
+    private val acceptedScreen = listOf(header, block("Inicio UberX", 2150, 2230))
 
     private fun fixture(): List<OcrBlock> {
         val json = JSONArray(javaClass.getResource("/uber_priority_s25_2026_10_29.json")!!.readText())
@@ -72,8 +75,8 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `owned accepted header above former card retires offer exactly once`() {
         val result = replay {
             frame(fixture())
-            frame(listOf(header))
-            frame(listOf(header), mask = null)
+            frame(acceptedScreen)
+            frame(acceptedScreen, mask = null)
         }
         assertEquals(1, result.signals.filterIsInstance<LifecycleSignal.TripStateEntered>().size)
         assertEquals(1, result.events.filterIsInstance<OfferEvent.NoCard>()
@@ -113,7 +116,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `confirmed acceptance cannot inherit uncalibrated underway words from the window`() {
         val result = replay {
             frame(fixture())
-            frame(listOf(header, block("Finalizar viaje", 30, 100)))
+            frame(acceptedScreen + block("Finalizar viaje", 30, 100))
         }
         val accepted = result.signals.filterIsInstance<LifecycleSignal.TripStateEntered>().single()
         assertFalse(accepted.inProgress)
@@ -122,7 +125,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `after acceptance best guesses remain restricted to the former card region`() {
         val result = replay {
             frame(fixture())
-            frame(listOf(header))
+            frame(acceptedScreen)
             frame(listOf(block("Viaje en curso", 30, 100)), mask = null)
             assertEquals(1, signals.filterIsInstance<LifecycleSignal.TripStateEntered>().size)
             frame(listOf(block("Viaje en curso", 1900, 2000)), mask = null)
@@ -134,7 +137,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `terminal idle expires the retained accepted card region`() {
         val result = replay {
             frame(fixture())
-            frame(listOf(header))
+            frame(acceptedScreen)
             frame(listOf(block("Buscando viajes", 1900, 2000)), mask = null)
             frame(listOf(block("Viaje en curso", 1900, 2000)), mask = null)
         }
@@ -145,9 +148,9 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `accepted header cannot override later in-region progression or cancellation`() {
         val result = replay {
             frame(fixture())
-            frame(listOf(header))
-            frame(listOf(header, block("Viaje en curso", 1900, 2000)), mask = null)
-            frame(listOf(header, block("Viaje cancelado", 1900, 2000)), mask = null)
+            frame(acceptedScreen)
+            frame(acceptedScreen + block("Viaje en curso", 1900, 2000), mask = null)
+            frame(acceptedScreen + block("Viaje cancelado", 1900, 2000), mask = null)
         }
         assertEquals(listOf(false, true), result.signals.filterIsInstance<LifecycleSignal.TripStateEntered>()
             .map { it.inProgress })
@@ -157,7 +160,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `accepted header outside selected host window cannot retire offer`() {
         replay {
             frame(fixture())
-            frame(listOf(header), window = HostRect(0, 605, 1080, 2340))
+            frame(acceptedScreen, window = HostRect(0, 605, 1080, 2340))
             frame(fixture())
             assertEquals(2, parsed.size)
             assertHeld()
@@ -167,7 +170,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `accepted header in a foreign covering window cannot retire offer`() {
         replay {
             frame(fixture())
-            frame(listOf(header), excluded = listOf(HostRect(0, 0, 1080, 240)))
+            frame(acceptedScreen, excluded = listOf(HostRect(0, 0, 1080, 240)))
             frame(fixture())
             assertEquals(2, parsed.size)
             assertHeld()
@@ -177,7 +180,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `accepted header masked by own chip cannot retire offer`() {
         replay {
             frame(fixture())
-            frame(listOf(OcrBlock("Agenda de viajes", OcrBounds(350, 300, 900, 380))))
+            frame(listOf(OcrBlock("Agenda de viajes", OcrBounds(350, 300, 900, 380)), block("Inicio UberX", 2150, 2230)))
             frame(fixture())
             assertEquals(2, parsed.size)
             assertHeld()
@@ -187,7 +190,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `surviving offer signature vetoes accepted header elsewhere in window`() {
         replay {
             frame(fixture())
-            frame(fixture() + header)
+            frame(fixture() + acceptedScreen)
             frame(fixture())
             assertEquals(3, parsed.size)
             assertHeld()
@@ -223,7 +226,7 @@ class OwnedLifecycleEvidenceTest {
     @Test fun `Uber cancel confirmation does not end an already accepted trip`() {
         replay {
             frame(fixture())
-            frame(listOf(block("Agenda de viajes", 700, 780)))
+            frame(listOf(block("Agenda de viajes", 700, 780), block("Inicio UberX", 800, 880)))
             frame(listOf(block("Acepté el viaje por error | ¿Quieres cancelar este viaje?", 140, 220),
                 block("CANCELAR VIAJE | CONTINUAR CON EL VIAJE", 1900, 2000)))
             assertEquals(1, signals.filterIsInstance<LifecycleSignal.TripStateEntered>().size)
