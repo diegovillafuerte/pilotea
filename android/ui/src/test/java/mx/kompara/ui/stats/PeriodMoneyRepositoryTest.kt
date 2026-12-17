@@ -193,7 +193,7 @@ class PeriodMoneyRepositoryTest {
             // The next morning, Hoy's line about yesterday says the same.
             val morning = day.plusDays(1).atTime(9, 0).atZone(zone).toInstant()
             val reader = mx.kompara.data.service.ReaderReadiness(mx.kompara.data.service.ReaderPhase.WORKING, true, true, true, false,
-                emptyMap(), null, day.plusDays(1), 0)
+                emptyMap(), null, day.plusDays(1), 0, disclosureAccepted = true)
             assertEquals("Ayer, lunes 19 oct, ganaste $114. Falta la tarifa de 1 viaje.",
                 GananciasStats.of(repo.observeToday(morning, zone).first(), reader, settings).yesterday!!.text)
         } finally { db.close() }
