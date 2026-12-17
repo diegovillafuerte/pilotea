@@ -263,6 +263,20 @@ class OcrLifecycleClassifierTest {
         assertNull((frame(text = "Viaje aceptado", host = didi, t = 10) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
     }
 
+    // Codex 3, finding 1: the screen under a card travels with the time it was last read, across a suspension, so the
+    // tracker can tell a screen read before the current shift began.
+    @Test fun `the screen under a card carries the time it was last read`() {
+        val host = "com.ubercab.driver"
+        val c = OcrLifecycleClassifier()
+        c.onFrame(acceptedScreen, null, false, host, 1_000)
+        c.onFrame(acceptedScreen, null, false, host, 1_850)
+        c.onObservationLost(2_000)
+        c.onFrame("", uberCard, true, host, 2_000_000)
+        val trip = c.onFrame(acceptedScreen, null, false, host, 2_000_850) as LifecycleSignal.TripStateEntered
+        assertEquals(true, trip.tripScreenBeforeOffer)
+        assertEquals(1_850L, trip.tripScreenReadAt)
+    }
+
     // A-04 review, round 2: what was under a card, at the silent lane's ~0.85 s captures. A trip screen read in the
     // last 5 watched seconds is still there (the card's slide-in hides the bottom markers for a capture or two).
     // A screen watched longer without a trip marker is not one (A's end went unseen: DiDi's waiting screen). Time

@@ -47,7 +47,8 @@ sealed interface LifecycleSignal {
      * seconds before it, through the unread captures of its slide-in (true); another screen, or one watched longer
      * without a trip marker (false); nothing read since the reader started (null). Time without frames is not
      * watched. A trip screen that was already up comes back the same way whether the card was taken, declined or
-     * left to time out.
+     * left to time out. [tripScreenReadAt]: when that screen was last read from a marker (null: not known); evidence
+     * read before the current shift began says nothing of a card in it (Codex 3, finding 1).
      */
     data class TripStateEntered(
         override val packageName: String,
@@ -55,6 +56,7 @@ sealed interface LifecycleSignal {
         val inProgress: Boolean = false,
         val offerIdentityUnresolved: Boolean = false,
         val tripScreenBeforeOffer: Boolean? = null,
+        val tripScreenReadAt: Long? = null,
     ) : LifecycleSignal
 
     /**

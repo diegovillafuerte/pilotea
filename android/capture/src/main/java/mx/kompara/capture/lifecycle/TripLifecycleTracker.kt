@@ -50,7 +50,8 @@ class TripLifecycleTracker @Inject constructor(
     suspend fun handle(signal: LifecycleSignal) = mutex.withLock {
         val platform = PackagePlatform.of(signal.packageName).name
         val now = signal.timestampMs
-        val shiftId = ensureShift(now)
+        val shift = ensureShift(now)
+        val shiftId: Long? = shift.id
         when (signal) {
             is LifecycleSignal.OfferSeen -> {
                 val card = signal.card
@@ -72,9 +73,10 @@ class TripLifecycleTracker @Inject constructor(
                 // A trip screen already up before the card comes back the same way whether the card was taken,
                 // declined or let go; so may an open trip's screen when none was seen before the card (the reader
                 // had just started). The card is then not known taken: it links nothing and the open trip goes on.
-                // Only an open trip's screen can be under the card: with none open (an earlier shift's were retired when
-                // this one began), a trip screen the reader read before the break says nothing of it (Codex 3, finding 1).
-                val unconfirmed = fresh?.takeIf { open != null && signal.tripScreenBeforeOffer != false }
+                // A screen read before this shift began says nothing of the card (Codex 3, finding 1): the shift's
+                // start retired every trip open then, so the card is judged as after a restart.
+                val screenBefore = signal.tripScreenBeforeOffer?.takeIf { signal.tripScreenReadAt?.let { it >= shift.startedAt } != false }
+                val unconfirmed = fresh?.takeIf { screenBefore ?: (open != null) }
                 if (open != null && (fresh == null || unconfirmed != null)) {
                     unconfirmed?.let { offerDao.resolvePending(it.id, OfferOutcome.UNKNOWN.name, now) }
                     if (now >= open.lastObservedAt) tripDao.update(open.copy(lastObservedAt = now,
@@ -141,13 +143,13 @@ class TripLifecycleTracker @Inject constructor(
      * this process meets a shift, whoever began it: an older build began shifts and left other apps' trips open
      * (Codex 3, finding 2). After it, every open trip is this shift's.
      */
-    private suspend fun ensureShift(now: Long): Long? {
+    private suspend fun ensureShift(now: Long): ShiftEntity {
         val shift = currentShift(now)
         if (shift.id != reconciledShiftId) {
             if (tripDao.endOpenBefore(shift.id, shift.startedAt)) rollupTrigger.requestRollup()
             reconciledShiftId = shift.id
         }
-        return shift.id
+        return shift
     }
 
     private suspend fun currentShift(now: Long): ShiftEntity {

@@ -51,6 +51,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     private var offerIdentityUnresolved = false
     /** A-04 review: what was under the current card (see [LifecycleSignal.TripStateEntered.tripScreenBeforeOffer]). */
     private var tripScreenBeforeOffer: Boolean? = null
+    /** When the screen under the current card was last read from a marker ([LifecycleSignal.TripStateEntered.tripScreenReadAt]). */
+    private var tripScreenReadAt: Long? = null
     /**
      * A-04 review, round 2: the screen under the reader as last read: a trip screen (true), another screen (false)
      * or none yet (null), and how long it has been watched since without a marker. Only watched time counts: a
@@ -59,6 +61,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
      */
     private var screen: Boolean? = null
     private var unreadForMs = 0L
+    /** When [screen] was last read from a marker; kept across a suspension with the screen itself. */
+    private var screenReadAt: Long? = null
     /** The last frame folded in; null at start and after observation was lost. */
     private var lastFrameAt: Long? = null
     /** Codex 5: when this host's last phase signal or shift heartbeat went out. */
@@ -75,14 +79,15 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         sessionOfferKey = null
         lastHost = null
         offerIdentityUnresolved = false
-        tripScreenBeforeOffer = null
-        screen = null; unreadForMs = 0L; lastFrameAt = null
+        tripScreenBeforeOffer = null; tripScreenReadAt = null
+        screen = null; unreadForMs = 0L; screenReadAt = null; lastFrameAt = null
         lastSignalAt = null
     }
 
     /**
      * Suspension retains deduplication and emitted fields for this host's unchanged card, and the screen last
-     * read: the time until observation resumes was not watched (A-04 review).
+     * read with its time: the time until observation resumes was not watched (A-04 review). The tracker discards
+     * that screen once a new shift began after it (Codex 3, finding 1).
      */
     fun onObservationLost(timestampMs: Long): LifecycleSignal? {
         lastFrameAt = null
@@ -131,7 +136,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         val hostChanged = lastHost != hostPackage
         if (hostChanged) {
             phase = Phase.NONE; offerEmitted = false; sessionOfferKey = null; offerIdentityUnresolved = false
-            tripScreenBeforeOffer = null; screen = null; unreadForMs = 0L; lastFrameAt = null
+            tripScreenBeforeOffer = null; tripScreenReadAt = null; screen = null; unreadForMs = 0L; screenReadAt = null
+            lastFrameAt = null
         }
         lastHost = hostPackage
         // A-04 review: a gap with no frames (a frozen reader, another app, Kompara's own screen) is not watched time,
@@ -148,6 +154,7 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
                 // then watched a while without a marker is not one; a screen never read (a reader restarted mid-trip)
                 // stays unknown however long it is watched.
                 tripScreenBeforeOffer = screen?.let { if (unreadForMs > SCREEN_SPAN_MS) false else it }
+                tripScreenReadAt = screenReadAt
             }
             // The card hides the screen under it: what was under it stays known until the card leaves.
             screen = tripScreenBeforeOffer; unreadForMs = 0L
@@ -185,8 +192,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             else -> Phase.UNKNOWN
         }
         when (next) {
-            Phase.ACCEPTED, Phase.TRIP -> { screen = true; unreadForMs = 0L }
-            Phase.IDLE, Phase.CANCELLED -> { screen = false; unreadForMs = 0L }
+            Phase.ACCEPTED, Phase.TRIP -> { screen = true; unreadForMs = 0L; screenReadAt = timestampMs }
+            Phase.IDLE, Phase.CANCELLED -> { screen = false; unreadForMs = 0L; screenReadAt = timestampMs }
             else -> Unit
         }
         if (next == phase) {
@@ -201,9 +208,11 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         lastSignalAt = timestampMs
         return when (next) {
             Phase.TRIP -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs, inProgress = true,
-                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
+                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer,
+                tripScreenReadAt = tripScreenReadAt)
             Phase.ACCEPTED -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs,
-                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
+                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer,
+                tripScreenReadAt = tripScreenReadAt)
             Phase.IDLE -> LifecycleSignal.IdleStateEntered(hostPackage, timestampMs)
             Phase.CANCELLED -> LifecycleSignal.TripCancelled(hostPackage, timestampMs)
             else -> LifecycleSignal.ObservationLost(hostPackage, timestampMs)
