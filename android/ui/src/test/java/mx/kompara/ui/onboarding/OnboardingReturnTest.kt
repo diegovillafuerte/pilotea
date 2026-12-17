@@ -263,6 +263,28 @@ class OnboardingReturnTest {
         reader.disclosure(settings.settings.first().readerDisclosureAccepted)
         assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
     }
+    /**
+     * S1: "No acepto" closes the gate at the tap, before its answer is stored. When that save fails, the yes already
+     * stored stays, so "Acepto" writes nothing new and the stored answer never changes: the gate must open anyway.
+     */
+    @Test fun `after a failed save of No acepto, Acepto opens the gate again`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        // ReaderReadinessMonitor's line: the stored answer feeds the gate.
+        settings.settings.map { it.readerDisclosureAccepted }.distinctUntilChanged().onEach(reader::disclosure).launchIn(backgroundScope)
+        grant(true)
+        val vm = vm(); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); vm.consent(true); runCurrent()
+        reader.supportedApps(setOf(ReaderReadinessReducer.UBER)); reader.bound()
+        assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+        vm.back(); runCurrent()
+        prefs.fail = true; vm.consent(false); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value); assertNotNull(vm.error.value)
+        assertFalse(reader.canRead(ReaderReadinessReducer.UBER))
+        prefs.fail = false; vm.consent(true); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value)
+        assertTrue(settings.settings.first().readerDisclosureAccepted)
+        assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+    }
     @Test fun `disclosure persistence failure cannot open permission and is retryable`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val vm = vm(); vm.start(OnboardingEntry.RECOVERY); vm.onResume(); runCurrent()
