@@ -92,6 +92,37 @@ class DidiWithheldReadingPipelineTest {
         assertNull("Nothing hides the chip", events.flatten().firstOrNull { it is OfferEvent.NoCard })
     }
 
+    // Review A-01 (round 2): a first frame that lost the minutes' leading digit fixes the trip at 3 km; the clean frames
+    // withhold their distance, so their minutes alone must be able to contradict the held trip.
+    @Test fun `a first frame that misreads the minutes loses its payment once two clean frames disagree with it`() {
+        val events = run(listOf(didiCard("\$180.79", "9 min (30 km)")) + List(4) { didiCard("\$180.79", "29 min (30 km)") })
+        val first = events[0].parsed()!!
+        assertEquals("The misread first frame fixes the trip at 3 km", 3.0, first.tripDistanceKm!!, 0.001)
+        assertEquals(180.79, first.fare!!, 0.001)
+        assertEquals("One disagreeing frame is not yet a contradiction", 180.79, events[1].parsed()!!.fare!!, 0.001)
+        for (i in 2..4) {
+            val event = events[i].filterIsInstance<OfferEvent.Parsed>().single()
+            assertEquals("f$i: the same session", first.sessionId, event.card.sessionId)
+            assertNull("f$i: no payment from a contradicted trip", event.card.fare)
+            assertTrue("f$i: the held offer is no acceptance candidate", event.identityUnresolved)
+        }
+    }
+
+    @Test fun `a single frame that misreads one part of the trip leg keeps the payment`() {
+        val events = run(listOf(didiCard("\$40.00", "39min (17.3km)"), didiCard("\$40.00", "?min (11.3km)"),
+            didiCard("\$40.00", "39min (17.3km)"), didiCard("\$40.00", "?min (11.3km)"), didiCard("\$40.00", "39min (17.3km)")))
+        val sessions = events.map { it.parsed()!!.sessionId }.distinct()
+        assertEquals(1, sessions.size)
+        assertEquals("No frame flickers", List(5) { 40.0 }, events.map { it.parsed()!!.fare })
+    }
+
+    @Test fun `a contradicted trip gets its payment back when a frame reads the held trip again`() {
+        val events = run(listOf(didiCard("\$40.00", "39min (17.3km)")) + List(2) { didiCard("\$40.00", "?min (11.3km)") } +
+            listOf(didiCard("\$40.00", "39min (17.3km)")))
+        assertEquals(listOf(40.0, 40.0, null, 40.0), events.map { it.parsed()!!.fare })
+        assertEquals(1, events.map { it.parsed()!!.sessionId }.distinct().size)
+    }
+
     @Test fun `a first frame whose button disagrees with its headline starts the session without payment`() {
         val events = run(listOf(bidCard("\$41.58", "Aceptar \$1.58"), bidCard("\$41.58", "Aceptar \$41.58")))
         val first = events[0].parsed()!!

@@ -279,6 +279,32 @@ class DidiOcrParserTest {
         }
     }
 
+    // Review A-03 (round 2): a supplement line names an amount of its own under the headline. The real S25 Más Rápido
+    // card (no Aceptar amount) and a real "adicionales" card (bounds verbatim, addresses left out); the headline lost its
+    // "$", as OCR sometimes reads it. The supplement is never the fare or where it is drawn, but still marks the card.
+    private val masRapido = listOf(block("X", 957, 163, 997, 200), block("Más Rápido", 104, 836, 371, 888),
+        block("\$152.36", 84, 973, 541, 1085), block("1 punto", 97, 1135, 249, 1188),
+        block("9 \$30.46 de tarifa Más Rápido", 77, 1287, 830, 1335), block("Tarjeta bancaria verificada", 150, 1532, 768, 1580),
+        block("6 min (688 m)", 152, 1694, 495, 1746), block("54 min (13.1 km)", 165, 1902, 536, 1956))
+    private val adicionales = listOf(block("X", 957, 162, 998, 202), block("\$175.56 1.2x", 83, 879, 760, 991),
+        block("1 punto", 98, 1044, 248, 1094), block("9 \$21.00 adicionales", 77, 1194, 605, 1244),
+        block("Tarjeta bancaria verificada", 150, 1532, 768, 1580), block("7 min (1.2 km)", 151, 1692, 480, 1748),
+        block("56 min (13.3 km)", 152, 1903, 555, 1955))
+
+    @Test
+    fun `a supplement line is never the fare or its bounds, yet still marks the card`() {
+        for ((frame, headline) in listOf(masRapido to "\$152.36", adicionales to "\$175.56 1.2x")) {
+            val clean = parser.parse(frame)!!
+            assertEquals(headline, headline.removePrefix("$").substringBefore(' ').toDouble(), clean.fare!!, 0.001)
+            val unread = frame.map { if (it.text == headline) it.copy(text = headline.removePrefix("$")) else it }
+            assertTrue(headline, parser.hasCardSignature(unread))
+            val card = parser.parse(unread)!!
+            assertNull("$headline: no fare from the supplement", card.fare)
+            assertNull("$headline: the supplement is not where the fare is drawn", card.fareBounds)
+            assertEquals(2, listOfNotNull(card.pickupDistanceKm, card.tripDistanceKm).size)
+        }
+    }
+
     private fun block(text: String, l: Int, t: Int, r: Int, b: Int) =
         OcrBlock(text, OcrBounds(l, t, r, b))
 }

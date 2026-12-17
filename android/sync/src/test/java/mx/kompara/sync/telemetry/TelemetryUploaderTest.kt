@@ -14,6 +14,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.content.OutgoingContent
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import mx.kompara.data.db.dao.FixtureReportDao
@@ -75,7 +78,7 @@ class TelemetryUploaderTest {
 
     /** Build an ApiClient over a MockEngine recording the serialized body of each request. */
     private fun api(
-        handler: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
         recorder: MutableList<String>,
     ): ApiClient {
         val engine = MockEngine { req ->
@@ -188,6 +191,30 @@ class TelemetryUploaderTest {
         assertTrue(bodies[0], bodies[0].contains("\"attempts\":10"))
         assertTrue(bodies[1], bodies[1].contains("\"attempts\":1,") && bodies[1].contains("\"successes\":1,") &&
             bodies[1].contains("\"failures\":0"))
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // B-13 review: WorkManager cancels the worker when connectivity goes while a later POST is pending. A total the
+    // backend acknowledged is taken off before the next POST, so the cancellation can never send it again.
+    @Test
+    fun `an acknowledged total is never sent again when a later upload is cancelled`() = runTest {
+        val didi = uberCounter(attempts = 2, successes = 1, failures = 1).copy(hostPackage = "com.didiglobal.driver")
+        val counters = FakeCounterDao().apply { put(uberCounter()); put(didi) }
+        val bodies = mutableListOf<String>()
+        lateinit var run: Job
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (bodies.size == 2) { run.cancel(); awaitCancellation() }
+            ok()
+        }, bodies), { true }, json)
+        run = launch { uploader.flush() }
+        run.join()
+
+        assertTrue(run.isCancelled)
+        assertEquals("Only DiDi's unacknowledged total is left", listOf(didi), counters.rows)
+        val next = mutableListOf<String>()
+        TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, next), { true }, json).flush()
+        assertEquals(1, next.size)
+        assertTrue(next[0], next[0].contains("com.didiglobal.driver") && next[0].contains("\"attempts\":2"))
         assertTrue(counters.rows.isEmpty())
     }
 

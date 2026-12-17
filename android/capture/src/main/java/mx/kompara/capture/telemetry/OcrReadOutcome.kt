@@ -13,7 +13,10 @@ data class OcrReadOutcome(val packageName: String, val kind: Kind, val variant: 
         /** An offer session that ended without its payment ever being read: "Sin lectura" on the chip. */
         FAILED,
 
-        /** The grey "Sin lectura" notice: a card on screen that no frame could publish, with no session. */
+        /**
+         * The grey "Sin lectura" notice: a card on screen that no frame could publish, with no session, counted when the
+         * notice ends with its card still unread. A card read after it counts as its session instead.
+         */
         UNREAD,
     }
 }

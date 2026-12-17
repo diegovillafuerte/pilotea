@@ -1,7 +1,9 @@
 package mx.kompara.sync.telemetry
 
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import mx.kompara.data.db.dao.FixtureReportDao
 import mx.kompara.data.db.dao.TelemetryCounterDao
 import mx.kompara.data.db.entity.FixtureReportEntity
@@ -40,7 +42,8 @@ fun interface TelemetryConsent {
  *     dropped without upload.
  *
  * Failure handling: each item is deleted only AFTER its POST returns 2xx
- * (delete-on-ack), and a counter loses only the counts it was sent with, so
+ * (delete-on-ack), at once and before the next POST, so a cancelled run never
+ * resends it; a counter loses only the counts it was sent with, so
  * increments that arrived mid-flight are sent once, on the next run (B-13). A
  * transport failure leaves the queue intact for the next run; the worker reports retry.
  *
@@ -75,7 +78,6 @@ class TelemetryUploader @Inject constructor(
 
         if (consent.isEnabled()) {
             val (totals, variants) = counterDao.all().partition { it.variant == TelemetryCounterEntity.TOTAL }
-            val acked = variants.toMutableList()
             for (row in totals) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!consent.isEnabled()) break
@@ -84,18 +86,18 @@ class TelemetryUploader @Inject constructor(
                 }
                 sent.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                 if (sent.isSuccess) {
-                    acked += row
+                    ack(row)
                     counters++
                 } else if (sent.isPermanentFailure()) {
                     // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
                     // single poison row can't wedge the whole queue forever.
-                    acked += row
+                    ack(row)
                 } else {
                     failed = true
                     break // stop on the first transient failure; retry next run
                 }
             }
-            if (acked.isNotEmpty()) counterDao.deleteAcked(acked)
+            if (variants.isNotEmpty()) counterDao.deleteAcked(variants)
         }
         // Consent off → counters untouched on device; nothing uploaded.
 
@@ -122,6 +124,13 @@ class TelemetryUploader @Inject constructor(
 
         return Outcome(countersUploaded = counters, fixturesUploaded = fixtures, failed = failed)
     }
+
+    /**
+     * Take an answered total off before the next POST, even if the worker is cancelled meanwhile (connectivity goes
+     * while a later POST is pending): an acknowledged count is never sent twice (B-13 review).
+     */
+    private suspend fun ack(row: TelemetryCounterEntity) =
+        withContext(NonCancellable) { counterDao.deleteAcked(listOf(row)) }
 
     private fun TelemetryCounterEntity.toBody(): TelemetryCounterBody = TelemetryCounterBody(
         hostPackage = hostPackage,
