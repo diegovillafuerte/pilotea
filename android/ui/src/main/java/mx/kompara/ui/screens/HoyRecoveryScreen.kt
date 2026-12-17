@@ -35,9 +35,12 @@ object HoyHostLinks {
         if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) return
         Toast.makeText(context, "No encontramos ${app.title} en este teléfono.", Toast.LENGTH_LONG).show()
     }
-    fun notifications(context: Context) {
+    /** The app's notification settings, or [channel]'s own page when only that category is blocked (S6). */
+    fun notifications(context: Context, channel: String? = null) {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        runCatching { context.startActivity(intent) }.recoverCatching {
+        val page = channel?.let { Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, it) } ?: intent
+        runCatching { context.startActivity(page) }.recoverCatching { context.startActivity(intent) }.recoverCatching {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         }
     }

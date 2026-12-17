@@ -33,7 +33,12 @@ class LectorViewModelTest {
         reader.observeEnvironment(true, false); reader.supportedApps(setOf(ReaderReadinessReducer.UBER, ReaderReadinessReducer.DIDI)); reader.bound(); reader.captureRunning(true)
         ScreenReaderState.setRunning(true)
         reader.readOffer(ReaderReadinessReducer.UBER, "live", at("14:32"), reader.captureToken())
-        val vm = LectorViewModel(reader, WeekClock(f.fixture.zone))
+        val vm = LectorViewModel(reader, WeekClock(f.fixture.zone), mx.kompara.data.settings.SettingsRepository(object :
+            androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+            override val data = MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
+            override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) ->
+                androidx.datastore.preferences.core.Preferences) = transform(data.value).also { data.value = it }
+        }))
         val store = ViewModelStore(); store.put("reader", vm)
         val collect = launch { vm.state.collect() }
         suspend fun await(predicate: (SemaforoState) -> Boolean = { true }) = withTimeout(10_000) { vm.state.filterNotNull().first(predicate) }

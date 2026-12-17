@@ -1,6 +1,8 @@
 package mx.kompara.ui.notifications
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +25,12 @@ object NotificationAsk {
 
     fun eligible(onboarded: Boolean, asked: Boolean, reader: ReaderReadiness) = onboarded && !asked &&
         reader.permission == true && reader.phase != ReaderPhase.OFF && !reader.paused
+
+    /** S6: either notice's own category, blocked in Android's settings while the app's switch stays on; null when none. */
+    fun blockedChannel(context: Context): String? = context.getSystemService(NotificationManager::class.java).let { manager ->
+        listOf(NoticeChannels.READER, NoticeChannels.SUMMARIES)
+            .firstOrNull { manager.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE }
+    }
 }
 
 /**
