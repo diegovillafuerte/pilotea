@@ -96,6 +96,24 @@ class DidiOcrParserTest {
         }
     }
 
+    // v5 (A-03, round 2): a sliding "Pon Tu Precio" carousel shows the next card beside this one. Geometry and
+    // amounts of two June S25 frames (other text left out): this card's own headline was read without its "$",
+    // so the next card's headline, in another column, stood as the tallest amount above the legs.
+    @Test
+    fun `a neighbouring carousel card's headline is never this card's fare`() {
+        val neighbour = listOf(block("\$98.46", 733, 621, 1008, 689), block("Pon Tu Precio", 745, 1659, 974, 1686),
+            block("\$190.67", 731, 1761, 1040, 1828))
+        val withButton = parser.parse(listOf(block("on Tu Precio", 13, 639, 280, 691), block("216.85 1.6x", 27, 781, 627, 881),
+            block("10min (997m)", 1, 1335, 323, 1392), block("47min (8.4km)", 1, 1547, 341, 1602),
+            block("Aceptar \$216.85", 198, 1821, 587, 1879), block("23.85 \$229.85 \$236.84", 13, 1994, 649, 2048)) + neighbour)!!
+        assertEquals("The button, not a disagreement with the next card", 216.85, withButton.fare!!, 0.001)
+        // The button's amount read without its cents: no reading of this card's price at all.
+        val noButton = parser.parse(listOf(block("Tu Precio", 13, 644, 212, 685), block("90.67", 34, 781, 338, 881),
+            block("in (973m)", 11, 1334, 228, 1391), block("min (12.7km)", 0, 1548, 290, 1602),
+            block("Aceptar \$190", 129, 1827, 438, 1877), block("\$98.46 Ox1.6", 527, 621, 971, 687)))!!
+        assertNull("Never the next card's headline", noButton.fare)
+    }
+
     @Test
     fun `the counter-offer prices are never the headline`() {
         val noHeadline = realBidCard.filterNot { it.text == "\$89.12 1.3x" }
