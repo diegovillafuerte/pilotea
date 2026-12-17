@@ -162,6 +162,22 @@ class GananciasScreenTest {
         compose.onNodeWithText("Listo. Abre tu app de viajes.").assertExists()
     }
 
+    /** The first day's example chip never covers its "Ejemplo" label; at 1.3× it used to hide the label's last letter. */
+    @Test fun `the first day's example chip stays clear of its label at every text size`() {
+        var font by mutableFloatStateOf(1f)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme {
+            Box(Modifier.width(393.dp).height(852.dp)) { GananciasFixtureHost("L2", Modifier.fillMaxSize()) }
+        } } }
+        for (scale in listOf(1f, 1.1f, 1.15f, 1.2f, 1.3f, 1.5f, 2f)) {
+            compose.runOnIdle { font = scale }
+            compose.waitForIdle()
+            val label = compose.onNodeWithText("Ejemplo").fetchSemanticsNode().boundsInRoot
+            val chip = compose.onAllNodes(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role,
+                androidx.compose.ui.semantics.Role.Image)).fetchSemanticsNodes().single().boundsInRoot
+            assertTrue("at ${scale}x the chip $chip covers the label $label", !chip.overlaps(label))
+        }
+    }
+
     /** C-07's row has no kit frame: "avisos" is L2 with the ask due, day at 393 dp and night at 320 dp / 2×. */
     @Test fun `the notices' row matches its reviewed baselines`() {
         var dark by mutableStateOf(false)

@@ -199,10 +199,11 @@ private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions,
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
         Text(first.headline, Modifier.padding(top = 20.dp), style = KomparaType.headline)
         Text(first.line, Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
-        // The example pill sits centred in its 108 dp box (`.mini`). With large text it moves under its label and grows
-        // no further than the kit's 1.3× pill (`.pill.xl`), so it stays whole on a narrow phone.
+        // The example pill sits centred in its 108 dp box (`.mini`). With larger text it moves under its label (centred,
+        // it reaches the label from about 1.2×) and grows no further than the kit's 1.3× pill (`.pill.xl`), so it stays
+        // whole on a narrow phone.
         val density = LocalDensity.current
-        val stacked = density.fontScale > 1.3f
+        val stacked = density.fontScale > 1f
         Box(Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 108.dp).clip(RoundedCornerShape(12.dp)).background(c.paperSecondary)) {
             Text("Ejemplo", Modifier.padding(start = 12.dp, top = 9.dp), style = KomparaType.small, color = c.inkSecondary)
             Box(Modifier.align(Alignment.Center).padding(top = if (stacked) 28.dp else 0.dp).horizontalScroll(rememberScrollState())
