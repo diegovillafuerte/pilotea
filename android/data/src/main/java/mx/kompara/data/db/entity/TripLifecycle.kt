@@ -2,8 +2,8 @@ package mx.kompara.data.db.entity
 
 /**
  * Lifecycle and payment confirmation are independent axes. [END_UNOBSERVED] (A-04): taken, but another
- * offer was taken before this trip's end was seen. It keeps its economics and no end time, and is no
- * longer open: no later observation lands on it.
+ * offer was taken, or its shift ended, before this trip's end was seen. It keeps its economics and no end
+ * time, and is no longer open: no later observation lands on it.
  */
 enum class TripLifecycle { ACCEPTED_ESTIMATE, IN_PROGRESS, FINISHED, UNKNOWN, CANCELLED, END_UNOBSERVED }
 

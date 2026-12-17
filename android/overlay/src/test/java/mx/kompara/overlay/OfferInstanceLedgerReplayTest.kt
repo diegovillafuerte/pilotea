@@ -534,6 +534,41 @@ class OfferInstanceLedgerReplayTest {
         assertNull(a.endedAt)
     }
 
+    // Codex reader 2, blocker 1: Monday's DiDi trip A is taken and its end goes unseen; the phone restarts overnight.
+    // Tuesday: eight marker-free "Buscando" frames, three clean frames of offer B, "Viaje aceptado". B is taken in a new
+    // shift: it books its own trip with its own fare, Monday's A keeps its money, and B's cancellation lands on B.
+    @Test fun `after an overnight restart Monday's open trip takes neither Tuesday's acceptance nor its cancellation`() {
+        val didi = "com.didiglobal.driver"
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val waiting = listOf(OcrBlock("Buscando", OcrBounds(120, 2150, 960, 2210)))
+        val cancelled = listOf(OcrBlock("¿Por qué cancelaste el viaje?", OcrBounds(100, 140, 980, 220)),
+            OcrBlock("Por favor dinos por qué", OcrBounds(100, 260, 980, 340)))
+        val tuesday = 14 * 60 * 60_000L
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            frame(accepted, 300, host = didi)
+            frame(accepted, 900, chip = null, host = didi)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            pipeline = OfferFramePipeline()
+            repeat(8) { frame(waiting, tuesday + it * 850L, chip = null, host = didi) }
+            repeat(3) { frame(didiNext(), tuesday + 6_800 + it * 850L, host = didi) }
+            frame(accepted, tuesday + 9_350, host = didi)
+            frame(accepted, tuesday + 10_200, chip = null, host = didi)
+            assertEquals(listOf("ACCEPTED", "ACCEPTED"), offers.all().map { it.outcome })
+            frame(cancelled, tuesday + 120_000, chip = null, host = didi)
+            frame(cancelled, tuesday + 120_850, chip = null, host = didi)
+        }
+        val (a, b) = result.trips.all()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("END_UNOBSERVED", a.lifecycle)
+        assertNull(a.endedAt)
+        assertEquals(result.offers.all().last().id, b.offerId)
+        assertEquals(147.46, b.grossMxn!!, 0.001)
+        assertEquals("CANCELLED", b.lifecycle)
+        assertEquals(listOf("ACCEPTED", "CANCELLED"), result.offers.all().map { it.outcome })
+    }
+
     // The card leaves onto the home screen (its idle label unread) and the driver opens the home sheet, whose header
     // is the accepted screen's. The offer is not taken: no trip, the offer stays unconfirmed. The real accepted screen
     // after the same frames (the header over its itinerary) still books it.

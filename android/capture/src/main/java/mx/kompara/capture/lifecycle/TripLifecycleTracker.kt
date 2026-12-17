@@ -130,14 +130,25 @@ class TripLifecycleTracker @Inject constructor(
     }
 
     private suspend fun ensureShift(now: Long): Long? {
-        val open = shiftDao.latestOpen() ?: return shiftDao.insert(ShiftEntity(startedAt = now, lastEventAt = now))
+        val open = shiftDao.latestOpen() ?: return startShift(now)
         if (now < open.lastEventAt) return open.id
         if (now - open.lastEventAt >= ShiftEntity.INACTIVITY_GAP_MS) {
             shiftDao.update(open.copy(endedAt = open.lastEventAt))
-            return shiftDao.insert(ShiftEntity(startedAt = now, lastEventAt = now))
+            return startShift(now)
         }
         shiftDao.update(open.copy(lastEventAt = now))
         return open.id
+    }
+
+    /**
+     * An open trip only takes what plausibly continues it: signals of its own shift. Nothing was observed for the
+     * shift's inactivity gap, so a trip still open then ended unseen (Codex reader 2, blocker 1): a later shift's
+     * acceptance, trip screen, end or cancellation is never its own. The cost: a trip that really runs on through the
+     * whole gap with the reader seeing nothing at all keeps its money but no end time.
+     */
+    private suspend fun startShift(now: Long): Long {
+        if (tripDao.endOpenUnobserved()) rollupTrigger.requestRollup()
+        return shiftDao.insert(ShiftEntity(startedAt = now, lastEventAt = now))
     }
 }
 

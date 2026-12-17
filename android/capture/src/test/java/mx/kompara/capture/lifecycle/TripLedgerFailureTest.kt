@@ -76,7 +76,8 @@ class TripLedgerFailureTest {
                 else -> error("Unexpected ShiftDao call: $name")
             }
         }
-        val trips: TripDao = proxy { name, _ -> error("Unexpected TripDao call: $name") }
+        // Every signal here opens a shift (latestOpen is null), which first ends any trip left open: none.
+        val trips: TripDao = proxy { name, _ -> if (name == "endOpenUnobserved") false else error("Unexpected TripDao call: $name") }
         return TripLifecycleTracker(ledger.offers, trips, shifts,
             OfferRecorder(ledger.offers, CostProfileRepository(costs), settings, NetProfitEngine()), { })
     }
