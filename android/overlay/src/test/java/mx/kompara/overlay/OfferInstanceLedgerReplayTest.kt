@@ -61,7 +61,7 @@ class OfferInstanceLedgerReplayTest {
     }
 
     private class Replay {
-        val pipeline = OfferFramePipeline()
+        var pipeline = OfferFramePipeline()
         val offers = ReplayOfferDao()
         val trips = ReplayTripDao(offers)
         val shifts = ReplayShiftDao()
@@ -428,6 +428,29 @@ class OfferInstanceLedgerReplayTest {
         val a = result.trips.all().single()
         assertEquals(result.offers.all().first().id, a.offerId)
         assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
+    }
+
+    // The reader restarts mid-trip (the lane builds a new pipeline) on a screen no marker reads, and watches it for more
+    // than 5 s at its ~0.85 s captures. Nothing was read since the restart, so what is under card B stays unknown:
+    // declined, A's screen comes back, B is not booked and A stays open with its money.
+    @Test fun `a card after a reader restart mid-trip is not booked over the open trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            pipeline = OfferFramePipeline()
+            repeat(8) { frame(listOf(OcrBlock("Hoja de ruta", OcrBounds(120, 1400, 960, 1480))), 120_000 + it * 850L, chip = null) }
+            repeat(3) { frame(nextOffer(changedLegs = true), 126_800 + it * 850L) }
+            frame(s25AcceptedScreen(), 129_350)
+            frame(s25AcceptedScreen(), 130_200, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
         assertNull(a.endedAt)
     }
 

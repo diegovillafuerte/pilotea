@@ -126,8 +126,9 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             tripScreenBeforeOffer = null; screen = null; unreadForMs = 0L; lastFrameAt = null
         }
         lastHost = hostPackage
-        // A-04 review: a gap with no frames (a frozen reader, another app, Kompara's own screen) is not watched time.
-        lastFrameAt?.let { timestampMs - it }?.takeIf { it <= SCREEN_SPAN_MS }?.let { unreadForMs += it }
+        // A-04 review: a gap with no frames (a frozen reader, another app, Kompara's own screen) is not watched time,
+        // nor is a wall clock stepping back.
+        lastFrameAt?.let { timestampMs - it }?.takeIf { it in 0..SCREEN_SPAN_MS }?.let { unreadForMs += it }
         lastFrameAt = timestampMs
         // OFFER phase: an offer card is on screen (debounced), parsed this frame or not.
         if (offerPresent) {
@@ -135,8 +136,10 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             if (entering) {
                 offerEmitted = false // a fresh offer session begins
                 // A trip screen already up before the card comes back alike whether it is taken or not. The card
-                // slides up over the bottom markers, so the captures just before it may read nothing.
-                tripScreenBeforeOffer = if (unreadForMs > SCREEN_SPAN_MS) false else screen // watched a while: not one
+                // slides up over the bottom markers, so the captures just before it may read nothing. A screen read and
+                // then watched a while without a marker is not one; a screen never read (a reader restarted mid-trip)
+                // stays unknown however long it is watched.
+                tripScreenBeforeOffer = screen?.let { if (unreadForMs > SCREEN_SPAN_MS) false else it }
             }
             // The card hides the screen under it: what was under it stays known until the card leaves.
             screen = tripScreenBeforeOffer; unreadForMs = 0L

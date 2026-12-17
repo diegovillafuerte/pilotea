@@ -303,6 +303,27 @@ class OcrLifecycleClassifierTest {
             17_000L to next))
     }
 
+    // After a reader restart mid-trip (a new pipeline) nothing has been read, and the open trip's own screen may be
+    // under the next card. However long an unread screen is watched, what was under the card stays unknown: "no trip
+    // screen" let a declined card supersede the open trip and be booked.
+    @Test fun `a screen never read since the reader started stays unknown however long it is watched`() {
+        val host = "com.ubercab.driver"
+        (0L..5_950L step 850).forEach { classifier.onFrame("mapa ilegible", null, false, host, it) }
+        classifier.onFrame("", uberCard, true, host, 6_800)
+        val trip = classifier.onFrame("Agenda de viajes", null, false, host, 7_650) as LifecycleSignal.TripStateEntered
+        assertNull(trip.tripScreenBeforeOffer)
+    }
+
+    // A wall clock that steps back is no watched time, never negative: it cannot stretch a trip screen read past 5 s.
+    @Test fun `a wall clock stepping back adds no watched time`() {
+        val host = "com.ubercab.driver"
+        classifier.onFrame("Agenda de viajes", null, false, host, 600_000)
+        (0L..5_950L step 850).forEach { classifier.onFrame("mapa ilegible", null, false, host, it) }
+        classifier.onFrame("", uberCard, true, host, 6_800)
+        val trip = classifier.onFrame("Agenda de viajes", null, false, host, 7_650) as LifecycleSignal.TripStateEntered
+        assertEquals(false, trip.tripScreenBeforeOffer)
+    }
+
     @Test fun `observed underway phase is distinct from accepted estimate`() {
         val accepted = frame(text = "Agenda de viajes", t = 1) as LifecycleSignal.TripStateEntered
         assertEquals(false, accepted.inProgress)
