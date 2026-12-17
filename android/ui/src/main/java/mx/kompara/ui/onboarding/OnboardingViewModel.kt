@@ -97,11 +97,13 @@ class OnboardingViewModel @Inject constructor(
         if (busy) return
         busy = true
         // S1: Android keeps its permission after "No acepto"; the reader closes now, before the answer is stored, and
-        // drops the frames on their way. A yes opens it once stored (ReaderReadinessMonitor).
+        // drops the frames on their way. A yes opens it once stored, here too: after a failed save of a no, the stored
+        // yes does not change, so ReaderReadinessMonitor sees nothing new.
         if (!accepted) reader.disclosure(false)
         viewModelScope.launch {
             try {
                 settings.setReaderDisclosureAccepted(accepted)
+                if (accepted) reader.disclosure(true)
                 funnel.record(if (accepted) OnboardingStep.DISCLOSURE_ACCEPTED else OnboardingStep.DISCLOSURE_DECLINED)
                 if (accepted) { go(OnboardingPage.ACCESSIBILITY); refresh() } else finish()
             } catch (e: Exception) {

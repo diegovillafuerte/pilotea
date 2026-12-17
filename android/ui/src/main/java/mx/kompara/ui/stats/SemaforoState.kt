@@ -3,6 +3,7 @@ package mx.kompara.ui.stats
 import mx.kompara.data.service.*
 import mx.kompara.ui.components.StatusGlyph
 import mx.kompara.ui.format.spanishDate
+import mx.kompara.ui.service.captureMissing
 import mx.kompara.ui.service.statusGlyph
 import mx.kompara.ui.service.statusLabel
 import java.time.Instant
@@ -45,12 +46,14 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
     // A pause can still come from the screen-capture fallback's own "Detener" (below Android 11). There is no
     // pausing in the launch set: a stopped reader is off, with its cause and one button that turns it back on.
     val off = reader.phase == ReaderPhase.OFF || reader.paused
+    // S7: Ganancias' and Ajustes' condition: with the permission granted and nothing to read with, the semáforo is off.
+    val capture = reader.captureMissing(needsCaptureConsent)
     val hasHistory = reader.apps.values.any { it.lastReadAt != null }
     val primary = when {
         reader.paused -> SemaforoAction.RESUME
         reader.disclosureAccepted == false -> SemaforoAction.DISCLOSURE
         reader.permission == false -> SemaforoAction.PERMISSION
-        needsCaptureConsent -> SemaforoAction.CAPTURE
+        capture -> SemaforoAction.CAPTURE
         off -> SemaforoAction.SETTINGS
         reader.batteryRestricted -> SemaforoAction.BATTERY
         else -> null
@@ -60,7 +63,7 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
         // S1: after "No acepto" nothing is read; its button opens the disclosure again.
         reader.disclosureAccepted == false -> "Falta aceptar lo que hace Kompara"
         reader.permission == false -> "Falta el permiso de Accesibilidad"
-        needsCaptureConsent -> "Este teléfono necesita otro permiso"
+        capture -> "Este teléfono necesita otro permiso"
         off -> "Dejamos de leer tus ofertas"
         // Also before the first offer: the battery button needs its cause (prepared on a phone that pauses apps).
         reader.batteryRestricted -> "Tu teléfono puede apagar el semáforo"
@@ -72,14 +75,14 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
         val (proof, glyph) = when {
             !app.supported -> (if (key == ReaderReadinessReducer.INDRIVE) "Aún no disponible" else "Por ahora no la leemos") to StatusGlyph.OFF
             reader.permission == false -> "Sin permiso, no leemos ofertas" to StatusGlyph.OFF
-            off || needsCaptureConsent -> "Sin lectura de ofertas" to StatusGlyph.OFF
+            off || capture -> "Sin lectura de ofertas" to StatusGlyph.OFF
             app.verifiedToday -> "Leyó tu última oferta · ${clock(app.lastReadAt!!)}" to StatusGlyph.DONE
             app.lastReadAt != null -> "Última lectura ${relative(app.lastReadAt!!)}" to StatusGlyph.WAITING
             else -> "Esperando una oferta" to StatusGlyph.WAITING
         }
         SemaforoApp(name, proof, glyph)
     }
-    return SemaforoState(reader.statusLabel(), reader.statusGlyph(), detail,
+    return SemaforoState(reader.statusLabel(capture), reader.statusGlyph(capture), detail,
         // L3's words for the lost permission and for the driver's own stop; Ganancias says the same.
         when {
             reader.paused -> STOPPED_LINE

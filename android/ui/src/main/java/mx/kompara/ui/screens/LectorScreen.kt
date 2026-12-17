@@ -55,8 +55,9 @@ class LectorViewModel @Inject constructor(
     fun allowNotices() {
         viewModelScope.launch { runCatching { settings.setReaderAlertsEnabled(true); settings.setShareWeeklyReminderEnabled(true) } }
     }
-    val state = refresh.flatMapLatest { combine(reader.state, ScreenReaderState.running) { readiness, running ->
-        semaforoState(readiness, weekClock.zone, !running && readiness.permission == true)
+    // S7: Ganancias' and Ajustes' screen-sharing condition, so the three never disagree on whether the reader can read.
+    val state = refresh.flatMapLatest { combine(reader.state, mx.kompara.ui.service.captureConsentNeeded) { readiness, capture ->
+        semaforoState(readiness, weekClock.zone, capture)
     }.map<SemaforoState, SemaforoState?> { it }.catch { e ->
         if (e is kotlinx.coroutines.CancellationException) throw e
         failure.value = "No pudimos cargar el estado del semáforo. Inténtalo otra vez."

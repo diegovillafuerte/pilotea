@@ -309,7 +309,7 @@ private fun WeekBars(bars: List<WeekBar>, onDay: (LocalDate) -> Unit) {
             bars.forEach { bar ->
                 val height = (120 * bar.fraction).dp.coerceAtLeast(2.dp)
                 Box(Modifier.weight(1f).fillMaxHeight().then(if (bar.elapsed) Modifier.clickable { onDay(bar.date) } else Modifier)
-                    .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(bar.date.dayTitle(bar.date), bar.value).joinToString(": ") }
+                    .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(bar.date.dayTitle(bar.date), bar.unread ?: bar.value).joinToString(": ") }
                     .padding(horizontal = 4.5.dp)) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
                         .background(when { bar.best -> c.ink; bar.value == null -> c.rule; else -> c.inkTertiary }, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))

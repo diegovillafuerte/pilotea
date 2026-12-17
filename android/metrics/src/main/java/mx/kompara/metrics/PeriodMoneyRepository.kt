@@ -75,7 +75,7 @@ class PeriodMoneyRepository @Inject constructor(
             database.importDao().selections().map { "statement:${it.statementId}" }.filter { id ->
                 (week.contributions + week.paymentOnly).any { it.record.id == id }
             }.toSet(), localStatements.mapNotNull { it.confirmedStatement() },
-            CarWeek.of(costs.car, window, days.map { it?.tripContribution }), captured.unreadFares)
+            CarWeek.of(costs.car, window, days.map { it?.tripContribution }), captured.unreadFares, captured.unreadFareDays)
     }
 
     /** Rows, presentations and money come from one transaction and one as-of instant. */
@@ -93,10 +93,11 @@ class PeriodMoneyRepository @Inject constructor(
         val counted = trips.mapNotNull { it.offerId }.toSet()
         val offerTrips = trips + visibleOffers.filter { it.outcome == "ACCEPTED" && it.id !in counted }
             .mapNotNull { database.tripDao().forOffer(it.id) }
+        val unread = unreadFareTrips(trips, offers, window.asOf.toEpochMilli())
         DayMoneySnapshot(PeriodAccounting.calculate(window, records, costs,
             shifts.map { TimeInterval(it.startedAt, it.endAsOf(window.asOf.toEpochMilli())) }), visibleOffers, trips, shifts,
             database.offerPresentationDao().seenBetween(from, until), costs.runningAt(window.asOf.toEpochMilli()), costs.running,
-            offerTrips, unreadFareTrips(trips, offers, window.asOf.toEpochMilli()).size)
+            offerTrips, unread.size, unread.map { java.time.Instant.ofEpochMilli(it.startedAt).atZone(window.zone).toLocalDate() })
     }
 
     /** Comparar · Tú: the ledger's taken trips of the 28 days before [asOf]'s day, by app, weekday and hour block. */
@@ -143,6 +144,8 @@ data class DayMoneySnapshot(
     val offerTrips: List<mx.kompara.data.db.entity.TripEntity> = trips,
     /** M2: taken trips of the window whose fare was never read: trips, never [money]. */
     val unreadFares: Int = 0,
+    /** M2: the day each of [unreadFares] started on, the day its money would have counted. */
+    val unreadFareDays: List<java.time.LocalDate> = emptyList(),
 )
 data class TodayMoneySnapshot(val today: DayMoneySnapshot, val yesterday: DayMoneySnapshot, val hasHistory: Boolean)
 
@@ -162,6 +165,8 @@ data class WeekMoneySnapshot(
     val car: CarWeek = CarWeek(null, days.map { it?.tripContribution }),
     /** M2: the week's taken trips whose fare was never read: trips, never money. */
     val unreadFares: Int = 0,
+    /** M2: the day each of [unreadFares] started on. */
+    val unreadFareDays: List<java.time.LocalDate> = emptyList(),
 )
 
 data class MonthMoneySnapshot(

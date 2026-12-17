@@ -126,4 +126,20 @@ class IncidentDeliveryTest {
         assertTrue(notice.extras.getBoolean("notice_v3"))
         assertEquals(NoticeTarget(NoticeKind.READER), NoticeTarget.parse(shadowOf(notice.contentIntent).savedIntent.data))
     }
+    /**
+     * S1: granted and bound during the 800 ms "Permiso listo", then "No acepto". Turning Kompara off in Android's settings
+     * afterwards (a natural step after refusing), or Android dropping the service, is no outage to warn about.
+     */
+    @Test fun `after No acepto a later permission loss or service drop posts no outage notice`() = runTest {
+        settings.setOnboardingCompleted(true); settings.setReaderDisclosureAccepted(false)
+        val reader = ReaderReadinessRepository(store, clock)
+        reader.bound(); reader.disclosure(false)
+        watchdog(reader).start(backgroundScope); runCurrent()
+        reader.observeEnvironment(false, false); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertEquals(ReaderIncidentCause.PERMISSION_LOST, reader.state.value.incident?.cause)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        reader.bound(); reader.disconnected(true); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertEquals(ReaderIncidentCause.SERVICE_DISCONNECTED, reader.state.value.incident?.cause)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+    }
 }
