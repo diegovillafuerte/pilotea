@@ -248,6 +248,17 @@ export const parserConfigs = pgTable(
   ],
 );
 
+// ─── parser_bundle_revision ────────────────────────────────────
+// One row: the signed bundle's `bundleVersion`. A statement trigger on
+// parser_configs (migration 0013) adds one to it on every insert, update,
+// delete or truncate, so any change to what the bundle carries, a kill switch
+// included, raises the version Android compares against the one it holds. It
+// started at the highest spec_version, the version the bundle carried before.
+export const parserBundleRevision = pgTable("parser_bundle_revision", {
+  singleton: boolean("singleton").primaryKey().default(true),
+  revision: integer("revision").notNull(),
+});
+
 // ─── telemetry_counters ────────────────────────────────────────
 // Aggregate parser-health counters reported by the Android app. One row per
 // host package × host version × spec version × day so we can spot regressions.

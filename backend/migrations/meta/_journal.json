@@ -92,6 +92,13 @@
       "when": 1797548636218,
       "tag": "0012_telemetry_batches",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797548822763,
+      "tag": "0013_parser_bundle_revision",
+      "breakpoints": true
     }
   ]
 }

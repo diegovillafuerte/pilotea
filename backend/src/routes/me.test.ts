@@ -288,6 +288,7 @@ const UNLINKED_TABLES = [
   "app_config",
   "fiscal_config",
   "otp_send_counts",
+  "parser_bundle_revision",
   "parser_configs",
   "population_stats",
   "telemetry_batches",

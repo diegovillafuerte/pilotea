@@ -7,18 +7,25 @@
  *  - `killSwitches` = packages that have row(s) but NO active row → the package is *known* but
  *    deliberately serving no spec right now ("actualizando soporte…"). Flipping a package's rows to
  *    `active = false` is therefore the kill switch.
- *  - `bundleVersion` = the maximum `spec_version` across all rows (active or not). Spec versions are
- *    monotonic per the table's unique index + our authoring convention, so this only ever increases
- *    as specs are revised or a kill toggles — which is exactly the monotonic guarantee the client
- *    enforces (it rejects a bundle whose version is ≤ its last-known-good).
+ *  - `bundleVersion` = `parser_bundle_revision.revision`, which a trigger raises on every change to
+ *    `parser_configs` (migration 0013). The client rejects a bundle whose version is ≤ its
+ *    last-known-good, so every change, a kill switch or a spec edited in place included, has to
+ *    raise it; the highest `spec_version`, the version used before, stays put on both.
  */
 
 import { desc } from "drizzle-orm";
-import { parserConfigs } from "../db/schema.js";
+import { parserBundleRevision, parserConfigs } from "../db/schema.js";
 import type { Database } from "../db/client.js";
 import type { SpecBundle, ParserSpecJson } from "./bundle.js";
 
 export async function buildActiveBundle(db: Database): Promise<SpecBundle> {
+  // The revision is read before the rows. The trigger raises it in the same transaction as the
+  // change, so rows read afterwards are at least as new as the version: a bundle can carry newer
+  // content under an older version (the next fetch carries it again under the newer one), never
+  // older content under a newer version, which a client would keep and then refuse the fix.
+  const [current] = await db.select().from(parserBundleRevision).limit(1);
+  if (!current) throw new Error("parser_bundle_revision has no row; run the migrations");
+
   const rows = await db
     .select()
     .from(parserConfigs)
@@ -27,11 +34,9 @@ export async function buildActiveBundle(db: Database): Promise<SpecBundle> {
   const activeSpecs: ParserSpecJson[] = [];
   const packagesWithRows = new Set<string>();
   const packagesWithActive = new Set<string>();
-  let maxSpecVersion = 0;
 
   for (const row of rows) {
     packagesWithRows.add(row.targetPackage);
-    if (row.specVersion > maxSpecVersion) maxSpecVersion = row.specVersion;
     if (row.active) {
       packagesWithActive.add(row.targetPackage);
       activeSpecs.push(row.spec as ParserSpecJson);
@@ -44,9 +49,7 @@ export async function buildActiveBundle(db: Database): Promise<SpecBundle> {
   }
 
   return {
-    // bundleVersion 0 would never beat a client's null-then-applied state; floor at 1 so an
-    // all-empty table still produces a valid, applicable bundle.
-    bundleVersion: Math.max(1, maxSpecVersion),
+    bundleVersion: current.revision,
     generatedAt: new Date().toISOString(),
     specs: activeSpecs,
     killSwitches,

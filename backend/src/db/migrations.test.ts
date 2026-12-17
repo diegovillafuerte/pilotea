@@ -119,3 +119,25 @@ describe("drizzle migrator upgrades", () => {
     await client.close();
   });
 });
+
+describe("parser bundle revision", () => {
+  it("starts at the highest spec_version a database already serves, then rises", async () => {
+    // A database from before the revision existed, serving bundleVersion 7 (its highest spec).
+    const before = journal.entries.findIndex((e) => e.tag.endsWith("_parser_bundle_revision"));
+    expect(before).toBeGreaterThan(0);
+    const client = await migrated(folderWithFirst(before));
+    await client.query(
+      `insert into parser_configs (target_package, version_range, spec_version, spec)
+       values ('com.ubercab.driver', '1-', 7, '{}'), ('com.didiglobal.driver', '1-', 2, '{}')`,
+    );
+    await migrate(drizzle(client), { migrationsFolder: migrationsDir });
+
+    const revision = async () =>
+      (await client.query<{ revision: number }>("select revision from parser_bundle_revision")).rows[0]!
+        .revision;
+    expect(await revision()).toBe(7);
+    await client.query("update parser_configs set active = false where spec_version = 2");
+    expect(await revision()).toBe(8);
+    await client.close();
+  });
+});

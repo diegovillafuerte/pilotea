@@ -211,9 +211,14 @@ killSwitches{} }`:
 - `killSwitches` — packages that have row(s) but **no active row**; flipping a
   package's rows to `active=false` is the kill switch (the client drops that
   platform's spec and surfaces a "support updating" state).
-- `bundleVersion` — `max(spec_version)` across rows (monotonic); the client
-  rejects any bundle whose version is ≤ its last-known-good, blocking
-  downgrade/replay.
+- `bundleVersion` — the `parser_bundle_revision` row, which a trigger on
+  `parser_configs` raises on every insert, update, delete or truncate
+  (migration 0013), so a kill switch or a spec edited in place reaches apps
+  too. The client rejects any bundle whose version is ≤ its last-known-good,
+  blocking downgrade/replay. The revision started at `max(spec_version)`, the
+  version bundles carried before, so an app holding one takes the next change.
+  After deploying 0013, `select revision from parser_bundle_revision` should
+  be at least the `bundleVersion` the current bundle showed before the deploy.
 
 Signing uses an ECDSA **P-256** key (`SHA256withECDSA`) — Ed25519 isn't
 available on Android < API 33 and minSdk is 26. The key is resolved by
