@@ -71,6 +71,21 @@ class DidiWithheldReadingPipelineTest {
 
     private fun List<OfferEvent>.parsed() = filterIsInstance<OfferEvent.Parsed>().singleOrNull()?.card
 
+    /** The real S25 Más Rápido layout (2026-11-06), bounds verbatim; [headline] as given, its supplement cut in two. */
+    private fun masRapidoSplit(headline: String) = listOf(
+        OcrBlock("X", OcrBounds(957, 163, 997, 200)), OcrBlock("Más Rápido", OcrBounds(104, 836, 371, 888)),
+        OcrBlock(headline, OcrBounds(84, 973, 541, 1085)), OcrBlock("1 punto", OcrBounds(97, 1135, 249, 1188)),
+        OcrBlock("9 \$30.46", OcrBounds(77, 1287, 300, 1335)), OcrBlock("de tarifa Más Rápido", OcrBounds(318, 1289, 830, 1333)),
+        OcrBlock("6 min (688 m)", OcrBounds(152, 1694, 495, 1746)), OcrBlock("54 min (13.1 km)", OcrBounds(165, 1902, 536, 1956)))
+
+    // Codex reader 2, blocker 3: a correct $152.36 first reading, then two captures (at the lane's 850 ms) that lose the
+    // headline's "$" and cut the supplement line in two. The outlier guard has too few priors to judge them, and two
+    // agreeing readings revise a fare: the supplement's $30.46 must not be read as one.
+    @Test fun `a supplement split over its row never revises a correct fare`() {
+        val events = run(listOf(masRapidoSplit("\$152.36")) + List(2) { masRapidoSplit("152.36") }, stepMs = 850)
+        assertEquals(listOf(152.36, 152.36, 152.36), events.map { it.parsed()?.fare })
+    }
+
     @Test fun `a trip leg that reads 30 km or 3 km on every frame gets the grey notice, never a verdict`() {
         val events = run(List(4) { didiCard("\$180.79", "29 min (30 km)") })
         assertTrue("No frame publishes an offer: $events", events.flatten().none { it is OfferEvent.Parsed })

@@ -77,7 +77,7 @@ class DidiOcrParser {
         // Any amount where a fare stands, agreed or withheld and above the legs or not: presence never
         // depends on which reading of the price wins. A fare supplement's amount is a card's, never its fare.
         val amount = extractFare(blocks, firstLeg = null) != null || blocks.any { b ->
-            fareSupplement.containsMatchIn(b.text) && fareRegex.findAll(b.text).any {
+            isFareSupplement(b, blocks) && fareRegex.findAll(b.text).any {
                 (it.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) > 0.0
             }
         }
@@ -103,19 +103,27 @@ class DidiOcrParser {
      */
     private val fareSupplement = Regex("""tarifa base|de\s+tarifa|adicional""", RegexOption.IGNORE_CASE)
 
+    /**
+     * An amount on a fare supplement's row: never the fare or where it is drawn, yet card evidence. The row decides, not
+     * the box: OCR can cut the line between its amount and its words (Codex reader 2, blocker 3).
+     */
+    private fun isFareSupplement(block: OcrBlock, blocks: List<OcrBlock>) = fareSupplement.containsMatchIn(row(block, blocks))
+
     /** Never the fare or where it is drawn ([extractFare], [visibleFareBounds]): a fare supplement, a bonus, a "+" amount. */
-    private fun isSupplement(block: OcrBlock) = fareSupplement.containsMatchIn(block.text) ||
+    private fun isSupplement(block: OcrBlock, blocks: List<OcrBlock>) = isFareSupplement(block, blocks) ||
         block.text.contains("bono", ignoreCase = true) || block.text.trimStart().startsWith("+")
 
     /** Currency and rate suffixes can be separate OCR boxes; inspect the visual row as Uber does. */
-    private fun isRate(block: OcrBlock, blocks: List<OcrBlock>): Boolean {
+    private fun isRate(block: OcrBlock, blocks: List<OcrBlock>) = rateContext.containsMatchIn(row(block, blocks))
+
+    /** The text of [block]'s visual row: the boxes overlapping it by at least half the shorter one's height. */
+    private fun row(block: OcrBlock, blocks: List<OcrBlock>): String {
         val a = block.bounds
-        val context = blocks.filter { other ->
+        return blocks.filter { other ->
             val b = other.bounds
             val overlap = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
             other == block || overlap >= minOf(a.bottom - a.top, b.bottom - b.top) * 0.5
         }.sortedBy { it.bounds.left }.joinToString(" ") { it.text }
-        return rateContext.containsMatchIn(context)
     }
 
     /**
@@ -139,7 +147,7 @@ class DidiOcrParser {
         val above = firstLeg?.top ?: button?.bounds?.top
         val column = listOfNotNull(firstLeg, button?.bounds)
         val headline = paymentBlocks
-            .filterNot { acceptRegex.containsMatchIn(it.text) || isSupplement(it) }
+            .filterNot { acceptRegex.containsMatchIn(it.text) || isSupplement(it, blocks) }
             .filter { above == null || it.bounds.bottom <= above }
             .filter { b -> column.isEmpty() || column.any { it.left < b.bounds.right && b.bounds.left < it.right } }
             .mapNotNull { b -> fareRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) } }
@@ -158,7 +166,7 @@ class DidiOcrParser {
      */
     private fun visibleFareBounds(blocks: List<OcrBlock>, firstLegTop: Int?): OfferContentBounds? {
         if (firstLegTop == null) return null
-        return blocks.filterNot { isRate(it, blocks) || acceptRegex.containsMatchIn(it.text) || isSupplement(it) }
+        return blocks.filterNot { isRate(it, blocks) || acceptRegex.containsMatchIn(it.text) || isSupplement(it, blocks) }
             .filter { it.bounds.bottom <= firstLegTop && fareRegex.containsMatchIn(it.text) }
             .maxByOrNull { it.bounds.bottom - it.bounds.top }
             ?.bounds?.let { OfferContentBounds(it.left, it.top, it.right, it.bottom) }

@@ -305,6 +305,24 @@ class DidiOcrParserTest {
         }
     }
 
+    // Codex reader 2, blocker 3: OCR may cut the supplement line into adjacent boxes on its row, the amount in one and
+    // its words in the next (none of the 836 saved DiDi frames with a supplement did; modeled on the recorded row). The
+    // row decides, as for a rate: the amount is never the fare or where it is drawn, and still marks the card.
+    @Test
+    fun `a supplement split over adjacent boxes of its row is never the fare or its bounds, yet still marks the card`() {
+        val split = masRapido.flatMap {
+            if (it.text.startsWith("9 \$30.46")) listOf(block("9 \$30.46", 77, 1287, 300, 1335),
+                block("de tarifa Más Rápido", 318, 1289, 830, 1333)) else listOf(it)
+        }
+        assertEquals(152.36, parser.parse(split)!!.fare!!, 0.001)
+        val unread = split.map { if (it.text == "\$152.36") it.copy(text = "152.36") else it }
+        assertTrue(parser.hasCardSignature(unread))
+        val card = parser.parse(unread)!!
+        assertNull("No fare from the supplement", card.fare)
+        assertNull("The supplement is not where the fare is drawn", card.fareBounds)
+        assertEquals(2, listOfNotNull(card.pickupDistanceKm, card.tripDistanceKm).size)
+    }
+
     private fun block(text: String, l: Int, t: Int, r: Int, b: Int) =
         OcrBlock(text, OcrBounds(l, t, r, b))
 }
