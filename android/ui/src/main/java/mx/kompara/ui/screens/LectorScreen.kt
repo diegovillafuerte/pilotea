@@ -14,6 +14,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.*
 import mx.kompara.data.service.*
 import mx.kompara.ui.R
 import mx.kompara.ui.components.*
+import mx.kompara.ui.notifications.NotificationAsk
 import mx.kompara.ui.stats.*
 import mx.kompara.ui.theme.KomparaTheme
 import mx.kompara.ui.theme.KomparaType
@@ -57,13 +61,18 @@ fun LectorScreen(onBack: () -> Unit, onHelp: () -> Unit, onPermission: () -> Uni
     val error by viewModel.error.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var consent by rememberSaveable { mutableStateOf(false) }
+    // C-07: read again on every return, so the row leaves once the driver allowed the notices in Android's settings.
+    fun blocked() = !NotificationManagerCompat.from(context).areNotificationsEnabled()
+    var notificationsBlocked by remember { mutableStateOf(blocked()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsBlocked = blocked() }
     SemaforoContent(state, onBack, onHelp, { action -> when (action) {
         SemaforoAction.PERMISSION -> onPermission()
         SemaforoAction.BATTERY -> onBattery()
         SemaforoAction.CAPTURE -> consent = true
         SemaforoAction.SETTINGS -> mx.kompara.ui.onboarding.AccessibilitySettings.open(context)
         SemaforoAction.RESUME -> viewModel.resume()
-    } }, modifier, error = error, retry = viewModel::retry)
+    } }, modifier, error = error, retry = viewModel::retry,
+        notifications = { HoyHostLinks.notifications(context) }.takeIf { notificationsBlocked })
     if (consent) AlertDialog(onDismissRequest = { consent = false },
         title = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_title)) },
         text = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_body)) },
@@ -72,10 +81,13 @@ fun LectorScreen(onBack: () -> Unit, onHelp: () -> Unit, onPermission: () -> Uni
         }) { Text("Continuar") } }, dismissButton = { TextButton({ consent = false }) { Text("Ahora no") } })
 }
 
-/** J4: the state, a proof row per app, two links. Off, the state carries the cause and one button (as L3). */
+/**
+ * J4: the state, a proof row per app, two links. Off, the state carries the cause and one button (as L3). [notifications]:
+ * the notices are blocked, and this opens the app's notification settings (C-07).
+ */
 @Composable
 fun SemaforoContent(state: SemaforoState?, back: () -> Unit, help: () -> Unit, primary: (SemaforoAction) -> Unit,
-    modifier: Modifier = Modifier, error: String? = null, retry: () -> Unit = {}) {
+    modifier: Modifier = Modifier, error: String? = null, retry: () -> Unit = {}, notifications: (() -> Unit)? = null) {
     var disclosure by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Semáforo", modifier, ScreenKind.DRILL, back, footer = state?.primary?.let { action -> {
         PrimaryButton(state.primaryLabel!!, { primary(action) })
@@ -110,6 +122,7 @@ fun SemaforoContent(state: SemaforoState?, back: () -> Unit, help: () -> Unit, p
             Rule()
         }
         Spacer(Modifier.height(20.dp))
+        notifications?.let { AjustesRow(NotificationAsk.LABEL, NotificationAsk.WHY, onClick = it) }
         AjustesRow("¿No ves el semáforo?", link = true, onClick = help)
         AjustesRow("Qué lee Kompara", link = true, onClick = { disclosure = true })
     }

@@ -14,6 +14,7 @@ import mx.kompara.ui.components.*
 import mx.kompara.ui.format.Formatters
 import mx.kompara.ui.service.statusLabel
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
 
 /** Hoy's body: the day (L1), the first day (L2), or the semáforo off (L3). */
@@ -96,8 +97,10 @@ object GananciasStats {
         }
         if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings)
             .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.") else it }
-            // C-08: a card the reader showed "Sin lectura" on is not a read, so the first day stays; its promise changes.
-            .let { if (reader.lastUnreadAt != null) it.copy(line = "Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.") else it })
+            // C-08: a card the reader showed "Sin lectura" on is not a read, so the first day stays; its promise changes,
+            // on the day it happened only.
+            .let { first -> reader.lastUnreadAt?.takeIf { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == date }
+                ?.let { first.copy(line = "Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.") } ?: first })
         return GananciasUiState(HoyMode.DAY, status, yesterday = yesterday)
     }
 

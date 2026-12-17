@@ -69,10 +69,13 @@ class MeasuredVerdictChipTest {
         assertEquals(OverlayPlacement.Displayed(OverlayPosition(176,158),ChipSize(205,56),PlateFormat.COMPACT),shown())
         compose.onNodeWithTag("plate").assertHeightIsEqualTo(56.dp)
         compose.onNodeWithContentDescription("Abajo de tu mínimo: 1.09 pesos por kilómetro, neto").assertExists()
-        compose.runOnIdle { scale=1.3f } // 72.8 dp no longer fits the band, and no dock clears the card
+        // 72.8 dp no longer fits the band, and no dock clears the card. This used to hide the chip; since the A-10
+        // follow-up a plate too tall for every slot is drawn at the next smaller scale, here the 1× pill.
+        compose.runOnIdle { scale=1.3f }
         compose.waitForIdle()
-        assertTrue(decision is OverlayPlacement.Suppressed)
-        compose.onAllNodes(hasContentDescription("pesos",substring=true)).assertCountEquals(0)
+        assertEquals(OverlayPlacement.Displayed(OverlayPosition(176,158),ChipSize(205,56),PlateFormat.COMPACT),shown())
+        compose.onNodeWithTag("plate").assertHeightIsEqualTo(56.dp)
+        compose.onNodeWithContentDescription("Abajo de tu mínimo: 1.09 pesos por kilómetro, neto").assertExists()
         compose.runOnIdle { scale=1f; g=geometry(); value=bid.copy(band=ReglaBand.Rated(ReglaPosition.BELOW,BigDecimal("-99999999999999999999999999999999999999.99"))) }
         compose.waitForIdle()
         assertTrue("long rates must be measured rather than clipped",decision is OverlayPlacement.Suppressed)
@@ -115,6 +118,43 @@ class MeasuredVerdictChipTest {
             assertEquals("the drawn plate is the placed one",ChipSize(shown.size.width,shown.size.height),
                 compose.onNodeWithTag("chip").fetchSemanticsNode().size.let { ChipSize(it.width,it.height) })
         }
+    }
+
+    /**
+     * A-10 follow-up: a smaller plate is drawn only when neither format fits at the driver's own text size. On a 393 dp
+     * phone at 2× the bid's tray (385 dp) is too wide but its plain pill (337 dp) fits: the driver keeps the pill at the size
+     * they chose, where the first fix drew the tray at 1.3×.
+     */
+    @Test fun `at twice the text size the plain pill at the driver's size wins over a smaller plate with the tray`() {
+        var decision: OverlayPlacement? = null
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f,2f)) { KomparaTheme {
+            val g=geometry()
+            MeasuredVerdictChip(bid,g,OverlayViewport(g.displayBounds,1f,g.orientation),1000,null,true,true,false,
+                VerdictChipCallbacks(),Modifier.testTag("chip")) { decision=it }
+        } } }
+        compose.waitForIdle()
+        val shown=decision as OverlayPlacement.Displayed
+        assertEquals(PlateFormat.COMPACT,shown.format)
+        assertEquals("the 2× pill is 56 dp × 2 tall",112,shown.size.height)
+        assertEquals(ChipSize(shown.size.width,shown.size.height),
+            compose.onNodeWithTag("chip").fetchSemanticsNode().size.let { ChipSize(it.width,it.height) })
+    }
+
+    /**
+     * A-10 follow-up: height can block placement too. A 70 px band over a tall card holds no 1.3× plate (72.8 dp) and no dock
+     * clears the card; the 1× pill fits, so the chip is drawn at 1× instead of not at all.
+     */
+    @Test fun `a plate too tall for every slot falls back to a smaller scale`() {
+        var decision: OverlayPlacement? = null
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f,1.3f)) { KomparaTheme {
+            val g=geometry(230)
+            MeasuredVerdictChip(model,g,OverlayViewport(g.displayBounds,1f,g.orientation),1000,null,true,true,false,
+                VerdictChipCallbacks(),Modifier.testTag("chip")) { decision=it }
+        } } }
+        compose.waitForIdle()
+        assertEquals(OverlayPlacement.Displayed(OverlayPosition(176,158),ChipSize(205,56),PlateFormat.FULL),decision)
+        compose.onNodeWithText("K").assertExists()
+        compose.onNodeWithTag("chip").assertHeightIsEqualTo(56.dp)
     }
 
     @Test fun `an offer without counter-offers measures the plain pill twice`() {

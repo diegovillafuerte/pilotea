@@ -23,9 +23,9 @@ import mx.kompara.ui.stats.DayDetailUiState
 import mx.kompara.ui.theme.KomparaTheme
 
 /**
- * One Ganancias frame (L1–L8, "empty", "short", "stopped") in the real shell, from [GananciasFixture]. The offer and
- * calculation sheets are drawn in the window over the shell, as the OS sheet would sit; the explicit
- * `gananciasFrame` debug intent only.
+ * One Ganancias frame (L1–L8, "empty", "short", "stopped", "avisos") in the real shell, from [GananciasFixture]. The offer
+ * and calculation sheets are drawn in the window over the shell, as the OS sheet would sit; the explicit
+ * `gananciasFrame` debug intent only. "avisos" is L2 with the notices' ask due (C-07).
  */
 @Composable
 fun GananciasFixtureHost(frame: String, modifier: Modifier = Modifier) {
@@ -36,8 +36,9 @@ fun GananciasFixtureHost(frame: String, modifier: Modifier = Modifier) {
     Box(modifier) {
         KomparaShell(nav) {
             composable(KomparaDestination.GANANCIAS.route) {
-                GananciasContent(fixture.ganancias(frame), if (week) 1 else 0, DayDetailUiState.Loaded(fixture.dayPresentation(frame)),
-                    fixture.weekState(if (week) frame else "L5"), GananciasActions())
+                val data = if (frame == "avisos") "L2" else frame
+                GananciasContent(fixture.ganancias(data), if (week) 1 else 0, DayDetailUiState.Loaded(fixture.dayPresentation(data)),
+                    fixture.weekState(if (week) frame else "L5"), GananciasActions(), notifications = {}.takeIf { frame == "avisos" })
             }
             composable("${KomparaDestination.DAY_DETAIL_ROUTE}/{day}?offerId={offerId}&ledger={ledger}", arguments = listOf(
                 navArgument("day") { type = NavType.StringType },

@@ -118,7 +118,8 @@ class GananciasScreenTest {
         compose.onNode(isSelectable() and hasText("Semana")).assertDoesNotExist()
         compose.onNodeWithText("Semáforo apagado", substring = true).performClick()
         assertTrue("the tab shows the cause, so the line opens nothing", opened.isEmpty())
-        compose.onNodeWithText("Ver mis ganancias").performScrollTo().performClick()
+        // The row sits with the buttons, outside the scrolling cause (C-09 follow-up): no scroll is needed to reach it.
+        compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed().performClick()
         compose.onNode(isSelectable() and hasText("Semana")).assertExists()
         compose.onNodeWithText("$6,480").assertExists()
         compose.onNodeWithText("Falta el permiso de Accesibilidad").assertDoesNotExist()
@@ -128,6 +129,55 @@ class GananciasScreenTest {
             mx.kompara.data.settings.Settings.DEFAULT) }
         compose.onNodeWithText("Activa el semáforo").assertExists()
         compose.onNodeWithText("Ver mis ganancias").assertDoesNotExist()
+    }
+
+    /**
+     * C-09 follow-up: at 320 dp and 2× text the cause fills the scrolling part of L3, and "Ver mis ganancias" sat below it
+     * with no hint. It now sits with the buttons, on screen without scrolling.
+     */
+    @Test fun `at 320 dp and twice the text the way to the earnings is on screen without scrolling`() {
+        var frame by mutableStateOf("L3")
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) { KomparaTheme(darkTheme = true) {
+            Box(Modifier.width(320.dp).height(852.dp)) { key(frame) { GananciasFixtureHost(frame, Modifier.fillMaxSize()) } }
+        } } }
+        for (id in listOf("L3", "stopped")) {
+            compose.runOnIdle { frame = id }
+            compose.waitForIdle()
+            compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed()
+        }
+    }
+
+    /** C-07: the notices' permission is asked from a row that says what they are for; only its tap opens Android's dialog. */
+    @Test fun `the notices are asked for from a row that says why`() {
+        val f = fixture
+        var asks = 0
+        var due by mutableStateOf(true)
+        compose.setContent { KomparaTheme { GananciasContent(f.ganancias("L2"), 0, DayDetailUiState.Loading(""), f.weekState("L5"),
+            GananciasActions(), notifications = if (due) ({ asks++ }) else null) } }
+        compose.onNodeWithText("Recibe un aviso si dejamos de leer tus ofertas y cuando tu semana esté lista.").assertIsDisplayed()
+        compose.onNodeWithText("Activar avisos").assertIsDisplayed().performClick()
+        assertEquals(1, asks)
+        compose.runOnIdle { due = false }
+        compose.onNodeWithText("Activar avisos").assertDoesNotExist()
+        compose.onNodeWithText("Listo. Abre tu app de viajes.").assertExists()
+    }
+
+    /** C-07's row has no kit frame: "avisos" is L2 with the ask due, day at 393 dp and night at 320 dp / 2×. */
+    @Test fun `the notices' row matches its reviewed baselines`() {
+        var dark by mutableStateOf(false)
+        var font by mutableFloatStateOf(1f)
+        var width by mutableIntStateOf(393)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme(darkTheme = dark) {
+            Box(Modifier.width(width.dp).height(852.dp)) { GananciasFixtureHost("avisos", Modifier.fillMaxSize()) }
+        } } }
+        for (case in listOf(Case("avisos", false, 1f, 393), Case("avisos", true, 2f, 320))) {
+            compose.runOnIdle { dark = case.dark; font = case.font; width = case.width }
+            compose.waitForIdle()
+            compose.onNodeWithText("Activar avisos").assertIsDisplayed()
+            val name = V4Snapshot.name("ganancias", case.frame, case.dark, case.width, case.font)
+            V4Snapshot.assertNothingClipped(compose, name)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+        }
     }
 
     @Test fun `Hoy and Semana open the Semáforo screen the offer sheet the calculation and the days`() {

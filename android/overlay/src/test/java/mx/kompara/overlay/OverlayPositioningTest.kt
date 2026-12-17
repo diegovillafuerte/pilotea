@@ -27,20 +27,6 @@ class OverlayPositioningTest {
         geometry().copy(source = HostGeometrySource.OCR_TEXT_BOUNDS,
             ocrEvidence = HostOcrGeometryEvidence(mask, upper, routes, false))
 
-    /** A-10: the width MeasuredVerdictChip fits its plate to is exactly what a slot's horizontal test admits. */
-    @Test fun `the widest plate is the widest a slot admits, inside the 12 dp edges and the insets`() {
-        for (v in listOf(viewport, viewport.copy(systemInsets = OverlayInsets(left = 60, right = 10)), viewport.copy(backInsets = OverlayInsets(30, 0, 40, 0)))) {
-            val g = geometry().copy(displayBounds = v.bounds)
-            val widest = OverlayPositioning.widestPlate(v)
-            val left = maxOf(v.safeBounds.left, v.bounds.left + v.dp(12))
-            val fits = ChipSize(widest, 100)
-            val y = g.offerCard.top - v.dp(16) - 100
-            assertTrue("$v: $widest px fits", OverlayPositioning.valid(OverlayPosition(left, y), fits, g, v))
-            assertFalse("$v: a pixel more does not", OverlayPositioning.valid(OverlayPosition(left, y), fits.copy(width = widest + 1), g, v))
-        }
-        assertEquals(786 - 2 * 24, OverlayPositioning.widestPlate(viewport))
-    }
-
     @Test fun `masked header with a rigid route shift raises the ceiling to its displaced position`() {
         val tracker = PlacementEvidence()
         val initial = ocrGeometry(listOf(HostRect(40, 650, 600, 730)),

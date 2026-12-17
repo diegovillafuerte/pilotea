@@ -106,9 +106,13 @@ fun SettingsFixtureHost(frame: String) {
             "J2", "J7", "hour" -> ThresholdsContent(f.limits(frame), { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {})
             "J3", "electric", "direct" -> CostProfileContent(f.costs(frame), {}, {})
             "J4", "off", "prepared", "stopped", "attention" -> SemaforoContent(semaforoState(f.readiness(if (frame == "J4") "working" else frame), f.zone), {}, {}, {})
+            // C-07: J4 with the notices blocked.
+            "avisos" -> SemaforoContent(semaforoState(f.readiness("working"), f.zone), {}, {}, {}, notifications = {})
             "J5", "signed-out" -> TusDatosContent(TusDatosState(loaded = true, signedIn = frame == "J5"), externalDeletion = "https://kompara.mx/borrar")
             "erased" -> TusDatosContent(TusDatosState(loaded = true, signedIn = true, result = "Datos del teléfono borrados"))
             "J6" -> HelpContent(supportAvailable = true)
+            // C-12: the colours answer open, with the counter-offer tray's line.
+            "colores" -> HelpContent(initialAnswer = "colores", supportAvailable = true)
             "P1" -> PitchScreen({}, autoplay = false)
             "P2" -> DisclosureScreen({}, {})
             "P3", "missing", "granted" -> AccessibilityGrantScreen(PermissionReturnState(ready = frame == "granted", missing = frame == "missing"), {}, {})
