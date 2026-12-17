@@ -9,7 +9,8 @@ package mx.kompara.ocr
  * misread, and the point belongs immediately before the final digit:
  *   "130" → "13.0",  "10" → "1.0",  "04" → "0.4",  "456" → "45.6".
  * DiDi Conductor makes no such promise: it prints some distances whole ("30 km"), so [DidiOcrParser]
- * treats this result as a candidate and keeps it only when the printed km exceed the row's minutes.
+ * treats this result as a candidate: it keeps whichever of the two readings is at a plausible speed
+ * for the row's minutes, and withholds the distance when both or neither are.
  * Left uncorrected this is a 10× error: a 13.0 km trip read as 130 km makes net $/km look ~10× too low
  * and paints a great ride RED — live capture 2026-06-15, fixture `ocr_1781569264865.json`
  * ("Viaje: 51 min (130 km)" + "A5 min (L0 km)" for a real 13.0 km / 1.0 km Uber offer).

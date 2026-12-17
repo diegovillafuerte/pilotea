@@ -5,11 +5,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 0.2.20: DiDi prints whole kilometres with no decimal on some cards (`59 min (30 km)`), and OCR can
- * also drop the point from a decimal (`31 min (50 km)` among `31 min (5.0 km)`). A km token with no
- * separator is the number as printed unless that is more than the row's own minutes (faster than
- * 60 km/h); then OCR dropped the point. Per row, per frame, no memory. Unread minutes keep the
- * printed value and metres are never touched.
+ * DiDi prints whole kilometres with no decimal on some cards (`59 min (30 km)`), and OCR can also drop
+ * the point from a decimal (`31 min (50 km)` among `31 min (5.0 km)`). A km token of two or more digits
+ * with no separator has two readings, as printed and with the point restored. A reading is plausible
+ * from 5 to 110 km/h at the row's own minutes (the bounds' evidence: `DidiOcrParser.MIN_READING_KMH`,
+ * review A-01). The one plausible reading wins; when both are plausible, neither is, or the minutes are
+ * unread, the distance is withheld: no verdict from a guess. Per row, per frame, no memory. A token
+ * with its separator, a single digit and metres are read as printed.
  */
 class DidiWholeKmTest {
     private val parser = DidiOcrParser()
@@ -24,6 +26,8 @@ class DidiWholeKmTest {
     private fun trip(row: String) = card("\$99.00", "5 min (1.2 km)", row)
 
     private fun assertTripKm(row: String, km: Double) = assertEquals(row, km, trip(row).tripDistanceKm!!, 0.001)
+
+    private fun assertTripWithheld(row: String) = assertNull(row, trip(row).tripDistanceKm)
 
     // DidiIconGlueTest's geometry: a row at [left], its address line in the text column at 152.
     private fun gluedCard(text: String, left: Int) = parser.parse(listOf(
@@ -51,21 +55,45 @@ class DidiWholeKmTest {
         assertEquals(13.0, read.tripDistanceKm!!, 0.001)
     }
 
-    @Test fun `whole km up to the row's own minutes stay as printed`() {
-        assertTripKm("30 min (30 km)", 30.0) // exactly 60 km/h
-        assertTripKm("20 min (20 km)", 20.0)
-        assertTripKm("120 min (105 km)", 105.0) // three digits follow the same rule
+    /** Review A-01: 30 km in 29 minutes (62 km/h) is a highway trip, 3 km in 29 minutes (6.2 km/h) a jam. */
+    @Test fun `a fast whole-km trip is withheld, never read 3 km`() {
+        val read = card("\$180.79", "5 min (1.2 km)", "29 min (30 km)")
+        assertNull(read.tripDistanceKm)
+        assertEquals(29.0, read.tripDurationMin!!, 0.001)
+        assertEquals(1.2, read.pickupDistanceKm!!, 0.001)
+        assertEquals(180.79, read.fare!!, 0.001)
+        assertEquals("Both legs were read: still a known offer shape", "DRIVER_PAYMENT", read.paymentBasis)
     }
 
-    /** 21 km in 21 minutes computes 60.00000000000001 km/h: the rule compares km to minutes, not a speed. */
-    @Test fun `km equal to minutes stays as printed where a speed would round above 60`() {
-        assertTripKm("21 min (21 km)", 21.0)
-        assertTripKm("11 min (11 km)", 11.0)
+    @Test fun `when both readings are plausible the distance is withheld`() {
+        assertTripWithheld("19 min (20 km)")
+        assertTripWithheld("20 min (20 km)")
+        assertTripWithheld("30 min (30 km)")
+        assertTripWithheld("120 min (105 km)") // three digits: 52.5 or 5.25 km/h
+        assertTripWithheld("31 min (50 km)") // a real June frame (true 5.0): 96.8 or 9.7 km/h
     }
 
-    @Test fun `unread minutes keep the printed value`() {
+    @Test fun `the plausible band is 5 to 110 km per hour, both ends included`() {
+        assertTripWithheld("60 min (50 km)") // 5.0 km at exactly 5 km/h
+        assertTripKm("60 min (49 km)", 49.0) // 4.9 km would be under 5 km/h
+        assertTripWithheld("30 min (55 km)") // 55 km at exactly 110 km/h
+        assertTripKm("30 min (56 km)", 5.6) // 56 km would be 112 km/h
+    }
+
+    @Test fun `an implausibly fast printed reading gets its point back`() {
+        assertTripKm("47 min (122 km)", 12.2) // 156 km/h as printed
+        val read = card("\$99.00", "14 min (75 km)", "39 min (17.3 km)") // a real June pickup, 321 km/h as printed
+        assertEquals(7.5, read.pickupDistanceKm!!, 0.001)
+    }
+
+    @Test fun `when neither reading is plausible the distance is withheld`() {
+        assertTripWithheld("243 min (14 km)") // 3.5 or 0.35 km/h
+        assertTripWithheld("1 min (25 km)") // 1,500 or 150 km/h
+    }
+
+    @Test fun `unread minutes cannot choose, so the distance is withheld`() {
         val read = trip("— min (30 km)")
-        assertEquals(30.0, read.tripDistanceKm!!, 0.001)
+        assertNull(read.tripDistanceKm)
         assertNull(read.tripDurationMin)
     }
 
@@ -75,27 +103,17 @@ class DidiWholeKmTest {
         assertEquals(16.0, read.pickupDistanceKm!!, 0.001)
     }
 
-    @Test fun `questioned minutes that stay unread keep the printed value`() {
+    @Test fun `questioned minutes that stay unread withhold the distance`() {
         val read = gluedCard("900 min (12 km)", 156)
         assertNull(read.pickupEtaMin)
-        assertEquals(12.0, read.pickupDistanceKm!!, 0.001)
+        assertNull(read.pickupDistanceKm)
     }
 
-    /** Decoding on the raw 912 minutes would give 14.0; the row's true 12 minutes say the point was lost. */
-    @Test fun `a stripped icon can prove a dropped point`() {
+    /** On the raw 912 minutes neither reading is plausible; on the row's true 12 minutes both are (70 or 7 km/h). */
+    @Test fun `a stripped icon gives the minutes the band judges with`() {
         val read = gluedCard("912 min (14 km)", 97)
         assertEquals(12.0, read.pickupEtaMin!!, 0.001)
-        assertEquals(1.4, read.pickupDistanceKm!!, 0.001)
-    }
-
-    @Test fun `a real dropped point is still restored`() {
-        assertTripKm("31 min (50 km)", 5.0)
-        assertTripKm("47 min (122 km)", 12.2)
-    }
-
-    @Test fun `just past the row's minutes the point goes back`() {
-        assertTripKm("29 min (30 km)", 3.0)
-        assertTripKm("19 min (20 km)", 2.0)
+        assertNull(read.pickupDistanceKm)
     }
 
     @Test fun `both legs of a card are decided on their own minutes`() {
@@ -109,8 +127,10 @@ class DidiWholeKmTest {
         assertTripKm("1 min (9 km)", 9.0)
     }
 
-    @Test fun `a printed decimal is never touched`() {
+    @Test fun `a printed decimal is never touched, however fast`() {
         assertTripKm("9 min (16.4 km)", 16.4)
+        assertTripKm("5 min (16.4 km)", 16.4) // 197 km/h
+        assertTripKm("5 min (16,4 km)", 16.4)
     }
 
     @Test fun `metres are never touched`() {
