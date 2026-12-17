@@ -445,7 +445,8 @@ class OfferFramePipeline(
             val unpublished = signature && shownCard == null && !sessions.isPresent()
             lifecycleClassifier.onFrame("", shownCard, signature || sessions.isPresent(), hostPackage, capturedAtMs,
                 observedIdle = observedAbsent, transition = transition,
-                identityUnresolved = unpublished || decision?.identityUnresolved == true || contradicts)
+                identityUnresolved = unpublished || decision?.identityUnresolved == true || contradicts,
+                online = markers.isConfirmedIdleChrome(joined))
                 ?.let { OcrLifecycleBus.tryEmit(it) }
         }
 

@@ -579,6 +579,31 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(listOf("ACCEPTED", "PENDING"), result.offers.all().map { it.outcome })
     }
 
+    // Codex finding 5: the driver waits 35 minutes on Uber's recognised searching screen, read every ~0.85 s, then gets
+    // an offer. A repeated phase emits nothing, so the shift used to stop at the first idle read and the offer opened a
+    // new shift, dropping the wait. The wait stays in the shift. An offline screen or another app in front adds none.
+    @Test fun `waiting on the recognised searching screen stays in the shift`() {
+        val minute = 60_000L
+        val searching = listOf(OcrBlock("Buscando viajes", OcrBounds(240, 1940, 840, 2030)))
+        val waited = replay {
+            (0L until 35 * minute step 850).forEach { frame(searching, it, chip = null) }
+            frame(fixture(), 35 * minute)
+        }
+        val shift = waited.shifts.all().single()
+        assertNull(shift.endedAt)
+        assertEquals(35 * minute, shift.lastEventAt - shift.startedAt)
+
+        val offline = listOf(OcrBlock("Estás desconectado", OcrBounds(240, 1940, 840, 2030)))
+        val stopped = replay {
+            (0L until 10 * minute step 850).forEach { frame(searching, it, chip = null) }
+            (10 * minute until 25 * minute step 850).forEach { frame(offline, it, chip = null) }
+            (25 * minute until 40 * minute step 850).forEach { frame(searching, it, chip = null, host = null) }
+        }
+        assertTrue("Offline or away adds no shift time", stopped.shifts.all().single().let { it.lastEventAt - it.startedAt } <= 10 * minute)
+        assertTrue(stopped.trips.all().isEmpty())
+        assertTrue(stopped.offers.all().isEmpty())
+    }
+
     @Test fun `documented cancellation above card retires pending without a phantom trip or inherited offer`() {
         val cancelled = listOf(
             OcrBlock("¿Por qué cancelaste el viaje?", OcrBounds(100, 140, 980, 220)),

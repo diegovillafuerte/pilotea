@@ -63,9 +63,10 @@ data class OcrTripMarkers(
     /**
      * S25 idle home chrome: "Buscando viajes" (2026-06-18); "Buscando solicitud de viaje",
      * "Estás conectado" and the empty Trip Radar pill "Radar de solicitud de viaje 0"
-     * (shot-131226 / shot-131245, 2026-10-30). An offer frame never prints the empty pill.
+     * (shot-131226 / shot-131245, 2026-10-30). An offer frame never prints the empty pill. All of it is online:
+     * offline ("Estás desconectado") is none of it.
      */
-    private fun isConfirmedIdleChrome(text: String): Boolean =
+    fun isConfirmedIdleChrome(text: String): Boolean =
         listOf("Buscando viajes", "Buscando solicitud de viaje", "Estás conectado").any { text.contains(it, ignoreCase = true) } ||
             EMPTY_RADAR_PILL.containsMatchIn(text)
 

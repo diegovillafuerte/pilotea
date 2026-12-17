@@ -112,6 +112,7 @@ class TripLifecycleTracker @Inject constructor(
                 if (open != null && tripDao.cancel(open.id, now, "OBSERVED_HOST")) rollupTrigger.requestRollup()
                 resolvePending(platform, now, OfferOutcome.UNKNOWN)
             }
+            is LifecycleSignal.ShiftHeartbeat -> Unit // the shift, touched above, is all it moves
             is LifecycleSignal.ObservationLost -> {
                 // Losing visibility is not evidence that a taken trip ended or was cancelled.
                 // Retain a pending candidate until a subsequent observed state resolves it.

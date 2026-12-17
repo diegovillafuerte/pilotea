@@ -333,6 +333,30 @@ class OcrLifecycleClassifierTest {
         assertEquals(false, resolved.offerIdentityUnresolved)
     }
 
+    // Codex finding 5: a repeated phase emits nothing, so a recognised online or trip screen read on and on sends a
+    // shift heartbeat every 5 minutes (35 minutes at the lane's 0.85 s: 6 beats). Offline, unread or offer screens
+    // never do, and a stretch with no frames sends none.
+    @Test fun `a recognised online or trip screen read on and on beats the shift every 5 minutes`() {
+        val host = "com.ubercab.driver"
+        val minute = 60_000L
+        fun signals(text: String, card: OfferCard? = null, until: Long = 35 * minute) = OcrLifecycleClassifier().let { c ->
+            (0L..until step 850).mapNotNull { c.onFrame(text, card, card != null, host, it) }.drop(1)
+        }
+        for (text in listOf("Buscando viajes", "Viaje en curso | Finalizar viaje", acceptedScreen)) {
+            val beats = signals(text)
+            assertEquals(text, 6, beats.size)
+            assertTrue(text, beats.all { it is LifecycleSignal.ShiftHeartbeat && it.packageName == host })
+            assertTrue(text, beats.zipWithNext().all { (a, b) -> b.timestampMs - a.timestampMs in 5 * minute until 5 * minute + 850 })
+        }
+        for (text in listOf("Estás desconectado", "mapa ilegible")) assertEquals(text, emptyList<LifecycleSignal>(), signals(text))
+        assertEquals(emptyList<LifecycleSignal>(), signals("", card = uberCard))
+        // 20 minutes without frames send nothing; the first read back sends one beat, not a burst.
+        val gap = OcrLifecycleClassifier()
+        gap.onFrame("Buscando viajes", null, false, host, 0)
+        assertTrue(gap.onFrame("Buscando viajes", null, false, host, 20 * minute) is LifecycleSignal.ShiftHeartbeat)
+        assertNull(gap.onFrame("Buscando viajes", null, false, host, 20 * minute + 850))
+    }
+
     // A wall clock that steps back is no watched time, never negative: it cannot stretch a trip screen read past 5 s.
     @Test fun `a wall clock stepping back adds no watched time`() {
         val host = "com.ubercab.driver"

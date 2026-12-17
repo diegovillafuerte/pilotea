@@ -10,8 +10,8 @@ import mx.kompara.parsers.model.OfferCard
  *
  * OCR runs ~3×/s, so this emits only on a phase change, a new offer session or newly read fields.
  * The tracker's idle/trip handlers and shift heartbeat would otherwise be hammered with a DB write every frame.
- * Transitions are enough — the 30-min shift inactivity gap means a single idle signal keeps a shift
- * alive across normal between-offer waits.
+ * A transition keeps a shift alive across normal between-offer waits (the 30-min inactivity gap); a recognised
+ * online or trip screen read on for longer sends a shift-only heartbeat every 5 minutes (Codex 5).
  *
  * Phases:
  *  - **OFFER** — an offer card is on screen, per the caller's **debounced** [offerPresent] flag
@@ -61,6 +61,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     private var unreadForMs = 0L
     /** The last frame folded in; null at start and after observation was lost. */
     private var lastFrameAt: Long? = null
+    /** Codex 5: when this host's last phase signal or shift heartbeat went out. */
+    private var lastSignalAt: Long? = null
 
     /**
      * Reset to the initial phase. Called when capture restarts (re-consent) so a stale OFFER phase
@@ -75,6 +77,7 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         offerIdentityUnresolved = false
         tripScreenBeforeOffer = null
         screen = null; unreadForMs = 0L; lastFrameAt = null
+        lastSignalAt = null
     }
 
     /**
@@ -109,7 +112,9 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
      * @param identityUnresolved the pipeline could not tell this card from the next offer (a pending
      *   replacement, a contradiction, or a recognised card it never publishes); a trip screen after it links no
      *   offer until a card re-establishes an identity (A-02).
-     * @return a signal to publish, or null when nothing changed (steady phase / same offer session).
+     * @param online the frame shows confirmed online idle chrome ([OcrTripMarkers.isConfirmedIdleChrome]).
+     * @return a signal to publish, or null when nothing changed (steady phase / same offer session), except a
+     *   throttled [LifecycleSignal.ShiftHeartbeat] while a recognised online or trip screen keeps being read.
      */
     fun onFrame(
         joinedText: String,
@@ -120,6 +125,7 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         observedIdle: Boolean = false,
         transition: OcrLifecycleTransition = markers.transition(joinedText),
         identityUnresolved: Boolean = false,
+        online: Boolean = markers.isConfirmedIdleChrome(joinedText),
     ): LifecycleSignal? {
         val hostChanged = lastHost != hostPackage
         if (hostChanged) {
@@ -182,8 +188,16 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             Phase.IDLE, Phase.CANCELLED -> { screen = false; unreadForMs = 0L }
             else -> Unit
         }
-        if (next == phase) return null
+        if (next == phase) {
+            // Codex 5: a repeated phase emits nothing, so a recognised online or trip screen read on and on beats the
+            // shift every SHIFT_HEARTBEAT_MS. Offline, unread and offer screens never do; no frames, no beats.
+            val working = next == Phase.TRIP || next == Phase.ACCEPTED || next == Phase.IDLE && online
+            if (!working || lastSignalAt?.let { timestampMs - it in 0 until SHIFT_HEARTBEAT_MS } == true) return null
+            lastSignalAt = timestampMs
+            return LifecycleSignal.ShiftHeartbeat(hostPackage, timestampMs)
+        }
         phase = next
+        lastSignalAt = timestampMs
         return when (next) {
             Phase.TRIP -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs, inProgress = true,
                 offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
@@ -203,6 +217,12 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
          * 66 June card entries that came within 20 s of a marker.
          */
         const val SCREEN_SPAN_MS = 5_000L
+
+        /**
+         * Codex 5: how often a recognised online or trip screen read on and on touches the shift. A sixth of the
+         * shift's 30-minute inactivity gap: a few writes an hour, and a shift ends at most 5 minutes before its last read.
+         */
+        const val SHIFT_HEARTBEAT_MS = 5 * 60_000L
     }
 }
 
