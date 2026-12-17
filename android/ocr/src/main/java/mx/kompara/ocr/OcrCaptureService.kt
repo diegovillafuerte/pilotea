@@ -57,7 +57,9 @@ class OcrCaptureService : Service() {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private val diagnostics = OcrDiagnostics()
-    private val engine = OcrEngine()
+    private val engine by lazy { OcrEngine() }
+    /** The frame recognizer; tests replace it (as SilentScreenshotLane takes one) before any frame arrives. */
+    internal var recognize: suspend (Bitmap) -> List<OcrBlock>? = { engine.recognize(it) }
     // All parse → verdict → ledger logic lives in the shared, capture-source-agnostic pipeline so this
     // MediaProjection lane and the API 30+ [SilentScreenshotLane] can never drift (B-091).
     @javax.inject.Inject lateinit var readiness: mx.kompara.data.service.ReaderReadinessRepository
@@ -83,14 +85,15 @@ class OcrCaptureService : Service() {
         onUndeliveredElement = { it.bitmap.recycle() },
     )
     private var consumerStarted = false
-    private var ocrTimeouts = 0
+    /** Consecutive frames OCR did not answer, by error or timeout; an answered frame clears the run (A-06). */
+    private var ocrFailures = 0
     // Session/permit checks and pipeline publication share the arbiter's monitor with both lanes.
     // Slow recognition remains outside the monitor; an obsolete completion cannot publish.
 
     // chipRect is snapshotted at CAPTURE time so the mask matches THESE pixels: OCR is async, and a
     // drag/attach/detach between capture and parse would otherwise misalign the live rect with the
     // frame (leak the old chip block, or blank host text at the new spot). See [ChipMask].
-    private data class CapturedFrame(val permit: CapturePermit, val host: String, val burst: Long, val bitmap: Bitmap, val chipRect: ScreenRect?, val token: Long,
+    internal data class CapturedFrame(val permit: CapturePermit, val host: String, val burst: Long, val bitmap: Bitmap, val chipRect: ScreenRect?, val token: Long,
         val capturedAtMs: Long, val density: Float, val accessibility: mx.kompara.capture.HostWindowEvidence?,
         val windowOwnership: mx.kompara.capture.HostWindowOwnership?)
 
@@ -288,7 +291,7 @@ class OcrCaptureService : Service() {
         }, null)
     }
 
-    private suspend fun runOcr(frame: CapturedFrame) {
+    internal suspend fun runOcr(frame: CapturedFrame) {
         if (ownership.permit(frame.permit.session) != frame.permit || !readiness.canRead(token = frame.token)) {
             diagnostics.blocked("MediaProjection readiness/canRead false or stale capture token")
             frame.bitmap.recycle()
@@ -296,7 +299,7 @@ class OcrCaptureService : Service() {
         }
         val display = mx.kompara.parsers.model.HostRect(0, 0, frame.bitmap.width, frame.bitmap.height)
         val blocks = try {
-            engine.recognize(frame.bitmap)
+            recognize(frame.bitmap)
         } catch (cancellation: CancellationException) {
             // Scope cancelled (teardown) mid-recognition: ML Kit's native task may still be reading
             // the bitmap, so do NOT recycle here — GC reclaims it on shutdown rather than risk a
@@ -306,15 +309,17 @@ class OcrCaptureService : Service() {
             Log.e(TAG, "OCR failed (${t.javaClass.simpleName})")
             ownership.withOwner(frame.permit) { pipeline.captureBlocked("OCR_FAILURE") }
             frame.bitmap.recycle() // ML Kit finished (with an error) — safe to free.
+            // A lane whose OCR keeps failing reads nothing, as on the silent lane.
+            if (++ocrFailures >= MAX_OCR_FAILURES) stopAfterFailure("MediaProjection OCR", t)
             return
         }
         if (blocks == null) {
             // ML Kit's task cannot be cancelled and may still read this frame: never recycle it here.
             ownership.withOwner(frame.permit) { pipeline.captureBlocked("OCR_TIMEOUT") }
-            if (++ocrTimeouts >= MAX_OCR_TIMEOUTS) stopAfterFailure("MediaProjection OCR", IllegalStateException())
+            if (++ocrFailures >= MAX_OCR_FAILURES) stopAfterFailure("MediaProjection OCR", IllegalStateException())
             return
         }
-        ocrTimeouts = 0
+        ocrFailures = 0
         // Retain only coarse luminance evidence from this frame; no bitmap crosses the pipeline.
         val appearance = try {
             HostAppearanceSamples.capture(frame.bitmap, frame.capturedAtMs, frame.chipRect)
@@ -449,7 +454,7 @@ class OcrCaptureService : Service() {
         // 300 ms bounds the offer→verdict latency (plus ML Kit time); ~3 fps full-screen OCR is
         // fine on the target devices and only runs while the driver has the reader on.
         private const val THROTTLE_MS = 300L
-        private const val MAX_OCR_TIMEOUTS = 5
+        private const val MAX_OCR_FAILURES = 5
         const val ACTION_STOP = "mx.kompara.action.STOP_SCREEN_READER"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
