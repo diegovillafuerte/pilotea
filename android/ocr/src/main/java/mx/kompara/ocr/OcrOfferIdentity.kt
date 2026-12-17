@@ -118,8 +118,10 @@ internal class OcrOfferSessionTracker {
     private var contradictionLatched = false
     /**
      * Review A-01 (round 2): the readable parts of a route-incomplete frame's trip leg that disagreed with the held
-     * trip. Each part can contradict it on its own; the same disagreement on the next frame latches
-     * [contradictionLatched]. One misread frame never does: a correct chip must not flicker.
+     * trip. The two-frame rule applies only when one trip part is read: the same disagreement on the next frame
+     * latches [contradictionLatched], so one frame that misreads a single part does not (a correct chip must not
+     * flicker). A frame that reads both trip parts differently, or with no trip leg another fare than the one
+     * shown, latches on its own (Codex reader 2, blocker 2).
      */
     private var tripDisagreement: TripReading? = null
 

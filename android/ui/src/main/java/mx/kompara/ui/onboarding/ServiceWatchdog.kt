@@ -43,6 +43,8 @@ class ServiceWatchdog @Inject constructor(
                 if (!prefs.onboardingCompleted || !prefs.readerAlertsEnabled || reader.paused || reader.incident == null ||
                     reader.disclosureAccepted == false) {
                     poster.cancelReader()
+                    // ...and an outage recorded while refused is settled now, never announced at a later "Acepto".
+                    if (reader.disclosureAccepted == false) reader.incident?.takeIf { !it.notified }?.let(readiness::markNotified)
                 } else if (shouldNotify || poster.hasLegacyReader()) reader.alertIncident?.let { incident ->
                     // Permission/binding may have changed while preferences were loading.
                     if (readiness.state.value.alertIncident != incident) return@let

@@ -142,4 +142,20 @@ class IncidentDeliveryTest {
         assertEquals(ReaderIncidentCause.SERVICE_DISCONNECTED, reader.state.value.incident?.cause)
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
+    /** An outage recorded while the driver refused is settled then, never announced at a later "Acepto". */
+    @Test fun `an outage from a refused period is not announced when the driver later accepts`() = runTest {
+        settings.setOnboardingCompleted(true); settings.setReaderDisclosureAccepted(false)
+        val reader = ReaderReadinessRepository(store, clock)
+        reader.bound(); reader.disclosure(false)
+        watchdog(reader).start(backgroundScope); runCurrent()
+        reader.observeEnvironment(false, false); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        now += Duration.ofDays(2).toMillis()
+        settings.setReaderDisclosureAccepted(true); reader.disclosure(true); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertEquals(ReaderIncidentCause.PERMISSION_LOST, reader.state.value.incident?.cause)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        // An outage after the yes is still announced.
+        reader.bound(); reader.disconnected(false); runCurrent(); advanceTimeBy(5001); runCurrent()
+        assertEquals(now, shadowOf(manager).allNotifications.single().`when`)
+    }
 }
