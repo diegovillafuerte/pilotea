@@ -37,7 +37,7 @@ class PeriodMoneyRepository @Inject constructor(
                 paymentBasis = PaymentBasis.UNCONFIRMED)
         }
         monthMoneySnapshot(window, captured.money.contributions.map { it.record } + statements, costs,
-            captured.shifts.map { TimeInterval(it.startedAt, it.endedAt) },
+            captured.shifts.map { TimeInterval(it.startedAt, it.endAsOf(window.asOf.toEpochMilli())) },
             history.mapNotNull { runCatching { java.time.YearMonth.from(java.time.LocalDate.parse(it.weekStart)) }.getOrNull() } + statements.map { java.time.YearMonth.from(it.coverage.start) },
             captured.offers.isNotEmpty(), database.importDao().selections().map { it.domain() })
     }
@@ -61,7 +61,7 @@ class PeriodMoneyRepository @Inject constructor(
                 paymentBasis = PaymentBasis.UNCONFIRMED)
         }
         val records = captured.money.contributions.map { it.record } + statements
-        val shifts = captured.shifts.map { TimeInterval(it.startedAt, it.endedAt) }
+        val shifts = captured.shifts.map { TimeInterval(it.startedAt, it.endAsOf(window.asOf.toEpochMilli())) }
         val week = PeriodAccounting.calculate(window, records, costs, shifts,
             statementSelections = database.importDao().selections().map { it.domain() })
         val days = (0L..6L).map { offset ->
@@ -88,7 +88,7 @@ class PeriodMoneyRepository @Inject constructor(
         val shifts = database.shiftDao().overlapping(from, until)
         val costs = CostSchedule(runningCosts.runningVersions(), carCosts.get())
         DayMoneySnapshot(PeriodAccounting.calculate(window, records, costs,
-            shifts.map { TimeInterval(it.startedAt, it.endedAt) }), visibleOffers, trips, shifts,
+            shifts.map { TimeInterval(it.startedAt, it.endAsOf(window.asOf.toEpochMilli())) }), visibleOffers, trips, shifts,
             database.offerPresentationDao().seenBetween(from, until), costs.runningAt(window.asOf.toEpochMilli()), costs.running)
     }
 

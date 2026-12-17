@@ -39,6 +39,12 @@ data class ShiftEntity(
     /** Total distance driven in km during the shift. */
     val distanceKm: Double = 0.0,
 ) {
+    /**
+     * B-10: the end as of [asOf]. An open shift whose last event is [INACTIVITY_GAP_MS] or more before
+     * [asOf] ended at that event, the end the next event will write; until then it may still be running.
+     */
+    fun endAsOf(asOf: Long): Long? = endedAt ?: lastEventAt.takeIf { asOf - it >= INACTIVITY_GAP_MS }
+
     companion object {
         /**
          * Inactivity gap that bounds a shift: the first event after >= this much silence opens a new
