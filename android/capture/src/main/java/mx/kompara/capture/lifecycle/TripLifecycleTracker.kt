@@ -1,5 +1,7 @@
 package mx.kompara.capture.lifecycle
 
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +25,25 @@ class TripLifecycleTracker @Inject constructor(
     private val heuristics: TripStateHeuristics = TripStateHeuristics.DEFAULT,
 ) {
     private val mutex = Mutex()
-    suspend fun collect(signals: Flow<LifecycleSignal>) { signals.collect { handle(it) } }
+
+    /**
+     * A failed write (a full disk) costs its own signal, never the ledger: later signals are still booked. The failed
+     * signal is not replayed, because [handle] is several writes, not one transaction, and a replay could book its
+     * first half twice. Types only in the log: an exception's text can carry offer content.
+     */
+    suspend fun collect(signals: Flow<LifecycleSignal>) {
+        signals.collect { signal ->
+            try {
+                handle(signal)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                // The cause first: a refused offer row arrives as the recorder's UnsavedJudgement.
+                Log.e("KomparaCapture", "trip-ledger dropped one ${signal.javaClass.simpleName} after " +
+                    (error.cause ?: error).javaClass.simpleName)
+            }
+        }
+    }
 
     suspend fun handle(signal: LifecycleSignal) = mutex.withLock {
         val platform = PackagePlatform.of(signal.packageName).name
