@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -110,9 +111,13 @@ fun ThresholdsContent(state: ThresholdsUiState, edit: (LimitField, String) -> Un
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (draft.metric == PreferredMetric.IPK) "Ejemplo · $148 · 12 km" else "Ejemplo · $148 · 12 km · 24 min",
                 Modifier.align(Alignment.Start).padding(start = 12.dp, top = 9.dp), style = KomparaType.small, color = KomparaTheme.colors.inkSecondary)
-            // At the largest font the real chip is wider than the phone; it scrolls inside the example rather than shrink.
-            Box(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 18.dp)) {
-                state.preview?.let { Regla(it) }
+            // C-01: as on the first day's example, the chip grows no further than the kit's 1.3× pill, which is also what the
+            // live chip draws at large text on a narrow phone; it stays whole there. An absurd figure still scrolls.
+            val density = LocalDensity.current
+            Box(Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 18.dp)) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
+                    state.preview?.let { Regla(it) }
+                }
             }
         }
         state.shown?.let { shown -> LimitsBand(ThresholdEditor.parse(shown.goal)!!, ThresholdEditor.parse(shown.minimum)!!, draft.unit, Modifier.padding(top = 20.dp)) }

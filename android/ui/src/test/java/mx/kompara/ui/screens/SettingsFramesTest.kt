@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import mx.kompara.ui.contract.v4.V4Snapshot
@@ -60,6 +61,28 @@ class SettingsFramesTest {
         listOf(Case(frame, screen, false, 1f, 393), Case(frame, screen, true, 1f, 393),
             Case(frame, screen, false, 1.3f, 393), Case(frame, screen, true, 2f, 320))
     }, contract = true)
+
+    /**
+     * C-01: at 2× text on a 320 dp phone the limits example draws its whole chip inside the screen's content, as the
+     * live chip does there (the kit's 1.3× pill); it used to be wider than the phone and scroll inside its box.
+     */
+    @Test fun `the limits example chip is whole on a narrow phone at the largest text`() {
+        var frame by mutableStateOf("J2")
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) { KomparaTheme(darkTheme = true) {
+            Box(Modifier.width(320.dp).height(852.dp)) { key(frame) { SettingsFixtureHost(frame) } }
+        } } }
+        for (id in listOf("J2", "J7")) {
+            compose.runOnIdle { frame = id }
+            compose.waitForIdle()
+            // Unclipped (a chip wider than its box scrolls, and clipped bounds would look whole): the K is its left end,
+            // the unit and basis words its right end.
+            fun edges(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+                .let { it.positionInRoot.x to it.positionInRoot.x + it.size.width }
+            val left = edges("K").first
+            val right = maxOf(edges("/km").second, edges(if (id == "J7") "bruto" else "neto").second)
+            org.junit.Assert.assertTrue("$id chip $left..$right inside the 320 dp screen's content", left >= 20f && right <= 300f)
+        }
+    }
 
     @Test fun `undrawn states keep their reviewed look`() = render(states.map { (state, screen) -> Case(state, screen, false, 1f, 393) } +
         Case("off", "semaforo", true, 2f, 320) + Case("attention", "semaforo", true, 2f, 320), contract = false)
