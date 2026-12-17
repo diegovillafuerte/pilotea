@@ -279,17 +279,19 @@ class TripLifecycleTrackerTest {
     // shift that ended: B is its own trip with its own money, A keeps its money and no end, and B's cancellation lands
     // on B. The boundary is the shift's: a card one millisecond inside the inactivity gap still meets A's trip
     // going on (a declined card over it is never booked), the first one at the gap does not.
+    // Codex 3, finding 1: a reader that survived the night still holds Monday's trip screen as what was under B (true);
+    // it says nothing once that trip was retired.
     @Test fun `a trip left open in an earlier shift takes neither the next acceptance nor its cancellation`() = runTest {
-        for (gap in listOf(ShiftEntity.INACTIVITY_GAP_MS - 1, ShiftEntity.INACTIVITY_GAP_MS, 14 * 60 * minute)) {
+        for (screenBefore in listOf(null, true)) for (gap in listOf(ShiftEntity.INACTIVITY_GAP_MS - 1, ShiftEntity.INACTIVITY_GAP_MS, 14 * 60 * minute)) {
             val offers = FakeOfferDao(); val trips = FakeTripDao(offers); val shifts = FakeShiftDao()
             val monday = 20_000_000L
             val first = tracker(offers, trips, shifts, CountingRollupTrigger())
             first.handle(LifecycleSignal.OfferSeen(uber, monday, card(fare = 100.0)))
             first.handle(LifecycleSignal.TripStateEntered(uber, monday + 3_000))
-            val restarted = tracker(offers, trips, shifts, CountingRollupTrigger())
+            val restarted = if (screenBefore == null) tracker(offers, trips, shifts, CountingRollupTrigger()) else first
             val tuesday = monday + 3_000 + gap
             restarted.handle(LifecycleSignal.OfferSeen(uber, tuesday, card(fare = 150.0, tripKm = 7.0)))
-            restarted.handle(LifecycleSignal.TripStateEntered(uber, tuesday + 5_000))
+            restarted.handle(LifecycleSignal.TripStateEntered(uber, tuesday + 5_000, tripScreenBeforeOffer = screenBefore))
             val a = trips.all().first()
             assertEquals(100.0, a.grossMxn!!, 0.0)
             assertNull(a.endedAt)
@@ -301,7 +303,7 @@ class TripLifecycleTrackerTest {
                 assertEquals("A's own cancellation lands on A", TripLifecycle.CANCELLED.name, trips.all().single().lifecycle)
                 continue
             }
-            assertEquals("$gap", listOf("ACCEPTED", "ACCEPTED"), offers.all().map { it.outcome })
+            assertEquals("$screenBefore $gap", listOf("ACCEPTED", "ACCEPTED"), offers.all().map { it.outcome })
             assertEquals(TripLifecycle.END_UNOBSERVED.name, a.lifecycle)
             val b = trips.all().last()
             assertEquals(offers.all().last().id, b.offerId)

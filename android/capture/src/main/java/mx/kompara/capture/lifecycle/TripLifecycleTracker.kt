@@ -72,7 +72,9 @@ class TripLifecycleTracker @Inject constructor(
                 // A trip screen already up before the card comes back the same way whether the card was taken,
                 // declined or let go; so may an open trip's screen when none was seen before the card (the reader
                 // had just started). The card is then not known taken: it links nothing and the open trip goes on.
-                val unconfirmed = fresh?.takeIf { signal.tripScreenBeforeOffer ?: (open != null) }
+                // Only an open trip's screen can be under the card: with none open (an earlier shift's were retired when
+                // this one began), a trip screen the reader read before the break says nothing of it (Codex 3, finding 1).
+                val unconfirmed = fresh?.takeIf { open != null && signal.tripScreenBeforeOffer != false }
                 if (open != null && (fresh == null || unconfirmed != null)) {
                     unconfirmed?.let { offerDao.resolvePending(it.id, OfferOutcome.UNKNOWN.name, now) }
                     if (now >= open.lastObservedAt) tripDao.update(open.copy(lastObservedAt = now,

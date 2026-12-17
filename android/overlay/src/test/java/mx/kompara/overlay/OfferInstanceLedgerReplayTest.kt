@@ -113,6 +113,13 @@ class OfferInstanceLedgerReplayTest {
             signals.drop(before).forEach { tracker.handle(it) }
             ledgerSnapshots += offers.all()
         }
+        /** The driver leaves the host or locks the phone: capture ends, and its signal reaches the ledger as on the phone. */
+        suspend fun leave(atMs: Long) {
+            val before = signals.size
+            pipeline.onCaptureEnd(epochStart + atMs)
+            yield()
+            signals.drop(before).forEach { tracker.handle(it) }
+        }
     }
 
     private fun replay(body: suspend Replay.() -> Unit): Replay = runBlocking {
@@ -596,6 +603,47 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(147.46, b.grossMxn!!, 0.001)
         assertEquals("CANCELLED", b.lifecycle)
         assertEquals(listOf("ACCEPTED", "CANCELLED"), result.offers.all().map { it.outcome })
+    }
+
+    // Codex 3, finding 1: DiDi trip A is taken and its trip screen read; the driver leaves for navigation and finishes A
+    // unseen. The reader survives the break, or restarts. Back on DiDi: two "Buscando" captures, three clean frames of B,
+    // then a trip screen. A break of the shift's inactivity gap began a new shift, which retired A: the screen read before
+    // it no longer speaks for B, which books its own trip and fare. A break just under the gap continues the shift and A's
+    // trip: a card over A's own screen that comes back is not booked.
+    @Test fun `a trip screen read before the current shift never keeps a card from its acceptance`() {
+        val didi = "com.didiglobal.driver"
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val waiting = listOf(OcrBlock("Buscando", OcrBounds(120, 2150, 960, 2210)))
+        for (restart in listOf(false, true)) for (gap in listOf(ShiftEntity.INACTIVITY_GAP_MS - 1, ShiftEntity.INACTIVITY_GAP_MS)) {
+            val result = replay {
+                frame(didiOffer(), 0, host = didi)
+                frame(accepted, 300, host = didi)
+                frame(accepted, 900, chip = null, host = didi)
+                leave(1_000)
+                if (restart) pipeline = OfferFramePipeline()
+                val back = 1_000 + gap
+                repeat(2) { frame(waiting, back + it * 850L, chip = null, host = didi) }
+                repeat(3) { frame(didiNext(), back + 1_700 + it * 850L, host = didi) }
+                frame(accepted, back + 4_250, host = didi)
+                frame(accepted, back + 5_100, chip = null, host = didi)
+            }
+            val label = "restart=$restart gap=$gap"
+            val a = result.trips.all().first()
+            assertEquals(label, result.offers.all().first().id, a.offerId)
+            assertEquals(label, 79.45, a.grossMxn!!, 0.001)
+            assertNull(label, a.endedAt)
+            if (gap < ShiftEntity.INACTIVITY_GAP_MS) {
+                assertEquals(label, listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+                assertEquals(label, 1, result.trips.all().size)
+                assertEquals(label, "ACCEPTED_ESTIMATE", a.lifecycle)
+            } else {
+                assertEquals(label, listOf("ACCEPTED", "ACCEPTED"), result.offers.all().map { it.outcome })
+                assertEquals(label, "END_UNOBSERVED", a.lifecycle)
+                val b = result.trips.all().last()
+                assertEquals(label, result.offers.all().last().id, b.offerId)
+                assertEquals(label, 147.46, b.grossMxn!!, 0.001)
+            }
+        }
     }
 
     // Codex 3, finding 2: an older build (0.2.x, 0.3.0) began Tuesday's shift on Uber's idle screen and left Monday's DiDi
