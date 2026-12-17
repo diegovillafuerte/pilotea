@@ -291,6 +291,30 @@ class GananciasScreenTest {
         V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) })
     }
 
+    /** No kit frame: L3 after "No acepto" with Android's permission still granted (S1). Day at 393 dp and night at 320 dp / 2×. */
+    @Test fun `a refused disclosure says why and matches its reviewed baselines`() {
+        var frame by mutableStateOf("declined")
+        var dark by mutableStateOf(false)
+        var font by mutableFloatStateOf(1f)
+        var width by mutableIntStateOf(393)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme(darkTheme = dark) {
+            Box(Modifier.width(width.dp).height(852.dp)) { key(frame) { GananciasFixtureHost(frame, Modifier.fillMaxSize()) } }
+        } } }
+        for (case in listOf(Case("declined", false, 1f, 393), Case("declined", true, 2f, 320))) {
+            compose.runOnIdle { frame = case.frame; dark = case.dark; font = case.font; width = case.width }
+            compose.waitForIdle()
+            compose.onNodeWithText("Semáforo apagado", substring = true).assertHasNoClickAction()
+            compose.onNodeWithText("Activa el semáforo").assertExists()
+            compose.onNodeWithText("Para leer tus ofertas, acepta lo que hace Kompara.").assertExists()
+            compose.onNodeWithText("Activar el semáforo").assertIsDisplayed()
+            compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed()
+            compose.onNodeWithText(GananciasStats.SECONDARY).assertDoesNotExist()
+            val name = V4Snapshot.name("ganancias", case.frame, case.dark, case.width, case.font)
+            V4Snapshot.assertNothingClipped(compose, name)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+        }
+    }
+
     /** TD-V4-17: the first day after "Ahora no" on the battery step (no kit frame): the status line says the risk. */
     @Test fun `a restricted battery before any read matches its reviewed baselines`() {
         var dark by mutableStateOf(false)

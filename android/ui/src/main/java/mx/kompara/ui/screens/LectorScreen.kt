@@ -79,7 +79,8 @@ fun LectorScreen(onBack: () -> Unit, onHelp: () -> Unit, onPermission: () -> Uni
     var notificationsBlocked by remember { mutableStateOf(blocked()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsBlocked = blocked() }
     SemaforoContent(state, onBack, onHelp, { action -> when (action) {
-        SemaforoAction.PERMISSION -> onPermission()
+        // The permission flow opens the disclosure first while it is not accepted (OnboardingEntry.RECOVERY).
+        SemaforoAction.PERMISSION, SemaforoAction.DISCLOSURE -> onPermission()
         SemaforoAction.BATTERY -> onBattery()
         SemaforoAction.CAPTURE -> consent = true
         SemaforoAction.SETTINGS -> mx.kompara.ui.onboarding.AccessibilitySettings.open(context)

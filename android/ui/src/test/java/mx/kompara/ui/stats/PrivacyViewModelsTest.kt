@@ -93,7 +93,7 @@ class PrivacyViewModelsTest {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) {}
         }, java.time.Clock.fixed(Instant.parse("2026-10-19T20:40:00Z"), ZoneId.of("America/Mexico_City")))
-        reader.observeEnvironment(true, false); reader.bound()
+        reader.observeEnvironment(true, false); reader.bound(); reader.disclosure(true)
         reader.supportedApps(setOf(ReaderReadinessReducer.UBER))
         billing = EntitlementRepository(FakeBillingClient(), SubscriptionBackend.NONE, object : EntitlementCache {
             override suspend fun read() = Entitlement.Free

@@ -96,6 +96,9 @@ class OnboardingViewModel @Inject constructor(
     fun consent(accepted: Boolean) {
         if (busy) return
         busy = true
+        // S1: Android keeps its permission after "No acepto"; the reader closes now, before the answer is stored, and
+        // drops the frames on their way. A yes opens it once stored (ReaderReadinessMonitor).
+        if (!accepted) reader.disclosure(false)
         viewModelScope.launch {
             try {
                 settings.setReaderDisclosureAccepted(accepted)

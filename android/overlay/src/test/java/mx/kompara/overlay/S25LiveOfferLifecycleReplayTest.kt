@@ -101,6 +101,7 @@ class S25LiveOfferLifecycleReplayTest {
             override fun load() = memory
             override fun save(memory: ReaderMemory) { this.memory = memory }
         }, Clock.systemDefaultZone()).apply {
+            disclosure(true)
             observeEnvironment(permission = true, batteryRestricted = false)
             supportedApps(setOf(UberOcrParser.UBER_PACKAGE))
             bound()

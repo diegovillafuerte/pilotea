@@ -36,7 +36,7 @@ class ReaderPauseUpgradeTest {
 
     @Test fun `Tus datos' local erase forgets the reads and leaves the reader running`() {
         val reader = ReaderReadinessRepository(store, clock)
-        reader.observeEnvironment(true, false); reader.bound()
+        reader.observeEnvironment(true, false); reader.bound(); reader.disclosure(true)
         assertTrue(reader.canRead())
         val queued = reader.captureToken()
         reader.forgetHistory()

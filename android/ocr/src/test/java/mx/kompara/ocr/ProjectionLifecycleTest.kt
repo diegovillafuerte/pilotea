@@ -43,6 +43,7 @@ class ProjectionLifecycleTest {
         val clock = MutableClock()
         val store = Store()
         val readiness = ReaderReadinessRepository(store, clock).apply {
+            disclosure(true)
             bound()
             supportedApps(ReaderReadinessReducer.apps)
         }

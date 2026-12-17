@@ -194,6 +194,7 @@ class OfferFramePipelineUnreadNoticeTest {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) = Unit
         }, java.time.Clock.systemUTC()).apply {
+            disclosure(true)
             bound()
             supportedApps(setOf(DidiOcrParser.DIDI_PACKAGE))
         }
@@ -306,7 +307,7 @@ class OfferFramePipelineUnreadNoticeTest {
     private fun reader() = ReaderReadinessRepository(object : ReaderMemoryStore {
         override fun load() = ReaderMemory()
         override fun save(memory: ReaderMemory) = Unit
-    }, java.time.Clock.systemUTC()).apply { bound(); supportedApps(setOf(uber, DidiOcrParser.DIDI_PACKAGE)) }
+    }, java.time.Clock.systemUTC()).apply { disclosure(true); bound(); supportedApps(setOf(uber, DidiOcrParser.DIDI_PACKAGE)) }
 
     private fun hidden(events: List<OfferEvent>) = listOf<OfferEvent>(OfferEvent.NoCard(uber,
         (events.single() as OfferEvent.NoCard).timestampMs, OfferEvent.Reason.CONFIRMED_ABSENCE))

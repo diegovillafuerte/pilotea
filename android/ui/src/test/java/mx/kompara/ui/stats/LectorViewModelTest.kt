@@ -31,6 +31,7 @@ class LectorViewModelTest {
             override fun save(memory: ReaderMemory) { value = memory }
         }, Clock.fixed(day.money.window.asOf, f.fixture.zone))
         reader.observeEnvironment(true, false); reader.supportedApps(setOf(ReaderReadinessReducer.UBER, ReaderReadinessReducer.DIDI)); reader.bound(); reader.captureRunning(true)
+        reader.disclosure(true)
         ScreenReaderState.setRunning(true)
         reader.readOffer(ReaderReadinessReducer.UBER, "live", at("14:32"), reader.captureToken())
         val vm = LectorViewModel(reader, WeekClock(f.fixture.zone), mx.kompara.data.settings.SettingsRepository(object :

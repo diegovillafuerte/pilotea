@@ -83,6 +83,9 @@ object GananciasStats {
         if (reader.phase == ReaderPhase.OFF || reader.paused) {
             val off = when {
                 reader.paused -> ReaderOff(STOPPED_TITLE, STOPPED_LINE, "Encender el semáforo", OffAction.RESUME)
+                // S1: after "No acepto" nothing is read; the way back is the disclosure itself.
+                reader.disclosureAccepted == false -> ReaderOff("Activa el semáforo",
+                    "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo", OffAction.RECOVERY, secondary = false)
                 reader.permission == false && !hasHistory -> ReaderOff("Activa el semáforo",
                     "Sin el permiso de Accesibilidad, Kompara no ve tus ofertas.", "Activar el semáforo", OffAction.RECOVERY, secondary = false)
                 reader.permission == false -> ReaderOff("Falta el permiso de Accesibilidad",

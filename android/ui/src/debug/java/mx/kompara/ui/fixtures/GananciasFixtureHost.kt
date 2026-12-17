@@ -23,9 +23,9 @@ import mx.kompara.ui.stats.DayDetailUiState
 import mx.kompara.ui.theme.KomparaTheme
 
 /**
- * One Ganancias frame (L1–L8, "empty", "short", "stopped", "avisos") in the real shell, from [GananciasFixture]. The offer
- * and calculation sheets are drawn in the window over the shell, as the OS sheet would sit; the explicit
- * `gananciasFrame` debug intent only. "avisos" is L2 with the notices' ask due (C-07).
+ * One Ganancias frame (L1–L8, "empty", "short", "stopped", "avisos", "declined") in the real shell, from
+ * [GananciasFixture]. The offer and calculation sheets are drawn in the window over the shell, as the OS sheet would sit;
+ * the explicit `gananciasFrame` debug intent only. "avisos" is L2 with the notices' ask due (C-07).
  */
 @Composable
 fun GananciasFixtureHost(frame: String, modifier: Modifier = Modifier) {

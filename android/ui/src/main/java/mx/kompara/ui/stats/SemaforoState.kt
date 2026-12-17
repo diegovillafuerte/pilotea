@@ -9,7 +9,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 data class SemaforoApp(val name: String, val detail: String, val glyph: StatusGlyph)
-enum class SemaforoAction { PERMISSION, BATTERY, CAPTURE, SETTINGS, RESUME }
+enum class SemaforoAction { PERMISSION, BATTERY, CAPTURE, SETTINGS, RESUME, DISCLOSURE }
 
 /** J4: the state, one proof row per app, and when the reader is off its cause and one button. No pause (v4 plan 4.8). */
 data class SemaforoState(
@@ -27,6 +27,7 @@ data class SemaforoState(
         SemaforoAction.CAPTURE -> "Continuar"
         SemaforoAction.SETTINGS -> "Abrir ajustes"
         SemaforoAction.RESUME -> "Encender el semáforo"
+        SemaforoAction.DISCLOSURE -> "Activar el semáforo"
         null -> null
     }
 }
@@ -47,6 +48,7 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
     val hasHistory = reader.apps.values.any { it.lastReadAt != null }
     val primary = when {
         reader.paused -> SemaforoAction.RESUME
+        reader.disclosureAccepted == false -> SemaforoAction.DISCLOSURE
         reader.permission == false -> SemaforoAction.PERMISSION
         needsCaptureConsent -> SemaforoAction.CAPTURE
         off -> SemaforoAction.SETTINGS
@@ -55,6 +57,8 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
     }
     val detail = when {
         reader.paused -> STOPPED_TITLE
+        // S1: after "No acepto" nothing is read; its button opens the disclosure again.
+        reader.disclosureAccepted == false -> "Falta aceptar lo que hace Kompara"
         reader.permission == false -> "Falta el permiso de Accesibilidad"
         needsCaptureConsent -> "Este teléfono necesita otro permiso"
         off -> "Dejamos de leer tus ofertas"
@@ -79,6 +83,7 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
         // L3's words for the lost permission and for the driver's own stop; Ganancias says the same.
         when {
             reader.paused -> STOPPED_LINE
+            reader.disclosureAccepted == false -> null
             reader.permission == false -> "Android a veces lo apaga, por ejemplo al ahorrar batería. Sin él, Kompara no ve tus ofertas."
             else -> null
         },

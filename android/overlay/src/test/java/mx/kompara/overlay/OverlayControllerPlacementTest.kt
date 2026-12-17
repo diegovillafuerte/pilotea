@@ -1533,7 +1533,7 @@ class OverlayControllerPlacementTest {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) = Unit
         }, Clock.systemUTC()).apply {
-            supportedApps(setOf(geometry.packageName, didi.packageName)); bound(); captureRunning(true)
+            disclosure(true); supportedApps(setOf(geometry.packageName, didi.packageName)); bound(); captureRunning(true)
         }
         return OverlayController(OfferRecorder(offers, CostProfileRepository(costs), settings, NetProfitEngine()),
             settings, OverlayPrefs(store), PresentationRecorder(presentations), readiness).also {

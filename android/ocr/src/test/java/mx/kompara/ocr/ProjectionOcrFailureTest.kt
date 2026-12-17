@@ -40,6 +40,7 @@ class ProjectionOcrFailureTest {
 
     private val clock = Clock.fixed(Instant.parse("2026-11-09T18:50:45Z"), ZoneId.of("America/Mexico_City"))
     private val readiness = ReaderReadinessRepository(Store(), clock).apply {
+        disclosure(true)
         bound()
         supportedApps(ReaderReadinessReducer.apps)
     }

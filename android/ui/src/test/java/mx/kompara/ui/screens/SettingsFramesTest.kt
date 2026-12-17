@@ -35,7 +35,7 @@ class SettingsFramesTest {
     private val states = mapOf("hour" to "limits", "electric" to "costs", "direct" to "costs", "off" to "semaforo",
         "prepared" to "semaforo", "stopped" to "semaforo", "signed-out" to "datos", "erased" to "datos", "missing" to "firstrun",
         "granted" to "firstrun", "battery-first" to "firstrun", "attention" to "semaforo", "avisos" to "semaforo",
-        "colores" to "ayuda")
+        "colores" to "ayuda", "declined" to "semaforo")
 
     private data class Case(val frame: String, val screen: String, val dark: Boolean, val scale: Float, val width: Int)
 
@@ -87,6 +87,6 @@ class SettingsFramesTest {
 
     @Test fun `undrawn states keep their reviewed look`() = render(states.map { (state, screen) -> Case(state, screen, false, 1f, 393) } +
         Case("off", "semaforo", true, 2f, 320) + Case("attention", "semaforo", true, 2f, 320) + Case("avisos", "semaforo", true, 2f, 320) +
-        Case("colores", "ayuda", true, 2f, 320),
+        Case("colores", "ayuda", true, 2f, 320) + Case("declined", "semaforo", true, 2f, 320),
         contract = false)
 }

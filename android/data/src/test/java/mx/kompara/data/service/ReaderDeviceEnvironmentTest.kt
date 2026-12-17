@@ -52,7 +52,7 @@ class ReaderDeviceEnvironmentTest {
         val repo = ReaderReadinessRepository(object : ReaderMemoryStore {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) {}
-        }, clock)
+        }, clock).apply { disclosure(true) }
         // What ReaderReadinessMonitor does every second.
         fun observe() { repo.observeEnvironment(true, ReaderDeviceEnvironment.batteryRestricted(context)); repo.refresh() }
         repo.supportedApps(setOf(ReaderReadinessReducer.UBER)); repo.bound(); repo.captureRunning(true); observe()

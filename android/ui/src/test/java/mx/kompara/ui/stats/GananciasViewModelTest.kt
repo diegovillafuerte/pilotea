@@ -58,7 +58,7 @@ class GananciasViewModelTest {
             private var value = ReaderMemory()
             override fun load() = value
             override fun save(memory: ReaderMemory) { value = memory }
-        }, Clock.fixed(fixture.afternoon, zone))
+        }, Clock.fixed(fixture.afternoon, zone)).apply { disclosure(true) }
         val store = ViewModelStore()
         var id = 0
         suspend fun seed(offers: Boolean = true) {
@@ -121,6 +121,25 @@ class GananciasViewModelTest {
                 vm.resume()
                 assertEquals(HoyMode.DAY, vm.await { it.mode == HoyMode.DAY }.mode)
                 assertFalse(h.reader.state.value.paused)
+            } finally { job.cancel() }
+        }
+    }
+
+    /** S1: Android kept the permission after "No acepto"; Ganancias says why nothing is read and opens the disclosure. */
+    @Test fun `after No acepto Ganancias says the semáforo is off and offers the disclosure`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            h.reader.observeEnvironment(true, false); h.reader.bound(); h.reader.captureRunning(true)
+            h.reader.disclosure(false)
+            val vm = h.vm()
+            val job = launch { vm.uiState.collect() }
+            try {
+                val off = vm.await { it.mode != HoyMode.LOADING }
+                assertEquals(HoyMode.OFF, off.mode)
+                assertEquals(GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, false), off.status)
+                assertEquals(ReaderOff("Activa el semáforo", "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo",
+                    OffAction.RECOVERY, secondary = false), off.off)
+                assertTrue("C-09: what the driver kept stays one tap away", off.earnings)
             } finally { job.cancel() }
         }
     }
