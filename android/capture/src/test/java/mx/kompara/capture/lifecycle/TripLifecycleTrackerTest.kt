@@ -315,6 +315,27 @@ class TripLifecycleTrackerTest {
         }
     }
 
+    /**
+     * An offer still pending when its shift ended is not judged by a later shift's screens: the reader saw nothing for the
+     * gap. On the saved ledgers 0.2.x and 0.3.0 called such an offer "Se fue sin tomar" from the next shift's first idle
+     * screen, 13.5 h to 6.5 days after its last frame. It is "Sin confirmar"; an idle screen in its own shift still says
+     * not taken, with or without a restart.
+     */
+    @Test fun `an idle screen of a later shift does not call an earlier shift's pending offer not taken`() = runTest {
+        for (restart in listOf(false, true)) for (gap in listOf(ShiftEntity.INACTIVITY_GAP_MS - 1, ShiftEntity.INACTIVITY_GAP_MS, 14 * 60 * minute)) {
+            val offers = FakeOfferDao(); val trips = FakeTripDao(offers); val shifts = FakeShiftDao()
+            val evening = 40_000_000L
+            val first = tracker(offers, trips, shifts, CountingRollupTrigger())
+            first.handle(LifecycleSignal.OfferSeen(uber, evening, card(fare = 100.0)))
+            val later = if (restart) tracker(offers, trips, shifts, CountingRollupTrigger()) else first
+            later.handle(LifecycleSignal.IdleStateEntered(uber, evening + gap))
+            val expected = if (gap < ShiftEntity.INACTIVITY_GAP_MS) OfferOutcome.NOT_TAKEN else OfferOutcome.UNKNOWN
+            assertEquals("restart=$restart gap=$gap", expected.name, offers.all().single().outcome)
+            assertEquals(evening + gap, offers.all().single().resolvedAt)
+            assertTrue(trips.all().isEmpty())
+        }
+    }
+
     // The same night, with Tuesday's first trip screen and cancellation read with no card before them (its card unread):
     // nothing of Tuesday lands on Monday's trip.
     @Test fun `a trip left open in an earlier shift is not cancelled by a later shift's cancellation`() = runTest {

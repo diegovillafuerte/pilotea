@@ -103,7 +103,7 @@ class TripLifecycleTracker @Inject constructor(
                 }
             }
             is LifecycleSignal.IdleStateEntered -> {
-                resolvePending(platform, now, OfferOutcome.NOT_TAKEN)
+                resolvePending(platform, now, OfferOutcome.NOT_TAKEN, shiftId)
                 val open = tripDao.latestOpen(platform)
                 if (open != null && now >= open.lastObservedAt) {
                     val noise = now - open.startedAt < heuristics.minTripDurationMs
@@ -116,7 +116,7 @@ class TripLifecycleTracker @Inject constructor(
             is LifecycleSignal.TripCancelled -> {
                 val open = tripDao.latestOpen(platform)
                 if (open != null && tripDao.cancel(open.id, now, "OBSERVED_HOST")) rollupTrigger.requestRollup()
-                resolvePending(platform, now, OfferOutcome.UNKNOWN)
+                resolvePending(platform, now, OfferOutcome.UNKNOWN, shiftId)
             }
             is LifecycleSignal.ShiftHeartbeat -> Unit // the shift, touched above, is all it moves
             is LifecycleSignal.ObservationLost -> {
@@ -130,9 +130,14 @@ class TripLifecycleTracker @Inject constructor(
         tripDao.cancel(tripId, at).also { if (it) rollupTrigger.requestRollup() }
     }
 
-    private suspend fun resolvePending(platform: String, now: Long, outcome: OfferOutcome) {
+    /**
+     * An offer still pending from an earlier shift is not judged by this shift's screens: nothing was read in the gap, so
+     * it is unknown whether it was taken. 0.2.x and 0.3.0 called such an offer not taken from the next shift's first idle
+     * screen, up to days later.
+     */
+    private suspend fun resolvePending(platform: String, now: Long, outcome: OfferOutcome, shiftId: Long?) {
         val pending = offerDao.latestPending(platform) ?: return
-        offerDao.resolvePending(pending.id, outcome.name, now)
+        offerDao.resolvePending(pending.id, (if (pending.shiftId == shiftId) outcome else OfferOutcome.UNKNOWN).name, now)
     }
 
     /**
