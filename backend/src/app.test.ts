@@ -116,7 +116,7 @@ describe("POST /v1/telemetry", () => {
       hostPackage: "com.ubercab.driver",
       hostVersion: "4.500.10",
       specVersion: 3,
-      day: "2026-06-09",
+      day: new Date().toISOString().slice(0, 10),
     };
     const r1 = await app.request("/v1/telemetry", {
       method: "POST",

@@ -290,6 +290,7 @@ const UNLINKED_TABLES = [
   "otp_send_counts",
   "parser_configs",
   "population_stats",
+  "telemetry_batches",
   "telemetry_counters",
 ];
 

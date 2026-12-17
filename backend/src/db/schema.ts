@@ -275,6 +275,20 @@ export const telemetryCounters = pgTable(
   ],
 );
 
+// ─── telemetry_batches ─────────────────────────────────────────
+// Batch ids of telemetry uploads already added to telemetry_counters. An upload
+// that carries a `batchId` is added only if its id is new, so a retry whose
+// first attempt was committed (but whose response was lost) is not counted
+// twice. Ids older than the intake's day window are deleted on the way.
+export const telemetryBatches = pgTable(
+  "telemetry_batches",
+  {
+    batchId: uuid("batch_id").primaryKey(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_telemetry_batches_created").on(table.createdAt)],
+);
+
 // ─── fixture_reports ───────────────────────────────────────────
 // Driver-submitted "Reportar tarjeta no leída" reports: a PII-scrubbed
 // accessibility snapshot the on-device SnapshotScrubber failed to parse, sent

@@ -2,25 +2,70 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { sql } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 import { timingSafeEqual } from "node:crypto";
-import { telemetryCounters } from "../db/schema.js";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { telemetryBatches, telemetryCounters } from "../db/schema.js";
 import { computeAlerts } from "../telemetry/alerts.js";
 import type { Database } from "../db/client.js";
 
-const telemetryInput = z.object({
-  hostPackage: z.string().min(1).max(255),
-  hostVersion: z.string().min(1).max(100),
-  specVersion: z.number().int().nonnegative(),
-  attempts: z.number().int().nonnegative().default(0),
-  successes: z.number().int().nonnegative().default(0),
-  failures: z.number().int().nonnegative().default(0),
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "day must be YYYY-MM-DD"),
-});
+/** Most any one count in one upload may carry; a phone records far fewer offers per day. */
+const MAX_COUNT_PER_UPLOAD = 10_000;
+/** Days a bucket may lie behind the server's UTC day (offline phones) or ahead of it (clock skew). */
+const DAYS_BACK = 30;
+const DAYS_AHEAD = 1;
+/** The counters are `integer` columns; an addition stops here rather than overflowing. */
+const COUNTER_MAX = 2_147_483_647;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function utcDay(offsetDays: number): string {
+  return new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
+}
+
+function isCalendarDay(day: string): boolean {
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
+}
+
+const count = z.number().int().nonnegative().max(MAX_COUNT_PER_UPLOAD).default(0);
+
+const telemetryInput = z
+  .object({
+    hostPackage: z.string().min(1).max(255),
+    hostVersion: z.string().min(1).max(100),
+    specVersion: z.number().int().nonnegative(),
+    attempts: count,
+    successes: count,
+    failures: count,
+    day: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "day must be YYYY-MM-DD")
+      .refine(isCalendarDay, "day must be a calendar date")
+      .refine(
+        (day) => day >= utcDay(-DAYS_BACK) && day <= utcDay(DAYS_AHEAD),
+        `day must be within ${DAYS_BACK} days before and ${DAYS_AHEAD} after today (UTC)`,
+      ),
+    // Optional idempotency key: an upload whose batch id was already added is not added again.
+    batchId: z.string().uuid().optional(),
+  })
+  .refine((b) => b.successes + b.failures <= b.attempts, {
+    message: "successes + failures must not exceed attempts",
+  });
+
+/** `column + amount`, stopping at {@link COUNTER_MAX}. */
+function saturatingAdd(column: AnyPgColumn, amount: number) {
+  return sql`least(${column}::bigint + ${amount}, ${COUNTER_MAX})`;
+}
 
 /**
  * Build the telemetry router. Ingests parser-health counters and accumulates
  * them per host package × version × spec × day so regressions surface fast.
+ *
+ * The intake is public, so each upload is bounded: every count at most
+ * {@link MAX_COUNT_PER_UPLOAD}, successes plus failures no more than attempts,
+ * and the day within {@link DAYS_BACK} days back and {@link DAYS_AHEAD} ahead.
+ * An upload that carries a `batchId` is added once: a retry of a batch already
+ * added answers 200 with the stored counter and adds nothing.
  */
 export function telemetryRoutes(db: Database) {
   const app = new Hono();
@@ -28,33 +73,59 @@ export function telemetryRoutes(db: Database) {
   // POST /v1/telemetry — accumulate parser-health counters
   app.post("/telemetry", zValidator("json", telemetryInput), async (c) => {
     const body = c.req.valid("json");
+    const key = and(
+      eq(telemetryCounters.hostPackage, body.hostPackage),
+      eq(telemetryCounters.hostVersion, body.hostVersion),
+      eq(telemetryCounters.specVersion, body.specVersion),
+      eq(telemetryCounters.day, body.day),
+    );
 
-    const [row] = await db
-      .insert(telemetryCounters)
-      .values({
-        hostPackage: body.hostPackage,
-        hostVersion: body.hostVersion,
-        specVersion: body.specVersion,
-        attempts: body.attempts,
-        successes: body.successes,
-        failures: body.failures,
-        day: body.day,
-      })
-      .onConflictDoUpdate({
-        target: [
-          telemetryCounters.hostPackage,
-          telemetryCounters.hostVersion,
-          telemetryCounters.specVersion,
-          telemetryCounters.day,
-        ],
-        set: {
-          attempts: sql`${telemetryCounters.attempts} + ${body.attempts}`,
-          successes: sql`${telemetryCounters.successes} + ${body.successes}`,
-          failures: sql`${telemetryCounters.failures} + ${body.failures}`,
-          updatedAt: sql`now()`,
-        },
-      })
-      .returning();
+    const row = await db.transaction(async (tx) => {
+      if (body.batchId) {
+        // A retry carries its bucket's day, which the window above bounds, so an id older than the
+        // window (plus a day of slack each side) can no longer come back.
+        await tx
+          .delete(telemetryBatches)
+          .where(lt(telemetryBatches.createdAt, new Date(Date.now() - (DAYS_BACK + 2) * DAY_MS)));
+        const fresh = await tx
+          .insert(telemetryBatches)
+          .values({ batchId: body.batchId })
+          .onConflictDoNothing()
+          .returning();
+        if (fresh.length === 0) {
+          const [existing] = await tx.select().from(telemetryCounters).where(key).limit(1);
+          return existing ?? null;
+        }
+      }
+
+      const [upserted] = await tx
+        .insert(telemetryCounters)
+        .values({
+          hostPackage: body.hostPackage,
+          hostVersion: body.hostVersion,
+          specVersion: body.specVersion,
+          attempts: body.attempts,
+          successes: body.successes,
+          failures: body.failures,
+          day: body.day,
+        })
+        .onConflictDoUpdate({
+          target: [
+            telemetryCounters.hostPackage,
+            telemetryCounters.hostVersion,
+            telemetryCounters.specVersion,
+            telemetryCounters.day,
+          ],
+          set: {
+            attempts: saturatingAdd(telemetryCounters.attempts, body.attempts),
+            successes: saturatingAdd(telemetryCounters.successes, body.successes),
+            failures: saturatingAdd(telemetryCounters.failures, body.failures),
+            updatedAt: sql`now()`,
+          },
+        })
+        .returning();
+      return upserted ?? null;
+    });
 
     return c.json({ counter: row }, 200);
   });

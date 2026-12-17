@@ -85,6 +85,13 @@
       "when": 1797548186543,
       "tag": "0011_otp_send_counts",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797548636218,
+      "tag": "0012_telemetry_batches",
+      "breakpoints": true
     }
   ]
 }
