@@ -67,7 +67,7 @@ describe("GET /v1/parser-configs/bundle", () => {
     const signed = (await res.json()) as SignedSpecBundle;
 
     const tampered: SignedSpecBundle = {
-      payload: signed.payload.replace("\"bundleVersion\":1", "\"bundleVersion\":999"),
+      payload: signed.payload.replace(/"bundleVersion":\d+/, "\"bundleVersion\":999"),
       signature: signed.signature,
     };
     expect(verifyBundle(tampered, testKey.publicKey)).toBeNull();
@@ -98,6 +98,50 @@ describe("GET /v1/parser-configs/bundle", () => {
     const bundle = verifyBundle(signed, testKey.publicKey) as SpecBundle;
     expect(bundle.bundleVersion).toBe(1);
     expect(bundle.specs).toHaveLength(0);
+  });
+});
+
+describe("bundleVersion", () => {
+  async function fetchBundle(db: TestDb): Promise<SpecBundle> {
+    const res = await appWith(db).request("/v1/parser-configs/bundle");
+    return verifyBundle((await res.json()) as SignedSpecBundle, testKey.publicKey) as SpecBundle;
+  }
+
+  it("rises when a kill switch is set and again when it is lifted, so a cached client takes both", async () => {
+    const db = await makeTestDb({ seedSpecs: true });
+    const cached = await fetchBundle(db);
+
+    await db
+      .update(parserConfigs)
+      .set({ active: false })
+      .where(eq(parserConfigs.targetPackage, "com.ubercab.driver"));
+    const killed = await fetchBundle(db);
+    // Android applies a bundle only when its version is above the one it holds.
+    expect(killed.bundleVersion).toBeGreaterThan(cached.bundleVersion);
+    expect(killed.killSwitches["com.ubercab.driver"]).toBe(true);
+
+    await db
+      .update(parserConfigs)
+      .set({ active: true })
+      .where(eq(parserConfigs.targetPackage, "com.ubercab.driver"));
+    const restored = await fetchBundle(db);
+    expect(restored.bundleVersion).toBeGreaterThan(killed.bundleVersion);
+    expect(restored.killSwitches).toEqual({});
+  });
+
+  it("rises when a spec changes without a new spec_version", async () => {
+    const db = await makeTestDb({ seedSpecs: true });
+    const before = await fetchBundle(db);
+    await db
+      .update(parserConfigs)
+      .set({ spec: { targetPackage: "com.ubercab.driver", specVersion: 1, revised: true } })
+      .where(eq(parserConfigs.targetPackage, "com.ubercab.driver"));
+    expect((await fetchBundle(db)).bundleVersion).toBeGreaterThan(before.bundleVersion);
+  });
+
+  it("stays put while nothing changes", async () => {
+    const db = await makeTestDb({ seedSpecs: true });
+    expect((await fetchBundle(db)).bundleVersion).toBe((await fetchBundle(db)).bundleVersion);
   });
 });
 

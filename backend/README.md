@@ -23,7 +23,9 @@ lands in B-042.
 backend/
   src/
     index.ts            # server entrypoint (boots Hono on PORT)
+    shutdown.ts         # SIGTERM/SIGINT drain: finish in-flight requests, close the pool, exit
     app.ts              # createApp(db) — wires routes; testable factory
+    features.ts         # ENABLE_IMPORTS / ENABLE_BILLING / ENABLE_REFERRALS (all off by default)
     db/
       schema.ts         # Drizzle schema v1
       client.ts         # runtime Postgres client (lazy)
@@ -67,17 +69,48 @@ pnpm sign-bundle  # build + sign the active parser-config bundle (DB if DATABASE
 
 ## Migrations
 
-`migrations/` holds drizzle-kit-generated SQL plus one hand-written migration
-(`0001_get_percentile_function.sql`) that installs the `get_percentile()`
-plpgsql function ported verbatim from `docs/technical-design.md` §5.2. The test
-harness (`src/test/db.ts`) applies every migration in journal order against
-pglite, so the function and schema are exercised exactly as they ship.
+`migrations/` holds drizzle-kit-generated SQL plus hand-written migrations:
+`0001_get_percentile_function.sql` installs the `get_percentile()` plpgsql
+function ported verbatim from `docs/technical-design.md` §5.2, and
+`0010_repair_skipped_0007_0008.sql` is described below. The test harness
+(`src/test/db.ts`) migrates pglite with drizzle's own migrator, the code
+`pnpm db:migrate` runs, so the function and schema are exercised exactly as
+they ship.
+
+drizzle's migrator applies only the journal entries dated (`when` in
+`meta/_journal.json`) after the latest entry the database has recorded in
+`drizzle.__drizzle_migrations`. A new migration must therefore be dated after
+every earlier one; `src/db/migrations.test.ts` fails otherwise, and it also
+stops a database after every entry and checks that migrating it to the end
+gives the full schema. Never edit an applied migration or its date.
+
+### 0007 and 0008 (dated before 0006)
+
+`0007_lovely_wildside` (app_config) and `0008_parched_hercules` (referrals,
+premium grants, `drivers.premium_until`) are dated before `0006`, so a database
+migrated through 0006 or 0007 and upgraded later skipped them. `0010` creates
+whatever of theirs is missing and changes nothing where they applied. To check
+production, before and after the deploy that carries 0010:
+
+```sql
+select id, created_at from drizzle.__drizzle_migrations order by id;
+select to_regclass('public.app_config') as app_config,
+       to_regclass('public.referral_codes') as referral_codes,
+       to_regclass('public.referral_redemptions') as referral_redemptions,
+       to_regclass('public.premium_grants') as premium_grants,
+       (select count(*) from information_schema.columns
+         where table_name = 'drivers' and column_name = 'premium_until') as premium_until;
+```
+
+Before: a null table or a `premium_until` of 0 means the database skipped
+them. After: every table is present, `premium_until` is 1, and the last row of
+`__drizzle_migrations` has the `when` of the newest journal entry.
 
 ## API (v1)
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/health` | liveness |
+| GET | `/health` | 200 when the database answers `select 1` within 3 s, else 503 (the deploy health check) |
 | `/v1/auth/*` | — | WhatsApp OTP auth (request/verify/logout) |
 | GET/PATCH | `/v1/me` | current driver profile (bearer required) |
 | POST | `/v1/aggregates` | upsert weekly aggregate (bearer required) |
@@ -85,11 +118,18 @@ pglite, so the function and schema are exercised exactly as they ship.
 | GET | `/v1/parser-configs?package=&versionCode=` | active spec rows for a package (legacy list) |
 | GET | `/v1/parser-configs/bundle` | active SIGNED OTA bundle (specs + kill switches) — see below |
 | POST | `/v1/telemetry` | parser-health counter ingest |
-| POST | `/v1/imports` | Claude Vision import (multipart; bearer required) |
-| GET | `/v1/referrals/mine` | own referral code + stats (bearer; auto-creates code) |
-| POST | `/v1/referrals/redeem` | redeem a referral/partner code (bearer) — see below |
-| POST | `/v1/admin/partners` | mint a partner code (ADMIN_TOKEN) |
-| GET | `/v1/admin/partners` | partner attribution export (ADMIN_TOKEN) |
+| POST | `/v1/imports` | Claude Vision import (multipart; bearer required). Off unless `ENABLE_IMPORTS=true` |
+| POST | `/v1/subscriptions/sync`, `/v1/rtdn` | Play billing sync and notifications. Off unless `ENABLE_BILLING=true` |
+| GET | `/v1/referrals/mine` | own referral code + stats (bearer; auto-creates code). Off unless `ENABLE_REFERRALS=true` |
+| POST | `/v1/referrals/redeem` | redeem a referral/partner code (bearer) — see below. Off unless `ENABLE_REFERRALS=true` |
+| POST | `/v1/admin/partners` | mint a partner code (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
+| GET | `/v1/admin/partners` | partner attribution export (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
+
+The Android 0.3.x app calls none of the routes marked "Off unless": each is
+mounted only when its variable is exactly `true` (`src/features.ts`) and
+answers 404 otherwise. Request bodies are bounded before any handler parses
+them: 64 KiB everywhere, and two 10 MB files plus 1 MB for `/v1/imports`.
+Read TD-041 and TD-V4-52 in `techdebt.md` before turning any of them on.
 
 ### `POST /v1/imports`
 
@@ -172,9 +212,14 @@ killSwitches{} }`:
 - `killSwitches` — packages that have row(s) but **no active row**; flipping a
   package's rows to `active=false` is the kill switch (the client drops that
   platform's spec and surfaces a "support updating" state).
-- `bundleVersion` — `max(spec_version)` across rows (monotonic); the client
-  rejects any bundle whose version is ≤ its last-known-good, blocking
-  downgrade/replay.
+- `bundleVersion` — the `parser_bundle_revision` row, which a trigger on
+  `parser_configs` raises on every insert, update, delete or truncate
+  (migration 0013), so a kill switch or a spec edited in place reaches apps
+  too. The client rejects any bundle whose version is ≤ its last-known-good,
+  blocking downgrade/replay. The revision started at `max(spec_version)`, the
+  version bundles carried before, so an app holding one takes the next change.
+  After deploying 0013, `select revision from parser_bundle_revision` should
+  be at least the `bundleVersion` the current bundle showed before the deploy.
 
 Signing uses an ECDSA **P-256** key (`SHA256withECDSA`) — Ed25519 isn't
 available on Android < API 33 and minSdk is 26. The key is resolved by

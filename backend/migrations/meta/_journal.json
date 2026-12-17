@@ -71,6 +71,34 @@
       "when": 1781814019564,
       "tag": "0009_medical_mac_gargan",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797547944600,
+      "tag": "0010_repair_skipped_0007_0008",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797548186543,
+      "tag": "0011_otp_send_counts",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797548636218,
+      "tag": "0012_telemetry_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797548822763,
+      "tag": "0013_parser_bundle_revision",
+      "breakpoints": true
     }
   ]
 }

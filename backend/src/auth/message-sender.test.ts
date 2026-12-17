@@ -74,6 +74,18 @@ describe("TwilioWhatsAppSender", () => {
 });
 
 describe("senderFromEnv", () => {
+  it("refuses to build the dev logger in production, naming what is missing", () => {
+    expect(() => senderFromEnv({ NODE_ENV: "production" })).toThrow(
+      /TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN/,
+    );
+    expect(() => senderFromEnv({ NODE_ENV: "production", TWILIO_ACCOUNT_SID: "AC123" })).toThrow(
+      /TWILIO_AUTH_TOKEN/,
+    );
+    expect(
+      senderFromEnv({ NODE_ENV: "production", TWILIO_ACCOUNT_SID: "AC123", TWILIO_AUTH_TOKEN: "tok" }),
+    ).toBeInstanceOf(TwilioWhatsAppSender);
+  });
+
   it("returns the dev logger when Twilio creds are absent", () => {
     expect(senderFromEnv({} as NodeJS.ProcessEnv)).toBeInstanceOf(DevLogSender);
   });

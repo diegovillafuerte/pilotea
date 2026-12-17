@@ -83,6 +83,16 @@ export const otpCodes = pgTable(
   ],
 );
 
+// ─── otp_send_counts ───────────────────────────────────────────
+// Sign-in codes sent per clock hour, across every phone: the global bound on
+// paid WhatsApp sends (OTP_GLOBAL_MAX_PER_HOUR) on top of the per-phone limit.
+// Holds no phone number, so account deletion leaves it alone and it keeps
+// counting what was sent.
+export const otpSendCounts = pgTable("otp_send_counts", {
+  hour: timestamp("hour", { withTimezone: true }).primaryKey(),
+  sends: integer("sends").notNull(),
+});
+
 // ─── sessions ──────────────────────────────────────────────────
 // Server-side session records. Only the SHA-256 hash of the token is stored.
 export const sessions = pgTable(
@@ -238,6 +248,17 @@ export const parserConfigs = pgTable(
   ],
 );
 
+// ─── parser_bundle_revision ────────────────────────────────────
+// One row: the signed bundle's `bundleVersion`. A statement trigger on
+// parser_configs (migration 0013) adds one to it on every insert, update,
+// delete or truncate, so any change to what the bundle carries, a kill switch
+// included, raises the version Android compares against the one it holds. It
+// started at the highest spec_version, the version the bundle carried before.
+export const parserBundleRevision = pgTable("parser_bundle_revision", {
+  singleton: boolean("singleton").primaryKey().default(true),
+  revision: integer("revision").notNull(),
+});
+
 // ─── telemetry_counters ────────────────────────────────────────
 // Aggregate parser-health counters reported by the Android app. One row per
 // host package × host version × spec version × day so we can spot regressions.
@@ -263,6 +284,20 @@ export const telemetryCounters = pgTable(
       table.day,
     ),
   ],
+);
+
+// ─── telemetry_batches ─────────────────────────────────────────
+// Batch ids of telemetry uploads already added to telemetry_counters. An upload
+// that carries a `batchId` is added only if its id is new, so a retry whose
+// first attempt was committed (but whose response was lost) is not counted
+// twice. Ids older than the intake's day window are deleted on the way.
+export const telemetryBatches = pgTable(
+  "telemetry_batches",
+  {
+    batchId: uuid("batch_id").primaryKey(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_telemetry_batches_created").on(table.createdAt)],
 );
 
 // ─── fixture_reports ───────────────────────────────────────────
