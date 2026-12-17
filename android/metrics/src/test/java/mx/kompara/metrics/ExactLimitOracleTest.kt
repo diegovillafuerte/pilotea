@@ -109,6 +109,9 @@ class ExactLimitOracleTest {
             val r = rate(Q.of(case.fare), Q.of(case.km), Q.of(case.minutes), case.cost, unit, case.basis)
             if (r.compareTo(Q.of(case.goal)) == 0 || r.compareTo(Q.of(case.minimum)) == 0) onLimit++
             assertEquals("$case rate ${r.n}/${r.d}", level(r, Q.of(case.goal), Q.of(case.minimum)), m.verdict.level)
+            // M1: the rate the engine reports for display is the amount it judged, so it sits on the same side of each limit.
+            val shown = Q.of(requireNotNull(m.rate(unit, case.basis)))
+            assertEquals("$case shown ${shown.decimal().toPlainString()}", m.verdict.level, level(shown, Q.of(case.goal), Q.of(case.minimum)))
             // The smallest whole peso whose exact rate reaches each limit, with the offer's own km and minutes.
             fun oracle(limit: String): Int? {
                 if (r >= Q.of(limit)) return null
