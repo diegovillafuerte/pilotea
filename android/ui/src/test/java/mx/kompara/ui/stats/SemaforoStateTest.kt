@@ -76,6 +76,9 @@ class SemaforoStateTest {
         val words = listOfNotNull(attention.title, attention.detail, prepared.title, prepared.detail) + (attention.apps + prepared.apps).map { it.detail }
         assertFalse(words.toString(), words.any { "apagado" in it || "Sin lectura" in it })
         assertEquals("Batería con restricciones · aún funciona", settingsReaderText(f.readiness("attention")))
+        // Before the first read Ajustes said "Preparado · permiso listo", as if nothing were left to do.
+        assertEquals("Preparado · batería con restricciones", settingsReaderText(f.readiness("prepared").copy(batteryRestricted = true)))
+        assertEquals("Preparado · permiso listo", settingsReaderText(f.readiness("prepared")))
     }
     @Test fun `off states carry the cause and one button, the same as Ganancias`() {
         val off = state(f.readiness("off"))

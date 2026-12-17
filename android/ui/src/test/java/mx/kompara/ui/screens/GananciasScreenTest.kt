@@ -178,6 +178,20 @@ class GananciasScreenTest {
         }
     }
 
+    /** TD-V4-17 follow-up: with the battery restricted before any read, the battery step sits under the main button, as on L3. */
+    @Test fun `a restricted battery on the first day offers the battery step under the main button`() {
+        val f = fixture
+        var state by mutableStateOf(f.ganancias("L2"))
+        var opened = 0
+        compose.setContent { KomparaTheme { GananciasContent(state, 0, DayDetailUiState.Loading(""), f.weekState("L5"),
+            GananciasActions(battery = { opened++ })) } }
+        compose.onNodeWithText("Abrir Uber para probar").assertIsDisplayed()
+        compose.onNodeWithText(GananciasStats.SECONDARY).assertDoesNotExist()
+        compose.runOnIdle { state = GananciasStats.of(f.today("L2"), f.readiness("battery"), mx.kompara.data.settings.Settings.DEFAULT) }
+        compose.onNodeWithText(GananciasStats.SECONDARY).assertIsDisplayed().performClick()
+        assertEquals(1, opened)
+    }
+
     /** C-07's row has no kit frame: "avisos" is L2 with the ask due, day at 393 dp and night at 320 dp / 2×. */
     @Test fun `the notices' row matches its reviewed baselines`() {
         var dark by mutableStateOf(false)
@@ -402,6 +416,7 @@ class GananciasScreenTest {
             compose.onNodeWithText("Batería con restricciones", substring = true).assertExists()
             compose.onNodeWithText("puede apagar el semáforo", substring = true).assertExists()
             compose.onNodeWithText("Abre tu app de viajes.").assertExists()
+            compose.onNodeWithText(GananciasStats.SECONDARY).assertIsDisplayed()
             V4Snapshot.assertNothingClipped(compose, name)
             V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
         }

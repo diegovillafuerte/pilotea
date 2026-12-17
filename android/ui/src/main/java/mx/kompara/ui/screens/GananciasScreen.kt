@@ -218,6 +218,9 @@ private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions,
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp)) {
         if (snackbar != null) { SaveSnackbar(snackbar); Spacer(Modifier.height(8.dp)) }
         rideApp?.let { app -> PrimaryButton("Abrir ${app.label} para probar", { actions.openRideApp(app) }) }
+        // TD-V4-17: L3's secondary, under the main button, while a restricted battery can stop the first read.
+        if (first.battery) KomparaButton(GananciasStats.SECONDARY, actions.battery, Modifier.padding(top = 4.dp),
+            variant = ButtonVariant.TEXT, fullWidth = true, contentColor = c.ink)
     }
 }
 
