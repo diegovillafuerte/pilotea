@@ -18,6 +18,7 @@ import mx.kompara.ui.share.WeekCloseAction
 import mx.kompara.ui.share.WeekCloseDecision
 import mx.kompara.ui.stats.AppClock
 import mx.kompara.ui.stats.monday
+import mx.kompara.ui.stats.readerMoney
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -102,7 +103,7 @@ class SummaryDelivery @Inject constructor(
             val week = if (kind == NoticeKind.WEEK || kind == NoticeKind.IMPORT) money.weekSnapshot(window) else null
             val snapshot = when (kind) {
                 NoticeKind.MONTH -> money.monthSnapshot(window).money
-                NoticeKind.WEEK, NoticeKind.IMPORT -> week!!.money
+                NoticeKind.WEEK, NoticeKind.IMPORT -> week!!.readerMoney
                 else -> money.snapshot(window)
             }
             val records = (snapshot.contributions + snapshot.paymentOnly).map { it.record }
