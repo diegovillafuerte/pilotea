@@ -113,6 +113,35 @@ class PeriodMoneyRepositoryTest {
         } finally { db.close() }
     }
 
+    // B-08: an offer seen October 31 at 23:59:50 and taken November 1 at 00:00:02. Its money stays on the day
+    // the trip started; October's row still shows the trip's status and its cancel control.
+    @Test fun `an offer taken just after midnight keeps its status and cancel control`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
+        try {
+            val day = LocalDate.parse("2026-10-31")
+            val zone = ZoneId.of("America/Mexico_City")
+            val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val repo = PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()), CarCostRepository(db.carCostDao()))
+            val offer = db.offerDao().insert(OfferEntity(seenAt = midnight - 10_000, platform = "UBER", fareMxn = 148.0,
+                distanceKm = 12.0, durationMin = 24.0, sessionId = "late"))
+            val trip = db.tripDao().accept(TripEntity(offerId = offer, startedAt = midnight + 2_000, platform = "UBER",
+                grossMxn = 148.0, distanceKm = 12.0, durationMin = 24.0))
+            val asOf = java.time.Instant.ofEpochMilli(midnight + 60_000)
+            val october = DayPresentation(repo.daySnapshot(PeriodWindow(day, day, asOf, zone)), mx.kompara.data.settings.Settings.DEFAULT)
+            assertEquals("En curso", october.rows.single().outcomeLabel)
+            assertFalse(october.dim(october.rows.single()))
+            assertEquals(trip, october.offer(offer)!!.cancellableTripId)
+            assertEquals(0, october.money.trips)
+            // Review: October's money leaves it out, so its page says where it counts, never "No tomaste ofertas".
+            assertEquals("Tu viaje cuenta para el día siguiente", october.quietLine)
+            assertTrue(october.detail(october.rows.single()).endsWith(" · En curso · cuenta para el día siguiente"))
+            assertTrue(october.offer(offer)!!.title.endsWith(" · en curso · cuenta para el día siguiente"))
+            val november = repo.daySnapshot(PeriodWindow(day.plusDays(1), day.plusDays(1), asOf, zone))
+            assertEquals(1, november.money.trips)
+            assertTrue(november.offers.isEmpty())
+        } finally { db.close() }
+    }
+
     @Test fun `recompute clears empty captured buckets preserves imports and leaves older dates alone`() = runTest {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
         try {

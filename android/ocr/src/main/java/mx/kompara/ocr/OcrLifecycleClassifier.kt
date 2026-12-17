@@ -49,6 +49,18 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     private var lastHost: String? = null
     /** A-02: the last published card was of unresolved identity (possibly the next offer's first frame). */
     private var offerIdentityUnresolved = false
+    /** A-04 review: what was under the current card (see [LifecycleSignal.TripStateEntered.tripScreenBeforeOffer]). */
+    private var tripScreenBeforeOffer: Boolean? = null
+    /**
+     * A-04 review, round 2: the screen under the reader as last read: a trip screen (true), another screen (false)
+     * or none yet (null), and how long it has been watched since without a marker. Only watched time counts: a
+     * stretch with no frames (a frozen reader, another app in front, capture lost) adds none. A card keeps what
+     * was under it.
+     */
+    private var screen: Boolean? = null
+    private var unreadForMs = 0L
+    /** The last frame folded in; null at start and after observation was lost. */
+    private var lastFrameAt: Long? = null
 
     /**
      * Reset to the initial phase. Called when capture restarts (re-consent) so a stale OFFER phase
@@ -61,11 +73,18 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         sessionOfferKey = null
         lastHost = null
         offerIdentityUnresolved = false
+        tripScreenBeforeOffer = null
+        screen = null; unreadForMs = 0L; lastFrameAt = null
     }
 
-    /** Suspension retains deduplication and emitted fields for this host's unchanged card. */
-    fun onObservationLost(timestampMs: Long): LifecycleSignal? =
-        lastHost?.let { LifecycleSignal.ObservationLost(it, timestampMs) }
+    /**
+     * Suspension retains deduplication and emitted fields for this host's unchanged card, and the screen last
+     * read: the time until observation resumes was not watched (A-04 review).
+     */
+    fun onObservationLost(timestampMs: Long): LifecycleSignal? {
+        lastFrameAt = null
+        return lastHost?.let { LifecycleSignal.ObservationLost(it, timestampMs) }
+    }
 
     /** Losing capture ends observation, never the trip. A later observed state resolves it. */
     fun onCaptureEnd(timestampMs: Long): LifecycleSignal? {
@@ -102,13 +121,26 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         identityUnresolved: Boolean = false,
     ): LifecycleSignal? {
         val hostChanged = lastHost != hostPackage
-        if (hostChanged) { phase = Phase.NONE; offerEmitted = false; sessionOfferKey = null; offerIdentityUnresolved = false }
+        if (hostChanged) {
+            phase = Phase.NONE; offerEmitted = false; sessionOfferKey = null; offerIdentityUnresolved = false
+            tripScreenBeforeOffer = null; screen = null; unreadForMs = 0L; lastFrameAt = null
+        }
         lastHost = hostPackage
+        // A-04 review: a gap with no frames (a frozen reader, another app, Kompara's own screen) is not watched time.
+        lastFrameAt?.let { timestampMs - it }?.takeIf { it <= SCREEN_SPAN_MS }?.let { unreadForMs += it }
+        lastFrameAt = timestampMs
         // OFFER phase: an offer card is on screen (debounced), parsed this frame or not.
         if (offerPresent) {
             val entering = phase != Phase.OFFER
+            if (entering) {
+                offerEmitted = false // a fresh offer session begins
+                // A trip screen already up before the card comes back alike whether it is taken or not. The card
+                // slides up over the bottom markers, so the captures just before it may read nothing.
+                tripScreenBeforeOffer = if (unreadForMs > SCREEN_SPAN_MS) false else screen // watched a while: not one
+            }
+            // The card hides the screen under it: what was under it stays known until the card leaves.
+            screen = tripScreenBeforeOffer; unreadForMs = 0L
             phase = Phase.OFFER
-            if (entering) offerEmitted = false // a fresh offer session begins
             if (card == null) return null // garbled frame: hold the session, nothing to emit yet
             // Until a card re-establishes the held identity, the held offer is no acceptance candidate.
             offerIdentityUnresolved = identityUnresolved
@@ -139,17 +171,32 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
             observedIdle || transition == OcrLifecycleTransition.IDLE -> Phase.IDLE
             else -> Phase.UNKNOWN
         }
+        when (next) {
+            Phase.ACCEPTED, Phase.TRIP -> { screen = true; unreadForMs = 0L }
+            Phase.IDLE, Phase.CANCELLED -> { screen = false; unreadForMs = 0L }
+            else -> Unit
+        }
         if (next == phase) return null
         phase = next
         return when (next) {
             Phase.TRIP -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs, inProgress = true,
-                offerIdentityUnresolved = offerIdentityUnresolved)
+                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
             Phase.ACCEPTED -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs,
-                offerIdentityUnresolved = offerIdentityUnresolved)
+                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
             Phase.IDLE -> LifecycleSignal.IdleStateEntered(hostPackage, timestampMs)
             Phase.CANCELLED -> LifecycleSignal.TripCancelled(hostPackage, timestampMs)
             else -> LifecycleSignal.ObservationLost(hostPackage, timestampMs)
         }
+    }
+
+    private companion object {
+        /**
+         * A-04 review: how long a read screen stays the one under the reader while watched without another read, and
+         * the longest wait between frames still counted as watching. The silent lane captures every ~0.85 s (p99
+         * 0.92 s on the S25, 22,482 frames, 2026-11-10/11); a card's slide-in left 0–2 unread captures before 46 of
+         * 66 June card entries that came within 20 s of a marker.
+         */
+        const val SCREEN_SPAN_MS = 5_000L
     }
 }
 

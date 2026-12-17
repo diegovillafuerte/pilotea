@@ -224,6 +224,85 @@ class OcrLifecycleClassifierTest {
         assertEquals(false, clear.offerIdentityUnresolved)
     }
 
+    // A-04 review: a trip screen after a card says what showed before the card. A trip screen already up then
+    // comes back the same way whether the card was taken, declined or let go. An idle screen is not one; before
+    // any screen (a new reader, another host) nothing is known. One unread capture between the trip screen and
+    // the card is the card sliding up over the trip markers, not another screen. (This used to assert false
+    // for it: the round-2 review's phantom booking.)
+    @Test fun `a trip screen after a card says whether a trip screen showed before it`() {
+        val host = "com.ubercab.driver"
+        fun after(vararg before: String, cards: List<OfferCard> = listOf(uberCard)): Boolean? {
+            val c = OcrLifecycleClassifier()
+            before.forEachIndexed { i, text -> c.onFrame(text, null, false, host, i.toLong()) }
+            cards.forEachIndexed { i, card -> c.onFrame("", card, true, host, 10L + i) }
+            return (c.onFrame("Agenda de viajes", null, false, host, 20) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
+        }
+        assertEquals(true, after("Agenda de viajes"))
+        assertEquals(true, after("Viaje en curso | Finalizar viaje"))
+        assertEquals(true, after("Agenda de viajes", cards = listOf(uberCard, uberCard.copy(fare = 50.0))))
+        assertEquals(true, after("Agenda de viajes", "mapa ilegible"))
+        assertEquals(false, after("Buscando viajes"))
+        assertNull(after())
+
+        // Several cards over the trip screen, each back to it.
+        frame(text = "Agenda de viajes", t = 1)
+        frame(card = uberCard, t = 2)
+        assertEquals(true, (frame(text = "Agenda de viajes", t = 3) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        frame(card = uberCard.copy(fare = 50.0), t = 4)
+        assertEquals(true, (frame(text = "Agenda de viajes", t = 5) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        // The pipeline's capture end (it calls onObservationLost, never onCaptureEnd) keeps the screen last read:
+        // the time away is not watched. Another host knows nothing of the screen before its first card.
+        classifier.onObservationLost(6)
+        frame(card = uberCard, t = 7)
+        assertEquals(true, (frame(text = "Agenda de viajes", t = 8) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        val didi = "com.didiglobal.driver"
+        frame(card = uberCard.copy(platform = didi), host = didi, t = 9)
+        assertNull((frame(text = "Viaje aceptado", host = didi, t = 10) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+    }
+
+    // A-04 review, round 2: what was under a card, at the silent lane's ~0.85 s captures. A trip screen read in the
+    // last 5 watched seconds is still there (the card's slide-in hides the bottom markers for a capture or two).
+    // A screen watched longer without a trip marker is not one (A's end went unseen: DiDi's waiting screen). Time
+    // without frames (a frozen reader, capture lost while another app is in front) is not watched, so it changes
+    // nothing. A card keeps what was under it, so back-to-back cards say the same.
+    @Test fun `the screen before a card is the one read in the last few watched seconds`() {
+        val host = "com.ubercab.driver"
+        val lost = "LOST"
+        fun before(vararg events: Pair<Long, Any>): Boolean? {
+            val c = OcrLifecycleClassifier()
+            events.forEach { (t, e) ->
+                when (e) {
+                    lost -> c.onObservationLost(t)
+                    is OfferCard -> c.onFrame("", e, true, host, t)
+                    else -> c.onFrame(e as String, null, false, host, t)
+                }
+            }
+            val end = events.last().first + 850
+            return (c.onFrame("Agenda de viajes", null, false, host, end) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
+        }
+        fun unread(from: Long, until: Long) = (from..until step 850).map { it to "mapa ilegible" }.toTypedArray()
+        val next = uberCard.copy(fare = 50.0)
+        fun card(card: OfferCard, from: Long, until: Long) = (from..until step 850).map { it to card }.toTypedArray()
+
+        assertEquals(true, before(0L to "Agenda de viajes", *unread(850, 1_700), 2_550L to uberCard))
+        assertEquals(false, before(0L to "Agenda de viajes", *unread(850, 6_800), 7_650L to uberCard))
+        assertEquals(false, before(0L to "Buscando viajes", 850L to "mapa ilegible", 1_700L to uberCard))
+        assertNull(before(0L to "mapa ilegible", 850L to "mapa ilegible", 1_700L to uberCard))
+        // The reader froze, or the pipeline ended capture: the card is the first frame back.
+        assertEquals(true, before(0L to "Agenda de viajes", 850L to "mapa ilegible", 60_000L to uberCard))
+        assertEquals(true, before(0L to "Agenda de viajes", 850L to "mapa ilegible", 1_000L to lost, 120_000L to uberCard))
+        assertEquals(true, before(0L to "Agenda de viajes", 850L to lost, 120_000L to "mapa ilegible", 120_850L to uberCard))
+        assertEquals(false, before(0L to "Agenda de viajes", *unread(850, 6_800), 7_000L to lost, 120_000L to uberCard))
+        // Back on a screen no marker reads, watched a while after the gap (A-04).
+        assertEquals(false, before(0L to "Agenda de viajes", *unread(60_000, 66_800), 67_650L to uberCard))
+        // Back-to-back cards keep what was under the first.
+        assertEquals(true, before(0L to "Agenda de viajes", *card(uberCard, 850, 15_300), 16_150L to "mapa ilegible",
+            17_000L to next))
+        assertNull(before(*card(uberCard, 0, 14_450), 15_300L to "mapa ilegible", 16_150L to next))
+        assertEquals(false, before(0L to "Buscando viajes", *card(uberCard, 850, 15_300), 16_150L to "mapa ilegible",
+            17_000L to next))
+    }
+
     @Test fun `observed underway phase is distinct from accepted estimate`() {
         val accepted = frame(text = "Agenda de viajes", t = 1) as LifecycleSignal.TripStateEntered
         assertEquals(false, accepted.inProgress)

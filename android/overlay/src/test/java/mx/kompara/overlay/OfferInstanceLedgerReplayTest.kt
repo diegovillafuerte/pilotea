@@ -253,9 +253,10 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(147.46, trip.grossMxn!!, 0.001)
     }
 
-    // A-04: Uber's next request while a trip runs. Taken, it is its own trip, booked once however often
-    // the trip screen comes back; the first trip keeps its money and gets no end time.
-    @Test fun `an offer taken during a running trip is its own trip, booked once`() {
+    // A-04 review: Uber's next request while trip A's screen is up. Declined, left to time out or taken, the
+    // card leaves and A's screen comes back: the same frames. Nothing is booked for it (unconfirmed, never
+    // invented money) and A stays open with its money. (This replay used to assert a second trip.)
+    @Test fun `an offer over a trip screen that comes back is never booked`() {
         val result = replay {
             frame(fixture(), 0)
             frame(s25AcceptedScreen(), 300)
@@ -266,11 +267,59 @@ class OfferInstanceLedgerReplayTest {
             frame(emptyList(), 64_800, chip = null)
             frame(s25AcceptedScreen(), 65_700, chip = null)
         }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
+        assertNull(a.endedAt)
+    }
+
+    // A-04: trip A's end went unseen (a screen no marker reads came after it). A card over that screen, then
+    // an accepted screen: a new acceptance with its own trip; A keeps its money and gets no end time. The
+    // reader watches that screen at its ~0.85 s captures for more than 5 s. (This replay used to show it in one
+    // frame a minute before the card: time without frames is not watched, so A's screen would still stand.)
+    @Test fun `an offer taken over a screen that is no trip screen is its own trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            repeat(8) { frame(listOf(OcrBlock("Resumen del día", OcrBounds(120, 140, 960, 220))), 1_853_700 + it * 850L, chip = null) }
+            repeat(3) { frame(nextOffer(changedLegs = true), 1_860_000 + it * 900L) }
+            frame(s25AcceptedScreen(), 1_863_000)
+            frame(s25AcceptedScreen(), 1_863_900, chip = null)
+        }
         assertEquals(listOf("ACCEPTED", "ACCEPTED"), result.offers.all().map { it.outcome })
         assertEquals(result.offers.all().map { it.id }, result.trips.all().map { it.offerId })
         assertEquals(listOf(79.45, 147.46), result.trips.all().map { it.grossMxn })
         assertEquals("END_UNOBSERVED", result.trips.all().first().lifecycle)
         assertNull(result.trips.all().first().endedAt)
+    }
+
+    // A-04 review: A's accepted header stays visible above a stacked card. One frame loses the card's
+    // signature, so the header ends the card at once and the card comes back as a new session. Neither
+    // that frame nor the driver's real choice books the card: A's screen was up before it.
+    @Test fun `a stacked card under an accepted header with a one-frame dropout is never booked`() {
+        val header = s25AcceptedScreen().first()
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            frame(listOf(header) + nextOffer(changedLegs = true), 60_000)
+            frame(listOf(header) + nextOffer(changedLegs = true), 60_900)
+            frame(s25AcceptedScreen(), 61_800)
+            frame(listOf(header) + nextOffer(changedLegs = true), 62_700)
+            frame(listOf(header) + nextOffer(changedLegs = true), 63_600)
+            frame(s25AcceptedScreen(), 64_500)
+            frame(s25AcceptedScreen(), 65_400, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN", "UNKNOWN"), result.offers.all().map { it.outcome })
+        assertEquals(listOf(147.46, 147.46), result.offers.all().drop(1).map { it.fareMxn })
+        assertTrue(result.offers.all().drop(1).none { it.accepted })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
     }
 
     // A-09: offer A, then minutes in another app; back on Uber a different offer has the same trip leg.
@@ -326,6 +375,61 @@ class OfferInstanceLedgerReplayTest {
 
     @Test fun `documented Vamos anchor above card accepts DiDi offer`() =
         assertDocumentedDiDiAnchorAboveCard("¡Vamos!")
+
+    // A-04 review, round 2: DiDi's to-pickup anchor sits at the bottom (y≈2035 on all 25 device frames), where the
+    // next card slides up. One capture reads neither the anchor nor the card; then card B, which the driver
+    // declines, and A's screen comes back. B is not booked and A stays open with its money.
+    @Test fun `a DiDi card that slides up over the trip screen's bottom anchor is not booked when declined`() {
+        val didi = "com.didiglobal.driver"
+        val toPickup = listOf(OcrBlock("Calle de prueba", OcrBounds(200, 600, 700, 660)),
+            OcrBlock("Llegué por el pasajero", OcrBounds(120, 1995, 960, 2075)))
+        val next = didiOffer().map {
+            when (it.text) {
+                "$79.45" -> it.copy(text = "$147.46")
+                "1 min (0.2 km)" -> it.copy(text = "4 min (0.7 km)")
+                "24 min (2.4 km)" -> it.copy(text = "49 min (6.3 km)")
+                else -> it
+            }
+        }
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            frame(toPickup, 300, host = didi)
+            frame(toPickup, 900, chip = null, host = didi)
+            frame(toPickup, 59_200, chip = null, host = didi)
+            frame(toPickup.take(1), 60_050, chip = null, host = didi)
+            repeat(3) { frame(next, 60_900 + it * 850L, host = didi) }
+            frame(toPickup, 63_450, chip = null, host = didi)
+            frame(toPickup, 64_300, chip = null, host = didi)
+        }
+        assertEquals(listOf(79.45, 147.46), result.offers.all().map { it.fareMxn })
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
+        assertNull(a.endedAt)
+    }
+
+    // A-04 review, round 2: trip A's screen, one unread frame, then the driver leaves Uber (capture ends). Minutes
+    // later card B is the first frame back; declined, A's screen returns. The time away was not watched, so A's
+    // screen is still what was under B: B is not booked.
+    @Test fun `a card that is the first frame after capture ended is not booked over an open trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            frame(listOf(OcrBlock("Hoja de ruta", OcrBounds(120, 1400, 960, 1480))), 1_750, chip = null)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            repeat(3) { frame(nextOffer(changedLegs = true), 180_000 + it * 850L) }
+            frame(s25AcceptedScreen(), 182_550)
+            frame(s25AcceptedScreen(), 183_400, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
+    }
 
     @Test fun `documented cancellation above card retires pending without a phantom trip or inherited offer`() {
         val cancelled = listOf(
