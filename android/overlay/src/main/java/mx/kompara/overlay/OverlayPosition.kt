@@ -141,10 +141,6 @@ object OverlayPositioning {
         return keepClear.any { rect.expanded(distance).overlaps(it) }
     }
 
-    /** A-10: the widest plate any slot can hold, between the display's 12 dp edges and the system and Back insets, as [valid] tests. */
-    fun widestPlate(v: OverlayViewport): Int =
-        minOf(v.safeBounds.right, v.bounds.right - v.dp(12)) - maxOf(v.safeBounds.left, v.bounds.left + v.dp(12))
-
     /**
      * Strict tiers stay under the card ceiling and clear of controls, soft chrome and markers.
      * A [docked] plate only has to clear system/host controls and the fare and legs. [kept] marks a

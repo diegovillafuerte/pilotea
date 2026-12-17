@@ -6,7 +6,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -20,9 +19,10 @@ import mx.kompara.ui.components.ReglaPresence
 import kotlin.math.min
 
 /**
- * Measure both real plates, including long labels, BEFORE choosing a slot or drawing anything. A-10: each plate is the
- * largest that fits the widest slot of its three sizes, the driver's font scale, the kit's 1.3× pill and the 1× pill, so
- * large text on a narrow phone draws a smaller chip instead of none; the plate is drawn at the size it was measured at.
+ * Measure both real plates, including long labels, BEFORE choosing a slot or drawing anything. A-10: both are measured and
+ * placed at the driver's font scale first. Only when neither format has a slot there, too wide or too tall, are they
+ * measured and placed again as the kit's 1.3× pill, then the 1× pill, so large text draws a smaller chip instead of none
+ * and never a smaller one where the driver's own size fits. The plate is drawn at the scale it was placed at.
  */
 @Composable
 internal fun MeasuredVerdictChip(
@@ -48,22 +48,23 @@ internal fun MeasuredVerdictChip(
     val scales = listOf(density.fontScale, min(density.fontScale, 1.3f), min(density.fontScale, 1f)).distinct()
     fun at(scale: Float) = if (scale == density.fontScale) density else Density(density.density, scale)
     SubcomposeLayout(modifier) { _ ->
-        val widest = OverlayPositioning.widestPlate(viewport)
-        fun fitted(slot: String, compact: Boolean): Pair<Placeable, Float> {
-            var plate: Pair<Placeable, Float>? = null
-            for (scale in scales) {
-                plate = subcompose("$slot-$scale") { CompositionLocalProvider(LocalDensity provides at(scale)) {
-                    Regla(state, Modifier.clearAndSetSemantics {}, compact = compact)
-                } }.single().measure(Constraints()) to scale
-                if (plate.first.width <= widest) break
-            }
-            return requireNotNull(plate)
+        fun measured(slot: String, scale: Float, compact: Boolean) = subcompose("$slot-$scale") {
+            CompositionLocalProvider(LocalDensity provides at(scale)) { Regla(state, Modifier.clearAndSetSemantics {}, compact = compact) }
+        }.single().measure(Constraints())
+        fun placed(scale: Float): OverlayPlacement {
+            val full = measured("measure-full", scale, compact = false)
+            val compact = measured("measure-compact", scale, compact = true)
+            return OverlayPositioning.place(geometry, geometry.packageName, viewport, nowMs,
+                ChipSize(full.width, full.height), ChipSize(compact.width, compact.height), saved, dock, savedDocked,
+                keepClear = keepClear)
         }
-        val (full, fullScale) = fitted("measure-full", compact = false)
-        val (compact, compactScale) = fitted("measure-compact", compact = true)
-        val decision = OverlayPositioning.place(geometry, geometry.packageName, viewport, nowMs,
-            ChipSize(full.width, full.height), ChipSize(compact.width, compact.height), saved, dock, savedDocked,
-            keepClear = keepClear)
+        var scale = scales.first()
+        var decision = placed(scale)
+        for (smaller in scales.drop(1)) {
+            if (decision !is OverlayPlacement.Suppressed) break
+            scale = smaller
+            decision = placed(smaller)
+        }
         val shown = decision as? OverlayPlacement.Displayed
         val plate = shown?.let {
             subcompose("display") {
@@ -73,7 +74,7 @@ internal fun MeasuredVerdictChip(
                 val presence = remember { MutableTransitionState(visible) }
                 SideEffect { onPresence(presence) }
                 ReglaPresence(visible, reducedMotion, presence) {
-                    CompositionLocalProvider(LocalDensity provides at(if (it.format == PlateFormat.COMPACT) compactScale else fullScale)) {
+                    CompositionLocalProvider(LocalDensity provides at(scale)) {
                         VerdictChipUi(state, callbacks, compact = it.format == PlateFormat.COMPACT, darkHost = darkHost)
                     }
                 }
