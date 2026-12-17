@@ -276,13 +276,15 @@ class OfferInstanceLedgerReplayTest {
     }
 
     // A-04: trip A's end went unseen (a screen no marker reads came after it). A card over that screen, then
-    // an accepted screen: a new acceptance with its own trip; A keeps its money and gets no end time.
+    // an accepted screen: a new acceptance with its own trip; A keeps its money and gets no end time. The
+    // reader watches that screen at its ~0.85 s captures for more than 5 s. (This replay used to show it in one
+    // frame a minute before the card: time without frames is not watched, so A's screen would still stand.)
     @Test fun `an offer taken over a screen that is no trip screen is its own trip`() {
         val result = replay {
             frame(fixture(), 0)
             frame(s25AcceptedScreen(), 300)
             frame(s25AcceptedScreen(), 900, chip = null)
-            frame(listOf(OcrBlock("Resumen del día", OcrBounds(120, 140, 960, 220))), 1_800_000, chip = null)
+            repeat(8) { frame(listOf(OcrBlock("Resumen del día", OcrBounds(120, 140, 960, 220))), 1_853_700 + it * 850L, chip = null) }
             repeat(3) { frame(nextOffer(changedLegs = true), 1_860_000 + it * 900L) }
             frame(s25AcceptedScreen(), 1_863_000)
             frame(s25AcceptedScreen(), 1_863_900, chip = null)
@@ -373,6 +375,61 @@ class OfferInstanceLedgerReplayTest {
 
     @Test fun `documented Vamos anchor above card accepts DiDi offer`() =
         assertDocumentedDiDiAnchorAboveCard("¡Vamos!")
+
+    // A-04 review, round 2: DiDi's to-pickup anchor sits at the bottom (y≈2035 on all 25 device frames), where the
+    // next card slides up. One capture reads neither the anchor nor the card; then card B, which the driver
+    // declines, and A's screen comes back. B is not booked and A stays open with its money.
+    @Test fun `a DiDi card that slides up over the trip screen's bottom anchor is not booked when declined`() {
+        val didi = "com.didiglobal.driver"
+        val toPickup = listOf(OcrBlock("Calle de prueba", OcrBounds(200, 600, 700, 660)),
+            OcrBlock("Llegué por el pasajero", OcrBounds(120, 1995, 960, 2075)))
+        val next = didiOffer().map {
+            when (it.text) {
+                "$79.45" -> it.copy(text = "$147.46")
+                "1 min (0.2 km)" -> it.copy(text = "4 min (0.7 km)")
+                "24 min (2.4 km)" -> it.copy(text = "49 min (6.3 km)")
+                else -> it
+            }
+        }
+        val result = replay {
+            frame(didiOffer(), 0, host = didi)
+            frame(toPickup, 300, host = didi)
+            frame(toPickup, 900, chip = null, host = didi)
+            frame(toPickup, 59_200, chip = null, host = didi)
+            frame(toPickup.take(1), 60_050, chip = null, host = didi)
+            repeat(3) { frame(next, 60_900 + it * 850L, host = didi) }
+            frame(toPickup, 63_450, chip = null, host = didi)
+            frame(toPickup, 64_300, chip = null, host = didi)
+        }
+        assertEquals(listOf(79.45, 147.46), result.offers.all().map { it.fareMxn })
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
+        assertNull(a.endedAt)
+    }
+
+    // A-04 review, round 2: trip A's screen, one unread frame, then the driver leaves Uber (capture ends). Minutes
+    // later card B is the first frame back; declined, A's screen returns. The time away was not watched, so A's
+    // screen is still what was under B: B is not booked.
+    @Test fun `a card that is the first frame after capture ended is not booked over an open trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            frame(listOf(OcrBlock("Hoja de ruta", OcrBounds(120, 1400, 960, 1480))), 1_750, chip = null)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            repeat(3) { frame(nextOffer(changedLegs = true), 180_000 + it * 850L) }
+            frame(s25AcceptedScreen(), 182_550)
+            frame(s25AcceptedScreen(), 183_400, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
+    }
 
     @Test fun `documented cancellation above card retires pending without a phantom trip or inherited offer`() {
         val cancelled = listOf(
