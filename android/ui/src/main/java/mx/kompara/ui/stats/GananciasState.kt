@@ -51,6 +51,8 @@ data class GananciasUiState(
     val today: DayLine? = null,
     val todayUnread: Boolean = false,
     val firstDay: FirstDay? = null,
+    /** C-09: L3 offers "Ver mis ganancias": the driver has trips or reads to look back on. */
+    val earnings: Boolean = false,
 )
 
 /** Projection only: the reader's state, the shared day snapshot and the settings (plan 4.5). */
@@ -89,7 +91,8 @@ object GananciasStats {
             }
             val unread = snapshot.today.offers.isEmpty()
             return GananciasUiState(HoyMode.OFF, status, off, yesterday,
-                money.tripContribution?.takeUnless { unread }?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), ".", date) }, unread)
+                money.tripContribution?.takeUnless { unread }?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), ".", date) }, unread,
+                earnings = hasHistory)
         }
         if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings)
             .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.") else it }

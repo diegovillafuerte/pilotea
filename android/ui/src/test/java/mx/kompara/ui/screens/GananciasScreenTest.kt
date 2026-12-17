@@ -18,6 +18,7 @@ import mx.kompara.ui.contract.v4.V4Snapshot
 import mx.kompara.ui.fixtures.GananciasFixture
 import mx.kompara.ui.fixtures.GananciasFixtureHost
 import mx.kompara.ui.stats.DayDetailUiState
+import mx.kompara.ui.stats.GananciasStats
 import mx.kompara.ui.theme.KomparaTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -99,6 +100,34 @@ class GananciasScreenTest {
                 assertNotEquals("night=$night $text stays dimmer than a taken offer", colors.ink, color)
             }
         }
+    }
+
+    /**
+     * C-09: with the reader off, the recovery no longer hides the driver's money: "Ver mis ganancias" opens Hoy and Semana
+     * without the permission, under the same status line, which then opens the Semáforo screen (the cause and its button).
+     * A reader that was never on has nothing to look back on and offers nothing.
+     */
+    @Test fun `with the reader off the driver can still open Hoy and Semana`() {
+        val f = fixture
+        var state by mutableStateOf(f.ganancias("L3"))
+        var earnings by mutableStateOf(false)
+        val opened = mutableListOf<String>()
+        compose.setContent { KomparaTheme { GananciasContent(state, 1, DayDetailUiState.Loaded(f.dayPresentation("L1")), f.weekState("L4"),
+            GananciasActions(semaforo = { opened += "semaforo" }, earnings = { earnings = true }), earnings = earnings) } }
+        compose.onNodeWithText("Falta el permiso de Accesibilidad").assertExists()
+        compose.onNode(isSelectable() and hasText("Semana")).assertDoesNotExist()
+        compose.onNodeWithText("Semáforo apagado", substring = true).performClick()
+        assertTrue("the tab shows the cause, so the line opens nothing", opened.isEmpty())
+        compose.onNodeWithText("Ver mis ganancias").performScrollTo().performClick()
+        compose.onNode(isSelectable() and hasText("Semana")).assertExists()
+        compose.onNodeWithText("$6,480").assertExists()
+        compose.onNodeWithText("Falta el permiso de Accesibilidad").assertDoesNotExist()
+        compose.onNodeWithText("Semáforo apagado", substring = true).performClick()
+        assertEquals(listOf("semaforo"), opened)
+        compose.runOnIdle { earnings = false; state = GananciasStats.of(f.today("L2"), f.readiness("L3").copy(apps = f.readiness("L2").apps),
+            mx.kompara.data.settings.Settings.DEFAULT) }
+        compose.onNodeWithText("Activa el semáforo").assertExists()
+        compose.onNodeWithText("Ver mis ganancias").assertDoesNotExist()
     }
 
     @Test fun `Hoy and Semana open the Semáforo screen the offer sheet the calculation and the days`() {

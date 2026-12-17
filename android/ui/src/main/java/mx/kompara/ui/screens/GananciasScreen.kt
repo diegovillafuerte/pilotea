@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +61,8 @@ data class GananciasActions(
     val recovery: () -> Unit = {},
     val battery: () -> Unit = {},
     val retry: () -> Unit = {},
+    /** C-09: L3's "Ver mis ganancias". */
+    val earnings: () -> Unit = {},
 )
 
 /** The Ganancias tab (v4 L1–L5): how much the driver has kept, and whether the semáforo is on. */
@@ -81,6 +84,9 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { rideApp = HoyHostLinks.rideApp(context) }
     val askNotifications by viewModel.askNotifications.collectAsStateWithLifecycle()
     NotificationPermissionRequest(askNotifications, viewModel::notificationsAnswered)
+    // C-09: "Ver mis ganancias" while the reader is off, kept until the cause changes.
+    var earnings by rememberSaveable(state.off?.headline) { mutableStateOf(false) }
+    val showEarnings = earnings && state.mode == HoyMode.OFF && state.earnings
     GananciasContent(state, period, day, week, GananciasActions(viewModel::selectPeriod, onSemaforo, today::openOffer,
         { today.showLedger(true) }, onDay, { viewModel.step(-1) }, { viewModel.step(1) }, { viewModel.showWeekCalculation(true) },
         onLimits, onCosts, { HoyHostLinks.openRideApp(context, it) }, { when (state.off?.action) {
@@ -88,8 +94,8 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
             OffAction.RESUME -> viewModel.resume()
             else -> onRecovery()
         } },
-        onBattery, { viewModel.retry(); today.retry() }), modifier, message.takeIf { selected == null }, rideApp)
-    if (state.mode == HoyMode.DAY) DaySheets(today, loaded, message)
+        onBattery, { viewModel.retry(); today.retry() }, { earnings = true }), modifier, message.takeIf { selected == null }, rideApp, showEarnings)
+    if (state.mode == HoyMode.DAY || showEarnings) DaySheets(today, loaded, message)
     val drawn = week.week
     if (weekSheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
 }
@@ -107,13 +113,18 @@ fun WeekScreen(onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier, viewMo
     if (sheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
 }
 
-/** [rideApp] is the installed app the first day's button opens; null draws no button. */
+/**
+ * [rideApp] is the installed app the first day's button opens; null draws no button. [earnings]: with the reader off, the
+ * driver chose "Ver mis ganancias" (C-09).
+ */
 @Composable
 fun GananciasContent(state: GananciasUiState, period: Int, today: DayDetailUiState, week: WeekUiState, actions: GananciasActions,
-    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER) {
+    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER, earnings: Boolean = false) {
+    // C-09: the days and weeks under the off status line, which then opens the Semáforo screen (the cause and its button).
+    val shown = earnings && state.mode == HoyMode.OFF && state.earnings
     Column(modifier.fillMaxSize()) {
-        state.status?.let { StatusRow(it, actions.semaforo) }
-        when (state.mode) {
+        state.status?.let { StatusRow(if (shown) it.copy(opens = true) else it, actions.semaforo) }
+        when (if (shown) HoyMode.DAY else state.mode) {
             HoyMode.LOADING -> Column(Modifier.padding(20.dp)) { StaticSkeleton(Modifier.fillMaxWidth().height(160.dp)) }
             HoyMode.ERROR -> Column(Modifier.padding(20.dp)) {
                 Text("No pudimos cargar tus viajes.", style = KomparaType.body)
@@ -228,6 +239,8 @@ private fun ColumnScope.ReaderOffBody(state: GananciasUiState, actions: Ganancia
         state.yesterday?.let { DayLineText(it, { actions.day(it.day) }) }
         state.today?.let { DayLineText(it, { actions.day(it.day) }, style = GananciasType.rowDetail) }
         if (state.todayUnread) Text("Hoy no hemos leído ofertas.", Modifier.padding(top = 4.dp), style = GananciasType.rowDetail, color = c.inkSecondary)
+        // C-09: what the driver kept stays one tap away; the cause stays on the status line above.
+        if (state.earnings) { Spacer(Modifier.height(10.dp)); Rule(); FirstDayRow("Ver mis ganancias", null, null, actions.earnings) }
     }
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PrimaryButton(off.primary, actions.recovery)

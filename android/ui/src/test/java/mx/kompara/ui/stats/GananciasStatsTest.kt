@@ -64,6 +64,9 @@ class GananciasStatsTest {
         // Read offers today: the cause still leads, with what today has kept.
         assertEquals("Hoy llevas $762.", stopped.today!!.text); assertFalse(stopped.todayUnread)
         assertTrue(off.off!!.secondary); assertTrue(stopped.off!!.secondary)
+        // C-09: with history the recovery offers the earnings; a reader never on has none.
+        assertTrue(off.earnings); assertTrue(stopped.earnings); assertFalse(first.earnings)
+        assertTrue(f.ganancias("stopped").earnings)
     }
 
     @Test fun `a stored pause is a stopped reader with one button that turns it back on and no mañana`() {
