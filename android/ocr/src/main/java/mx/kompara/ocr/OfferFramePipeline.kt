@@ -464,10 +464,12 @@ class OfferFramePipeline(
             if (lookalike) lastLookalikeRecordAtMs = now
             runCatching {
                 val dir = File(fixtureDir, DebugRecordings.OCR_FRAMES).apply { mkdirs() }
-                File(dir, "ocr_$capturedAtMs.json").writeText(fixtureJson(capturedAtMs, hostPackage, chipRect,
+                val file = File(dir, "ocr_$capturedAtMs.json")
+                file.writeText(fixtureJson(capturedAtMs, hostPackage, chipRect,
                     requireNotNull(windowOwnership), rawBlocks, ownedBlocks, parsed, signature, decision, shownCard))
-                // A-11: a shift can run for hours after its lane started; every frame keeps the cap.
-                pruneFixtures(fixtureDir)
+                // A-11: a shift can run for hours after its lane started; every frame keeps the cap, with one
+                // delete and no listing while the capture lock is held (TD-V4-34).
+                FixtureFiles.recorded(file, MAX_FIXTURE_FILES)
             }
         }
     }
@@ -614,13 +616,9 @@ class OfferFramePipeline(
         const val MAX_FIXTURE_FILES = 1_500
         private const val LOOKALIKE_RECORD_INTERVAL_MS = 5_000L
 
-        /** TEMP DIAG: prune [fixtureDir]/ocr-fixtures to the newest [keep] frames; never throws. */
+        /** TEMP DIAG: prune [fixtureDir]/ocr-fixtures to the newest [keep] frames when a lane starts; never throws. */
         fun pruneFixtures(fixtureDir: File, keep: Int = MAX_FIXTURE_FILES) {
-            runCatching {
-                File(fixtureDir, DebugRecordings.OCR_FRAMES).listFiles { f -> f.isFile && f.name.startsWith("ocr_") }
-                    ?.sortedByDescending { it.name.removePrefix("ocr_").substringBefore('.').toLongOrNull() ?: 0L }
-                    ?.drop(keep)?.forEach { runCatching { it.delete() } }
-            }
+            runCatching { FixtureFiles.prune(File(fixtureDir, DebugRecordings.OCR_FRAMES), keep) }
         }
 
         // How recently the accessibility service must have seen a target app foreground for an OCR

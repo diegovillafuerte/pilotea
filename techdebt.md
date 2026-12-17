@@ -1045,6 +1045,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** 0.3.1. At 320 dp and 2× text, L3's scroll ends in a sliver of the yesterday line, and other frames (L2, the avisos and colores states) are cut at the scroll edge with no hint that more follows; P2 can end exactly between paragraphs with no button in view. The chip's scale can change between frames as the space around a card changes.
 - **Why deferred:** the layouts are the kit's.
 - **When to fix:** with the founder's next look at the large-text frames: a fade or padding at the scroll edge.
+- **Update (2026-12-17, `wip/v5-recover`):** FIXED where content sits at the edge. Every scroll above a fixed footer (the shared `ScreenScaffold` with a footer, `OnboardingFrame`, Ganancias' first day and reader-off bodies) fades its last line of body text into the page while content beyond the scroll's own bottom padding follows (`scrollEndFade`); content that fits, a scroll at its end, and a scroll with focus inside (the field being typed in, kept at the edge above the keyboard) draw as before. No 1× baseline changed; 16 changed, all at 320 dp/2× except P3 at 1.3×. Where the cut lands in a gap the fade has nothing to fade, and P3 at 1.3× fades a status line with nothing under it: see TD-V4-60.
 
 ## TD-V4-32: code housekeeping noticed during 0.3.1
 
@@ -1059,6 +1060,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** 0.3.1 product check. `TusDatosViewModel` erases through `uploads.revoke(deleting = true)`, and `UploadPrivacy.revoke` then calls `telemetry(false)`: `telemetryEnabled` is saved false and the upload is cancelled. The dialog and the result line say "Tu cuenta, tus costos y tus límites se conservan" and do not name the switch, which shows off after "Continuar" until the driver turns it back on. The same deleting path serves account deletion and is tested (`PrivacyViewModelsTest`, "deletion cancels telemetry too").
 - **Why deferred:** it errs toward privacy, the copy is the founder's, and the product check left it for later.
 - **When to fix:** with the next Tus datos wording pass: either keep the driver's choice on a local erase (erasing the counters already clears local data), or name it in the dialog and the result line ("… y se apaga Enviar conteos de lectura").
+- **Update (2026-12-17, `wip/v5-recover`):** FIXED by the first option. "Borrar datos del teléfono" keeps "Enviar conteos de lectura" and its periodic upload as the driver left them; the counts and reports waiting to go are erased with the history. "Eliminar mi cuenta" still turns the switch off before the account goes. No wording changed.
 
 ## TD-V4-34: the debug recorder lists and sorts every frame file after each recorded frame
 
@@ -1066,6 +1068,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** 0.3.1 product check. `OfferFramePipeline` writes one fixture per session or lookalike frame and then calls `pruneFixtures`, which lists the whole `ocr-fixtures` directory (an `isFile` stat per entry), sorts it by a selector that parses each name on every comparison, and deletes the overflow; once the cap of 1,500 files is reached (about 2 h of driving) that is over 1,500 stats and about 16,000 comparisons per recorded frame, inside the capture lock (`ownership.withOwner`), so the next screenshot and a lane stop or start wait for it. The current frame's chip is emitted before recording. Not measured; estimated at tens of ms per recorded frame on a mid-range phone.
 - **Why deferred:** only the founder's debug phone runs it, and the product check left it for later.
 - **When to fix:** if debug sessions on the S25 show frame gaps or late chips after about 2 h: prune by count (every 100 writes, or from an in-memory list seeded at lane start), filter by name before `isFile`, sort by the name itself (13-digit millisecond names sort as text), and prune outside the capture lock.
+- **Update (2026-12-17, `wip/v5-recover`):** FIXED. Each lane still lists the directory once when it starts, outside the capture lock (names only, each name parsed once); `FixtureFiles` keeps that list for the whole process, so a recorded frame deletes only the oldest file over the cap of 1,500, with no listing. A frame recorded during a lane-start listing can escape the count until the next lane start.
 
 ## TD-V4-35: the fourth Codex review's residuals (one realistic, four synthetic)
 
@@ -1078,6 +1081,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
   - (Watchdog, Low, synthetic) If the one extra settings read before posting an outage notice throws, `ServiceWatchdog`'s collection ends and `started` keeps it from restarting: no later outage notice in that process. Fix: catch that read's failure, keep the incident and retry on the next sample.
 - **Why deferred:** none meets the review's weekly-frequency bar; B's combination is absent from the replay (all 17 saved $109 captures read clean numbers) and the four others are unobserved; this round takes only the smallest contained fix before the phone test.
 - **When to fix:** each with a regression test of its sequence, after the supervised 0.3.1 phone run; B first if a recovered Uber card with a pickup change is ever seen.
+- **Update (2026-12-17, `wip/v5-recover`):** B checked again and left. `FareStabilizer` receives a recovered frame only as "not confident", like a frame of a moving card, a lost button or product word, or masked evidence; only `OcrOfferSessionTracker`'s optional-label branch knows it is a recovery. Inside the two-reading confirmation alone the fix would let all of those revise the pickup. The contained fix is a `Decision` flag set in that branch, passed by `OfferFramePipeline` to `onParsed`, where such a frame breaks only the fare candidate and feeds `observePickup` (about ten lines in three files, with a replay of the 4 min, 0.8 km to 5 min, 0.9 km sequence).
 
 ## TD-V4-36: small leftovers from the 0.3.1 product check
 - **Date / severity:** 2026-12-17 / Low.
@@ -1100,3 +1104,10 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
   0.2.20 ledgers and FIXED: an offer still pending from an earlier shift was called "Se fue sin tomar" by the next
   shift's first idle screen of its app (one DiDi offer 13.5 h later on the 0.3.0 ledger; one Uber offer 6.5 days and
   one DiDi offer 44 h later on the 0.2.20 one); it is now "Sin confirmar". Still open: (3) and (4).
+
+## TD-V4-60: the scroll-edge fade shows nothing where the cut lands in a gap
+
+- **Date / severity:** 2026-12-17 / Low (cosmetic; nothing is lost).
+- **Context:** TD-V4-31's fade works on the content under it. At 320 dp and 2× text four frames cut in a gap: L3 (the yesterday line's sliver is now faded away, under two rules), the battery first day (TD-V4-36 (4): the blank space between the example and the limit and cost rows), Ayuda's colores (a sliver under "decir que con $203") and P3 (the sliver of "Android te va a preguntar esto:" is faded away, leaving a blank gap above "Abrir ajustes" with no hint of the illustration below). They show no cue that more follows. The reverse case: P3 at 393 dp and 1.3× ends in the status line "Semáforo apagado", fully in view, but about 10 dp of that row's own 48 dp minimum height (empty, under its centred text) sits below the edge, so the fade dims the status although scrolling shows nothing more.
+- **Why deferred:** a mark independent of the content (a rule or shadow at the edge) would add a second visual to every large-text screen, and L3's footer already starts with a rule; the fade cannot tell a row's empty height from content, and the 48 dp status row is the kit's; the founder has not looked at the faded frames yet.
+- **When to fix:** with the founder's look at the 2× and 1.3× frames: a taller fade, a rule at the edge, or a layout that does not leave a gap (or an empty row) at the footer.

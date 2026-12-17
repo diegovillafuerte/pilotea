@@ -32,7 +32,9 @@ class LocalHistoryEraser @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     suspend fun erase() = summaries.erase {
-        uploads.revoke(deleting = true)
+        // TD-V4-33: phone data only. "Enviar conteos de lectura" stays as the driver left it; the counts and reports
+        // waiting to go are history and go with it. Deleting the account still turns the counts off (AuthRepository).
+        uploads.contribution(false)
         reader.forgetHistory()
         localData.eraseHistory()
         settings.selectWeekStart(null)

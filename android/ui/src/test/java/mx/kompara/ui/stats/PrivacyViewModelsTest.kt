@@ -150,6 +150,16 @@ class PrivacyViewModelsTest {
         assertNull(reader.state.value.apps[ReaderReadinessReducer.UBER]?.lastReadAt)
         assertTrue(db.costProfileDao().observeVersions().first().isNotEmpty()); assertEquals(0, deletes)
     }
+    // TD-V4-33: the erase names what it keeps and what it removes; "Enviar conteos de lectura" stays as the driver left it.
+    @Test fun `local erase keeps the driver's choice to send reading counts`() = runBlocking {
+        val periodic = { WorkManager.getInstance(context).getWorkInfosForUniqueWork(TelemetryUploadWorker.PERIODIC_WORK_NAME).get().single().state }
+        privacy.telemetry(true)
+        eraser.erase()
+        assertTrue(settings.isTelemetryEnabled()); assertEquals(WorkInfo.State.ENQUEUED, periodic())
+        privacy.telemetry(false)
+        eraser.erase()
+        assertFalse(settings.isTelemetryEnabled()); assertEquals(WorkInfo.State.CANCELLED, periodic())
+    }
     // A-11: a debug build's card recordings (OCR frames and node snapshots, with real addresses) are phone data too.
     @Test fun `local erase removes the debug card recordings`() = runBlocking {
         val external = requireNotNull(context.getExternalFilesDir(null))
