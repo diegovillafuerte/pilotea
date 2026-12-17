@@ -39,7 +39,9 @@ class ServiceWatchdog @Inject constructor(
             .onEach { (prefs, reader) ->
                 val shouldNotify = machine.onSample(prefs.onboardingCompleted, reader)
                 mutable.value = machine.state
-                if (!prefs.onboardingCompleted || !prefs.readerAlertsEnabled || reader.paused || reader.incident == null) {
+                // S1: after "No acepto" nothing is read, so a later permission loss or service drop is no outage.
+                if (!prefs.onboardingCompleted || !prefs.readerAlertsEnabled || reader.paused || reader.incident == null ||
+                    reader.disclosureAccepted == false) {
                     poster.cancelReader()
                 } else if (shouldNotify || poster.hasLegacyReader()) reader.alertIncident?.let { incident ->
                     // Permission/binding may have changed while preferences were loading.
