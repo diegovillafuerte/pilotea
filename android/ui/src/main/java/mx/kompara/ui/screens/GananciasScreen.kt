@@ -205,7 +205,8 @@ private fun PeriodTabs(selected: Int, onSelect: (Int) -> Unit) {
 private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions, rideApp: RideApp?) {
     val c = KomparaTheme.colors
     val snackbar = LocalLimitsSnackbar.current?.takeIf { it.message != null }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+    val scroll = rememberScrollState()
+    Column(Modifier.weight(1f).scrollEndFade(scroll, c.paper).verticalScroll(scroll).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
         Text(first.headline, Modifier.padding(top = 20.dp), style = KomparaType.headline)
         Text(first.line, Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
         // The example pill sits centred in its 108 dp box (`.mini`). With larger text it moves under its label (centred,
@@ -252,7 +253,8 @@ private fun FirstDayRow(label: String, detail: String?, action: String?, onClick
 private fun ColumnScope.ReaderOffBody(state: GananciasUiState, actions: GananciasActions, message: (@Composable () -> Unit)?) {
     val off = requireNotNull(state.off)
     val c = KomparaTheme.colors
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+    val scroll = rememberScrollState()
+    Column(Modifier.weight(1f).scrollEndFade(scroll, c.paper).verticalScroll(scroll).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
         message?.invoke()
         Text(off.headline, Modifier.padding(top = 20.dp), style = KomparaType.headline)
         Text(off.body, Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)

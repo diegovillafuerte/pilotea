@@ -63,7 +63,8 @@ fun OnboardingFrame(back: (() -> Unit)?, progress: Float? = null, modifier: Modi
             Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(2.dp)) {
                 if (progress != null) { Box(Modifier.fillMaxSize().background(c.rule)); Box(Modifier.fillMaxWidth(progress).height(2.dp).background(c.ink)) }
             }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = contentTop, bottom = 16.dp)) {
+            val scroll = rememberScrollState()
+            Column(Modifier.weight(1f).fillMaxWidth().scrollEndFade(scroll, c.paper).verticalScroll(scroll).padding(top = contentTop, bottom = 16.dp)) {
                 content()
                 // The scroll keeps the viewport's height as its minimum, so the spacer takes up what the content leaves.
                 if (footerAfterContent) { Spacer(Modifier.weight(1f)); Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 16.dp), content = footer) }

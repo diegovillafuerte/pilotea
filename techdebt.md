@@ -1045,6 +1045,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** 0.3.1. At 320 dp and 2× text, L3's scroll ends in a sliver of the yesterday line, and other frames (L2, the avisos and colores states) are cut at the scroll edge with no hint that more follows; P2 can end exactly between paragraphs with no button in view. The chip's scale can change between frames as the space around a card changes.
 - **Why deferred:** the layouts are the kit's.
 - **When to fix:** with the founder's next look at the large-text frames: a fade or padding at the scroll edge.
+- **Update (2026-12-17, `wip/v5-recover`):** FIXED where content sits at the edge. Every scroll above a fixed footer (the shared `ScreenScaffold` with a footer, `OnboardingFrame`, Ganancias' first day and reader-off bodies) fades its last line of body text into the page while more follows (`scrollEndFade`); content that fits, and a scroll at its end, draw as before. No 1× baseline changed; 17 changed, all at 320 dp/2× except P3 at 1.3×. Where the cut lands in a gap the fade has nothing to fade: see TD-V4-60.
 
 ## TD-V4-32: code housekeeping noticed during 0.3.1
 
@@ -1102,3 +1103,10 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
   0.2.20 ledgers and FIXED: an offer still pending from an earlier shift was called "Se fue sin tomar" by the next
   shift's first idle screen of its app (one DiDi offer 13.5 h later on the 0.3.0 ledger; one Uber offer 6.5 days and
   one DiDi offer 44 h later on the 0.2.20 one); it is now "Sin confirmar". Still open: (3) and (4).
+
+## TD-V4-60: the scroll-edge fade shows nothing where the cut lands in a gap
+
+- **Date / severity:** 2026-12-17 / Low (cosmetic; nothing is lost).
+- **Context:** TD-V4-31's fade works on the content under it. At 320 dp and 2× text three frames cut in a gap: L3 (the yesterday line's sliver is now faded away, under two rules), the battery first day (TD-V4-36 (4): the blank space between the example and the limit and cost rows) and Ayuda's colores (a sliver under "decir que con $203"). They show no cue that more follows.
+- **Why deferred:** a mark independent of the content (a rule or shadow at the edge) would add a second visual to every large-text screen, and L3's footer already starts with a rule; the founder has not looked at the faded frames yet.
+- **When to fix:** with the founder's look at the 2× frames: a taller fade, a rule at the edge, or a layout that does not leave a gap at the footer.
