@@ -446,3 +446,139 @@ DiDi label and the missing button). The L2 baselines are unchanged. Codex: PASS.
 apps are installed (the review's suggestion); the kit draws one. Not covered by a test: the re-check on resume
 inside `GananciasScreen`. `docs/launch-runbook.md` still names another package for DiDi; the code and the phone use
 `com.didiglobal.driver`.
+
+## 0.3.1 (2026-12-17): the v5 quality round
+
+Version **0.3.1** (`versionCode` 31). Four review-and-fix rounds against the Codex Astra review of `ccb581c` and
+two later Codex reviews, merged on `feat/v5-quality`. Each rule below is stated as the code has it now. Every fix
+has a test that failed before it. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
+never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-32.
+
+**Reading fares and distances**
+- *DiDi whole km.* A km token of two or more digits with no separator has two readings, as printed and with the
+  point put back; a reading counts only at 5 to 110 km/h over the row's own minutes. One plausible reading wins;
+  both, neither, or unread minutes withhold the distance (no chip; the grey "Sin lectura" notice if no session
+  exists). Why: 0.2.20 read `29 min (30 km)` as 3 km and painted it green. Evidence: 4,870 real DiDi legs with a
+  separator run 6.6 to 43.2 km/h (0 at 5–6, 217 at 6–8, 1,016 at 8–11, 2,431 at 11–20, 1,195 at 20–50, 0 at
+  50–110); of 107 separator-less rows (all June) 104 read as printed. Accepted trade: a lost point on a 6–11 km/h
+  leg (25% of real legs) is now withheld where the old rule restored it; 2 such frames in about 7,000.
+- *DiDi fare.* The "Aceptar $X" amount and the headline (the tallest standalone amount above the first leg, in the
+  card's own column: it must overlap the first leg or the button) must agree when both are read; otherwise the
+  frame has no fare. A single reading is the fare. Amounts below the first leg (Pon Tu Precio's counter prices)
+  are never the headline. Fare supplements ("de tarifa base dinámica", "de tarifa Más Rápido", "adicionales",
+  bonuses, "+" amounts) are decided by their visual row, also when OCR splits the row into boxes, and are never
+  the fare or its drawn position, though they still mark a card. Evidence (11,945 deduplicated DiDi frames, 3,250
+  card frames): of about 1,510 frames with both readings, 3 disagree, all carousel transitions; the column rule
+  changes 18 June frames, none to a different fare; supplements sit on 730, 36 and 150 frames, and keeping them as
+  card evidence removes 9 mid-offer chip hides and 3 split sessions in 6 offers. Only 58 of 1,276 standard-card
+  frames print a button amount (13 have both readings), so standard cards are rarely cross-checked; on 123
+  offers the first fare shown matched the offer's most common fare every time.
+- *A card that contradicts itself.* Once a frame contradicts the held card, its payment and acceptance stay off
+  until a frame reads the held trip again, a replacement is confirmed, or the card goes. A route-incomplete frame
+  latches on its own when it reads both trip parts differently or, with no trip leg, another fare than the one
+  shown; when it reads only one trip part (minutes or km) differently, the same disagreement must repeat on the
+  next frame. This stops payment and links only after a contradiction: an incomplete next card that contradicts
+  nothing still keeps the held payment. Cost: a misread first frame keeps its wrong chip for about 1.7 s and its
+  ledger row. Evidence: a replay of 33,319 saved frames through the real pipeline publishes 8,225 frames; 3
+  change, each from a held card's payment to none on another card's frame.
+- *Parse ceiling.* A complete card seen after 15 s without a complete parse starts a new session, whatever
+  happened in between. The longest real offer lasted 17.8 s (5 of 58 Uber sessions reached 15 s; 0 of 16 DiDi).
+- *Exact limits.* Limits are compared with the cost kept as a fraction (`exactCostPerKm`, cross-multiplied, no
+  division), and the rate shown comes from the same amount the verdict judged. `formatJudgedRate` prints a figure
+  inside its colour's band: half-up, rounded down if that would print the limit it is under, with cents when whole
+  pesos would leave the band. Why: $217 / 40 km / 62 min at the typical cost is exactly $100/h and was red.
+  Teaching examples (limits editor, first day, onboarding) still use the decimal cost (TD-V4-27).
+- *Chip at large text.* Both plates are placed at the driver's text size first; only if that placement is
+  suppressed (too wide or too tall) are the kit's 1.3× and then 1× pills tried. At 2× the plain pill is 337 dp; a
+  360 dp phone holds 336. On DiDi this shrinks the chip before giving up the "Rechazo permitido" reservation.
+
+**Trips and income**
+- *Stacked requests.* A card that came over a trip screen read within the last 5 watched seconds links nothing:
+  the offer is "Sin confirmar" and the running trip stays open, because accepting and declining both return to that
+  trip screen. A screen watched over 5 s with no trip marker is not a trip screen, so a card taken over it is a new
+  trip and the older one becomes END_UNOBSERVED (its money, no end time, "La tomaste", cancellable by hand). A
+  screen never read since the reader started stays unknown: unconfirmed with a trip open, linked without. Time
+  with no frames does not count as watched. A card the reader recognises but never publishes still fixes what was
+  under it. Evidence: silent-lane frames every 850 ms (p99 924 ms, 22,482 frames); 90 of 93 June card entries came
+  within 5 watched seconds of a read marker. A stacked request the driver really took is not booked (TD-V4-18).
+- *Uber's accepted screen.* "Agenda de viajes" counts as accepted only with an "Inicio Uber…" or "Destino Uber…"
+  line in the same OCR block and never with "DESCONECTARSE", "Más tarde hoy" or "Ver tendencias de ganancias".
+  Why: all 17 saved frames with that header (8 clusters) are the idle home sheet, and a declined offer followed by
+  it was booked as taken.
+- *Shifts.* A new shift starts after 30 min with no event, and every trip still open then becomes END_UNOBSERVED,
+  so yesterday's open trip takes neither today's acceptance nor its cancellation. A recognised trip screen or a
+  confirmed online screen touches the shift at most every 5 min, so a long wait on one screen stays in the shift.
+  An open shift's shown hours stop at its last event once 30 min pass without one.
+- *Missing fares.* A trip taken before its fare was read counts as a trip and never as money: no figure instead of
+  $0, and "Falta la tarifa de 1 viaje" on Hoy, past days, Semana, Cómo se calculó and the summaries; TalkBack reads
+  that day's bar the same way. Semana's car bar is hidden while a fare is missing and the car is not covered.
+  Averages, Comparar · Tú and IMSS use read fares only.
+- *Around midnight.* An offer seen before midnight and taken after it keeps its status and "Quitar de mi día" on
+  the day it was seen ("cuenta para el día siguiente"); its money counts on the trip's start day.
+- *Semana* and the Monday summary read the captured week; a dormant statement no longer changes it.
+
+**Recovery and health**
+- A failed ledger write costs that one signal: the trip-ledger collector and the overlay keep running, and the
+  chip paints its judgement unsaved (`UnsavedJudgement`). A ledger that cannot be read still stops the overlay.
+- The silent lane stands down after 15 capture attempts in a row with no frame answered (rate limits and skips
+  included; idle ticks and secure black frames reset it), then a retained projection or reader-down takes over.
+  The projection lane ends after 5 OCR errors or timeouts in a row. On the S25, 0 rate limits in about 35,000
+  logged frames, so the bound has never fired there.
+- Parse-health telemetry counts the OCR reader, one outcome per thing the driver saw: READ at a session's first
+  paid publication, FAILED for a session that ends unpaid, UNREAD for a grey notice whose card ends unread. A
+  notice's UNREAD is held per host; a publication within 15 s whose read fare and trip leg do not differ is the
+  same card read. Replay: 22 FAILED, 312 READ, 3 UNREAD. Only `_total` rows are uploaded, and each acknowledged
+  total is subtracted before the next request.
+- Debug OCR recordings are capped at the newest 1,500 frames (about 2 h of driving) after every frame, erased by
+  "Borrar datos del teléfono", and erased at start by a release build.
+
+**Consent and notices**
+- The reader reads nothing without a stored yes to the disclosure; while the answer loads the gate is closed. "No
+  acepto" stops it even with Android's permission granted and drops frames on their way. A 0.1.x install counts as
+  accepted only if it accepted and never refused. After a refusal no outage notice is posted, and an outage
+  recorded while refused is settled then, never announced when the driver later accepts. Ganancias and the
+  Semáforo screen offer the disclosure again.
+- The notification ask is a tap: Ganancias shows "Activar avisos" with its reason and opens Android's dialog from
+  that row. The Semáforo screen shows the same row whenever notices cannot arrive (app or category blocked, never
+  granted, or a stored no from 0.2.x) and opens the matching settings page.
+- "Borrar datos del teléfono" also cancels summaries already in the shade, under the delivery lock.
+- MainActivity keeps only a notice's own action and URI from its launch intent; no app data leaves by cloud backup
+  or device transfer.
+
+**Screens**
+- Ganancias, Ajustes and the Semáforo screen share one screen-sharing condition; when it is missing Ganancias says
+  "Semáforo apagado · falta otro permiso" with "Continuar".
+- With the battery restricted before any read, Ganancias says "Batería con restricciones · puede apagar el
+  semáforo" (closes TD-V4-17).
+- With the reader off, "Ver mis ganancias" sits above L3's buttons and opens Hoy and Semana.
+- The first day says a card went unread only on the day it did.
+- P2's "Acepto" comes after the whole disclosure at large text; P3 says Kompara never taps buttons before the steps.
+- Contrast: chart bars 3.50:1 by day, 3.95:1 by night; offers not taken 6.80 / 7.77; the chip's neto/bruto word at
+  full colour. Comparar says "últimas 4 semanas, hasta ayer" and "por km" (the kit's K1 still needs the same edit,
+  TD-V4-28). Help explains the "Desde ◆ ▲" tray.
+
+**Not yet shown by any phone:** a fast whole-km DiDi trip; a Pon Tu Precio card whose button and headline
+disagree; any request during a running trip, taken or declined; a saved frame of Uber's accepted screen; the
+15-attempt stand-down; the chip at 2× text; the "Activar avisos" row and the Semáforo way back; a refusal while
+the reader is live; Android 10's screen-sharing page from Ganancias.
+
+### Device checklist for 0.3.1 (S25)
+
+Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the
+session to audit: debug builds keep only the newest 1,500 frames.
+
+1. Install over 0.3.0. Success: history, limits and costs intact; no new disclosure question; the reader reads.
+2. Live Uber and DiDi offers. Success: right colour and rate on every chip; whole-peso Uber fares get a chip.
+3. A DiDi offer with a fare supplement line, and a Pon Tu Precio carousel. Success: the chip shows the headline
+   fare, never the supplement or the neighbour card's amount, and never covers "Rechazo permitido".
+4. A long DiDi trip with whole km (if one comes). Success: no chip, or the right km; never a 10× short trip.
+5. Take one offer and decline one. Success: "La tomaste" and "Se fue sin tomar" (DiDi may stay "Sin confirmar",
+   TD-065) in Hoy, with the taken fare counted once.
+6. A request during a running trip, one declined and one taken, recorded. Success: the declined one adds no money;
+   the taken one is "Sin confirmar" (expected until TD-V4-18).
+7. Font at 2×. Success: a chip on every offer, the plain pill at the driver's size where it fits.
+8. A fresh install: grant Accessibility, go back during "Permiso listo", choose "No acepto", turn Kompara off in
+   Accessibility, then accept from Ganancias. Success: no chip while refused, no outage notice at any point.
+9. "Activar avisos" on Ganancias, decline, then the Semáforo row. Success: Android's settings page for the app
+   opens, and the row leaves once notices are allowed.
+10. "Borrar datos del teléfono" with a weekly summary in the shade. Success: the summary goes and does not return.
