@@ -88,7 +88,7 @@ fun Regla(
                         Spacer(Modifier.width(d(5)))
                         Column(Modifier.padding(top = d(1)), verticalArrangement = Arrangement.spacedBy(d(3))) {
                             PillText(shown.unit.suffix, pillType(Barlow, FontWeight.SemiBold, 15, onBody))
-                            PillText(shown.basisWord, pillType(Barlow, FontWeight.SemiBold, 12, onBody.copy(alpha = .9f)))
+                            PillText(shown.basisWord, pillType(Barlow, FontWeight.SemiBold, 12, onBody))
                         }
                     }
                 }

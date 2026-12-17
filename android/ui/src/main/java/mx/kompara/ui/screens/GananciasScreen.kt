@@ -272,7 +272,10 @@ private fun WeekNavigation(title: String, canNext: Boolean, actions: GananciasAc
     }
 }
 
-/** Heights relative to the best day; the best is ink and carries its amount. Tap a day to open it. */
+/**
+ * Heights relative to the best day; the best is ink and carries its amount, the other days are a lighter ink (at least
+ * 3:1 on the page, C-11), and a day still to come is a hairline. Tap a day to open it.
+ */
 @Composable
 private fun WeekBars(bars: List<WeekBar>, onDay: (LocalDate) -> Unit) {
     val c = KomparaTheme.colors
@@ -286,7 +289,7 @@ private fun WeekBars(bars: List<WeekBar>, onDay: (LocalDate) -> Unit) {
                     .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(bar.date.dayTitle(bar.date), bar.value).joinToString(": ") }
                     .padding(horizontal = 4.5.dp)) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
-                        .background(if (bar.best) c.ink else c.rule, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+                        .background(when { bar.best -> c.ink; bar.value == null -> c.rule; else -> c.inkTertiary }, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
                     bar.label?.let { Text(it, Modifier.align(Alignment.BottomCenter).padding(bottom = height + 5.dp).wrapContentWidth(unbounded = true)
                         .clearAndSetSemantics {}, style = GananciasType.barLabel, softWrap = false) }
                 }

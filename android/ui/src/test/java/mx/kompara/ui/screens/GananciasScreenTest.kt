@@ -61,6 +61,46 @@ class GananciasScreenTest {
     }
     private data class Case(val frame: String, val dark: Boolean, val font: Float, val width: Int)
 
+    /**
+     * C-11: Semana's ordinary bars carry the comparison, so they are drawn at least 3:1 against the page (the divider
+     * colour was 1.24:1 by day, 1.34:1 at night); a day still to come stays a hairline. An offer not taken stays dimmer
+     * than a taken one but readable: its app and rate at least 4.5:1.
+     */
+    @Test fun `Semana's bars and the offers not taken are readable against the page`() {
+        val f = fixture
+        var dark by mutableStateOf(false)
+        var period by mutableIntStateOf(1)
+        compose.setContent { KomparaTheme(darkTheme = dark) {
+            GananciasContent(f.ganancias("L1"), period, DayDetailUiState.Loaded(f.dayPresentation("L1")), f.weekState("L4"), GananciasActions())
+        } }
+        for (night in listOf(false, true)) {
+            compose.runOnIdle { dark = night; period = 1 }
+            compose.waitForIdle()
+            val colors = if (night) mx.kompara.ui.theme.NightColors else mx.kompara.ui.theme.DayColors
+            val bars = compose.onNodeWithTag("week-bars").fetchSemanticsNode().boundsInRoot
+            val bitmap = compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) }
+            val columns = f.weekState("L4").week!!.bars
+            columns.forEachIndexed { i, bar ->
+                val x = (bars.left + (i + 0.5f) * bars.width / columns.size).toInt()
+                val drawn = mx.kompara.ui.theme.Contrast.pixel(bitmap.getPixel(x, bars.bottom.toInt() - 1))
+                val contrast = mx.kompara.ui.theme.Contrast.ratio(drawn, colors.paper)
+                assertTrue("night=$night bar $i ${bar.value} contrast $contrast", bar.value == null || contrast >= 3.0)
+            }
+            compose.runOnIdle { period = 0 }
+            compose.waitForIdle()
+            // 12:25 DiDi, not taken: its app name and its rate.
+            for (text in listOf("DiDi", "$6.39/km")) {
+                val color = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().first().let { node ->
+                    mutableListOf<androidx.compose.ui.text.TextLayoutResult>().also { node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(it) }
+                        .single().layoutInput.style.color
+                }
+                val contrast = mx.kompara.ui.theme.Contrast.ratio(color, colors.paper)
+                assertTrue("night=$night $text contrast $contrast", contrast >= 4.5)
+                assertNotEquals("night=$night $text stays dimmer than a taken offer", colors.ink, color)
+            }
+        }
+    }
+
     @Test fun `Hoy and Semana open the Semáforo screen the offer sheet the calculation and the days`() {
         val f = fixture
         val day = f.dayPresentation("L1")

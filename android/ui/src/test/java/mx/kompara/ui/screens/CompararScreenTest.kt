@@ -46,6 +46,32 @@ class CompararScreenTest {
         }
     }
 
+    /** C-11: the days' and hours' ordinary bars carry the comparison: at least 3:1 against the page, day and night. */
+    @Test fun `K1's ordinary bars are readable against the page`() {
+        var dark by mutableStateOf(false)
+        compose.setContent { KomparaTheme(darkTheme = dark) { Box(Modifier.width(393.dp).height(852.dp)) { Host(compareFixtureState(fixture, "K1")) } } }
+        val ready = compareFixtureState(fixture, "K1").tu as TuPresentation.Ready
+        for (night in listOf(false, true)) {
+            compose.runOnIdle { dark = night }
+            compose.waitForIdle()
+            val paper = (if (night) mx.kompara.ui.theme.NightColors else mx.kompara.ui.theme.DayColors).paper
+            val bitmap = compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) }
+            for (question in listOf(ready.days, ready.hours)) {
+                val box = compose.onNodeWithContentDescription(question.description).fetchSemanticsNode().boundsInRoot
+                val count = question.bars.size
+                val slot = (box.width - 9f * (count - 1)) / count
+                // The axis line: from the chart's foot, the first drawn pixel in the gap after the first bar (paper elsewhere).
+                val gap = (box.left + slot + 4.5f).toInt()
+                val axis = (box.bottom.toInt() - 1 downTo box.top.toInt()).first { bitmap.getPixel(gap, it) != bitmap.getPixel(gap, box.bottom.toInt() - 1) }
+                question.bars.forEachIndexed { i, bar ->
+                    val x = (box.left + (slot + 9f) * i + slot / 2).toInt()
+                    val contrast = mx.kompara.ui.theme.Contrast.ratio(mx.kompara.ui.theme.Contrast.pixel(bitmap.getPixel(x, axis - 1)), paper)
+                    assertTrue("night=$night ${bar.label} contrast $contrast", bar.fraction == null || contrast >= 3.0)
+                }
+            }
+        }
+    }
+
     @Test fun `K1 K2 and Tu ciudad match their reviewed v4 baselines day night and large type`() {
         var frame by mutableStateOf("K1")
         var dark by mutableStateOf(false)
