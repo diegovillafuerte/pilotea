@@ -626,6 +626,17 @@ the reader is live; Android 10's screen-sharing page from Ganancias; an offer ta
 with the reader alive; an update over 0.3.0 with another app's trip left open; a reboot below Android 11 with screen
 sharing on; the Monday notice on a DiDi week; a night sheet on a real screen.
 
+**Late additions (2026-12-17, evening).** Android: the debug recorder keeps its 1,500-file cap without listing the
+folder on every frame; "Borrar datos del teléfono" keeps the driver's "Enviar conteos de lectura" choice (account
+deletion still turns it off); content that continues under a fixed footer fades at the scroll edge, never over a
+field being typed in (gaps: TD-V4-60); the projection reader is rebuilt at the display's size after a rotation; CI
+builds, lints and checks an unsigned release APK. Backend (not deployed): account deletion removes every row tied
+to the driver; sign-in codes are single use under concurrency with a global send bound; imports, billing and
+referrals are off unless configured on; the parser-config version rises on every change, kill switches included;
+production refuses development sign-in or storage; the health check queries the database; production dependency
+audit is clean. Deploy steps are in `backend/README.md`. Open: TD-V4-50 to TD-V4-53. Tests: 2,455 Android, 273
+backend.
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the
