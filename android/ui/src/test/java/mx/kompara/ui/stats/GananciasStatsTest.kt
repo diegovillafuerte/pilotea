@@ -132,6 +132,16 @@ class GananciasStatsTest {
         assertEquals("En tu primera oferta verás el semáforo.", f.ganancias("L2").firstDay!!.line)
     }
 
+    /** C-08 follow-up: the line is about that day's card; on a later day the first day promises the semáforo again. */
+    @Test fun `a card that went unread on an earlier day no longer changes the first day`() {
+        val f = fixture
+        fun line(at: java.time.Instant) = GananciasStats.of(f.today("L2"), f.readiness("L2").copy(lastUnreadAt = at.toEpochMilli()),
+            Settings.DEFAULT).firstDay!!.line
+        assertEquals("En tu primera oferta verás el semáforo.", line(f.at(f.date.minusDays(1), "23:59")))
+        assertEquals("En tu primera oferta verás el semáforo.", line(f.at(f.date.minusDays(7), "13:05")))
+        assertEquals("Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.", line(f.at(f.date, "00:00")))
+    }
+
     @Test fun `an empty Hoy with history offers yesterday's line`() {
         val empty = fixture.ganancias("empty")
         assertEquals(HoyMode.DAY, empty.mode)
