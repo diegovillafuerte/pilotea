@@ -593,8 +593,10 @@ internal class BoundaryTripDao(private val offers: BoundaryOfferDao? = null) : T
     override fun observeGrossSince(since: Long): Flow<Double> =
         MutableStateFlow(all().filter { it.startedAt >= since }.sumOf { it.grossMxn ?: 0.0 })
 
+    // Mirrors TripDao.latestOpen's SQL, lifecycle filter included.
     override suspend fun latestOpen(platform: String?): TripEntity? =
-        rows.values.filter { it.endedAt == null && (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
+            (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

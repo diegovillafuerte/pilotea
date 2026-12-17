@@ -223,6 +223,26 @@ class OfferInstanceLedgerReplayTest {
     @Test fun `S25 above-card acceptance then identical-leg offer leaves accepted row untouched`() =
         assertFreshOfferAfterS25Acceptance(changedLegs = false)
 
+    // A-04: Uber's next request while a trip runs. Taken, it is its own trip, booked once however often
+    // the trip screen comes back; the first trip keeps its money and gets no end time.
+    @Test fun `an offer taken during a running trip is its own trip, booked once`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            repeat(3) { frame(nextOffer(changedLegs = true), 60_000 + it * 900L) }
+            frame(s25AcceptedScreen(), 63_000)
+            frame(s25AcceptedScreen(), 63_900, chip = null)
+            frame(emptyList(), 64_800, chip = null)
+            frame(s25AcceptedScreen(), 65_700, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "ACCEPTED"), result.offers.all().map { it.outcome })
+        assertEquals(result.offers.all().map { it.id }, result.trips.all().map { it.offerId })
+        assertEquals(listOf(79.45, 147.46), result.trips.all().map { it.grossMxn })
+        assertEquals("END_UNOBSERVED", result.trips.all().first().lifecycle)
+        assertNull(result.trips.all().first().endedAt)
+    }
+
     // These four to-pickup anchors are transcribed from the device capture in B-084, 2026-06-15.
     private fun didiOffer() = listOf(
         OcrBlock("DiDi", OcrBounds(96, 650, 400, 740)),
@@ -867,8 +887,10 @@ private class ReplayTripDao(private val offers: ReplayOfferDao? = null) : TripDa
     override fun observeGrossSince(since: Long): Flow<Double> =
         MutableStateFlow(all().filter { it.startedAt >= since }.sumOf { it.grossMxn ?: 0.0 })
 
+    // Mirrors TripDao.latestOpen's SQL, lifecycle filter included.
     override suspend fun latestOpen(platform: String?): TripEntity? =
-        rows.values.filter { it.endedAt == null && (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
+            (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

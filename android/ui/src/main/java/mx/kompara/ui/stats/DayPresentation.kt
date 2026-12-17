@@ -126,9 +126,9 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     }
 }
 
-internal val ELIGIBLE_TRIP_LIFECYCLES = setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "FINISHED")
-/** The trip counts in the day's money: under way, or taken and finished. */
-internal val OfferRowModel.counts get() = inProgress || lifecycle == TripLifecycle.FINISHED && outcome == OfferOutcome.ACCEPTED
+internal val ELIGIBLE_TRIP_LIFECYCLES = setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "FINISHED", "END_UNOBSERVED")
+/** The trip counts in the day's money: under way, or taken (finished, or its end went unseen). */
+internal val OfferRowModel.counts get() = inProgress || taken
 internal val OfferRowModel.mark get() = when (verdict) {
     VerdictLevel.GREEN -> OfferMarkState.ABOVE
     VerdictLevel.YELLOW -> OfferMarkState.MEETS

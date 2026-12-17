@@ -22,7 +22,7 @@ class OfferCorrections @Inject constructor(
     suspend fun cancel(offerId: Long, at: Long): CancellationReceipt? = database.withTransaction {
         val offer = database.offerDao().findById(offerId) ?: return@withTransaction null
         val trip = database.tripDao().forOffer(offerId) ?: return@withTransaction null
-        if (offer.outcome != "ACCEPTED" || trip.lifecycle !in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "FINISHED")) return@withTransaction null
+        if (offer.outcome != "ACCEPTED" || trip.lifecycle !in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "FINISHED", "END_UNOBSERVED")) return@withTransaction null
         if (!database.tripDao().cancel(trip.id, at)) return@withTransaction null
         rollups.recomputeWeek(Instant.ofEpochMilli(trip.startedAt).atZone(zone).toLocalDate())
         CancellationReceipt(trip.id, offer.id, at, trip.lifecycle, trip.endedAt, trip.lastObservedAt, offer.resolvedAt, trip.startedAt)

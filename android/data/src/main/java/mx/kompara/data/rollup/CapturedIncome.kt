@@ -15,7 +15,8 @@ fun capturedIncomeRecords(trips: List<TripEntity>, offers: List<OfferEntity>, co
             trip.grossMxn < 0 || trip.distanceKm < 0 || !trip.grossMxn.isFinite() || !trip.distanceKm.isFinite() ||
             (!trip.hasItemConfirmation && offer?.outcome != OfferOutcome.ACCEPTED.name)) return@mapNotNull null
         val date = Instant.ofEpochMilli(trip.startedAt).atZone(zone).toLocalDate()
-        val inProgress = trip.endedAt == null || trip.endedAt > computedAt
+        // A trip whose end went unseen before the next acceptance is taken, not under way (A-04).
+        val inProgress = trip.lifecycle != TripLifecycle.END_UNOBSERVED.name && (trip.endedAt == null || trip.endedAt > computedAt)
         IncomeRecord("trip:${trip.id}", trip.platform, Coverage(date, date), MoneySource.CAPTURED_ESTIMATE,
             trip.grossMxn.decimal(), trip.distanceKm.decimal(), 1, startedAt = trip.startedAt,
             minutes = trip.durationMin?.takeIf { it.isFinite() && it >= 0 }?.decimal(),
