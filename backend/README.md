@@ -68,11 +68,42 @@ pnpm sign-bundle  # build + sign the active parser-config bundle (DB if DATABASE
 
 ## Migrations
 
-`migrations/` holds drizzle-kit-generated SQL plus one hand-written migration
-(`0001_get_percentile_function.sql`) that installs the `get_percentile()`
-plpgsql function ported verbatim from `docs/technical-design.md` §5.2. The test
-harness (`src/test/db.ts`) applies every migration in journal order against
-pglite, so the function and schema are exercised exactly as they ship.
+`migrations/` holds drizzle-kit-generated SQL plus hand-written migrations:
+`0001_get_percentile_function.sql` installs the `get_percentile()` plpgsql
+function ported verbatim from `docs/technical-design.md` §5.2, and
+`0010_repair_skipped_0007_0008.sql` is described below. The test harness
+(`src/test/db.ts`) migrates pglite with drizzle's own migrator, the code
+`pnpm db:migrate` runs, so the function and schema are exercised exactly as
+they ship.
+
+drizzle's migrator applies only the journal entries dated (`when` in
+`meta/_journal.json`) after the latest entry the database has recorded in
+`drizzle.__drizzle_migrations`. A new migration must therefore be dated after
+every earlier one; `src/db/migrations.test.ts` fails otherwise, and it also
+stops a database after every entry and checks that migrating it to the end
+gives the full schema. Never edit an applied migration or its date.
+
+### 0007 and 0008 (dated before 0006)
+
+`0007_lovely_wildside` (app_config) and `0008_parched_hercules` (referrals,
+premium grants, `drivers.premium_until`) are dated before `0006`, so a database
+migrated through 0006 or 0007 and upgraded later skipped them. `0010` creates
+whatever of theirs is missing and changes nothing where they applied. To check
+production, before and after the deploy that carries 0010:
+
+```sql
+select id, created_at from drizzle.__drizzle_migrations order by id;
+select to_regclass('public.app_config') as app_config,
+       to_regclass('public.referral_codes') as referral_codes,
+       to_regclass('public.referral_redemptions') as referral_redemptions,
+       to_regclass('public.premium_grants') as premium_grants,
+       (select count(*) from information_schema.columns
+         where table_name = 'drivers' and column_name = 'premium_until') as premium_until;
+```
+
+Before: a null table or a `premium_until` of 0 means the database skipped
+them. After: every table is present, `premium_until` is 1, and the last row of
+`__drizzle_migrations` has the `when` of the newest journal entry.
 
 ## API (v1)
 
