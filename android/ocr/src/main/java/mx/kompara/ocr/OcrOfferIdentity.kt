@@ -105,12 +105,15 @@ internal class OcrOfferSessionTracker {
     private var startedAt = 0L
     private var replacementPending = false
     /**
-     * Latched by a self-contradictory frame (0.2.15 round 2) or by a trip leg disagreement two frames read
-     * ([tripDisagreement]): until a frame re-establishes the held
+     * The one record that the held card was contradicted. Latched by a self-contradictory frame (0.2.15 round 2), by a
+     * trip leg disagreement two frames read ([tripDisagreement]), or by a route-incomplete frame that reads a whole
+     * other trip leg, or with no trip leg a fare other than the one shown (A1 (a); Codex reader 2, blocker 2: an
+     * incomplete next card's following frame, its fare unread too, brought the declined card's payment and link
+     * back). Until a frame re-establishes the held
      * identity — its own readable trip leg equals the held one and, on a modern card, its own arithmetic
      * validates it (CONSISTENT or REPAIRED, certain selection) — or a replacement is confirmed or the
-     * session ends, every frame of this session publishes without payment. An UNVERIFIABLE frame never
-     * clears it: an unread next card would otherwise borrow the held payment.
+     * session ends, every frame of this session is of unresolved identity: no payment, no acceptance. An
+     * UNVERIFIABLE frame never clears it: an unread next card would otherwise borrow the held payment.
      */
     private var contradictionLatched = false
     /**
@@ -155,8 +158,12 @@ internal class OcrOfferSessionTracker {
     fun stackChanged(card: OfferCard): Boolean = (previous?.instanceEvidence?.visibleCards ?: 1) >
         (card.instanceEvidence?.visibleCards ?: 1)
 
-    /** [guardAccepted] false: an outlier frame may vote toward consensus; its fare seeds nothing alone. */
-    fun update(card: OfferCard, atMs: Long, nowMs: Long = atMs, guardAccepted: Boolean = true): Decision {
+    /**
+     * [guardAccepted] false: an outlier frame may vote toward consensus; its fare seeds nothing alone. [shownFare]: the
+     * held card's payment as shown, which a route-incomplete frame's own fare may contradict.
+     */
+    fun update(card: OfferCard, atMs: Long, nowMs: Long = atMs, guardAccepted: Boolean = true,
+        shownFare: Double? = null): Decision {
         val old = baseline
         val route = OcrOfferIdentity.from(card)
         val extractionCertain = card.instanceEvidence?.routeWellFormed != false &&
@@ -210,6 +217,13 @@ internal class OcrOfferSessionTracker {
         val reading = TripReading.of(card).takeIf { trip == null && extractionCertain && it.disagreesWith(TripReading.of(old)) }
         if (reading != null && reading == tripDisagreement) contradictionLatched = true
         tripDisagreement = reading
+        val readKm = card.tripDistanceKm
+        val readMin = card.tripDurationMin
+        if (route == null && readKm != null && readMin != null) {
+            if (OcrOfferIdentity(card.platform, 0.0, 0.0, readKm, readMin).tripKey != oldTrip) contradictionLatched = true
+        } else if (route == null && card.fare != null && shownFare != null && card.fare != shownFare) {
+            contradictionLatched = true
+        }
         val changes = linkedMapOf<String, Any>()
         fun changed(key: String, a: String?, b: String?) {
             if (a != null && b != null && a != b) changes[key] = b

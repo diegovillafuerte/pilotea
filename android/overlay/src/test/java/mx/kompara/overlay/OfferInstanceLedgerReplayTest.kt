@@ -534,6 +534,35 @@ class OfferInstanceLedgerReplayTest {
         assertNull(a.endedAt)
     }
 
+    // Codex reader 2, blocker 2, on recorded S25 cards: the driver declines A ($132.59, 18.5 km); three waiting captures
+    // span 1.7 s, so A's session stays. Card B ($152.36 Más Rápido) comes with its trip row unread twice: the first frame
+    // reads B's headline, which contradicts A; the second loses the headline's "$" too (its supplement line is no fare).
+    // Neither frame, nor anything after them, shows A's payment, and the driver taking B books no offer: never A's.
+    @Test fun `an incomplete replacement never brings back the declined offer's payment or link`() {
+        val didi = RealGeometryFixtures.DIDI
+        val waiting = listOf(OcrBlock("Buscando", OcrBounds(120, 2150, 960, 2210)))
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val b = RealGeometryFixtures.didiMasRapidoS25().filterNot { it.text == "54 min (13.1 km)" }
+        val result = replay {
+            repeat(3) { frame(RealGeometryFixtures.didi(), it * 850L, chip = null, host = didi) }
+            assertEquals(132.59, parsed.last().card.fare!!, 0.001)
+            repeat(3) { frame(waiting, 2_550 + it * 850L, chip = null, host = didi) }
+            val before = parsed.size
+            frame(b, 5_100, chip = null, host = didi)
+            frame(RealGeometryFixtures.retext(b, "$152.36" to "152.36"), 5_950, chip = null, host = didi)
+            assertEquals("B's frames publish", before + 2, parsed.size)
+            assertTrue(parsed.drop(before).joinToString { "${it.card.fare}" }, parsed.drop(before).none { it.card.fare != null })
+            frame(accepted, 6_800, chip = null, host = didi)
+            frame(accepted, 7_650, chip = null, host = didi)
+        }
+        val a = result.offers.all().single()
+        assertEquals(132.59, a.fareMxn!!, 0.001)
+        assertEquals("UNKNOWN", a.outcome)
+        val trip = result.trips.all().single()
+        assertNull(trip.offerId)
+        assertNull(trip.grossMxn)
+    }
+
     // Codex reader 2, blocker 1: Monday's DiDi trip A is taken and its end goes unseen; the phone restarts overnight.
     // Tuesday: eight marker-free "Buscando" frames, three clean frames of offer B, "Viaje aceptado". B is taken in a new
     // shift: it books its own trip with its own fare, Monday's A keeps its money, and B's cancellation lands on B.
