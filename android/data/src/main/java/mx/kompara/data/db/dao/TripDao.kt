@@ -52,6 +52,19 @@ interface TripDao {
         return accept(trip)
     }
 
+    /**
+     * A new shift began (Codex reader 2, blocker 1): every trip still open belongs to an earlier one, so its end went
+     * unseen. Like [acceptSuperseding], each keeps its economics and no end time and leaves the open set. True if any did.
+     */
+    @Transaction
+    suspend fun endOpenUnobserved(): Boolean {
+        var ended = false
+        while (true) {
+            update((latestOpen() ?: return ended).copy(lifecycle = "END_UNOBSERVED"))
+            ended = true
+        }
+    }
+
     /** An explicit correction affects only this trip and keeps all captured economics for audit. */
     @Transaction
     suspend fun cancel(id: Long, at: Long, source: String = "USER"): Boolean {

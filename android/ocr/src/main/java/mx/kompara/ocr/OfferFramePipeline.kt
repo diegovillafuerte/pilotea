@@ -114,6 +114,7 @@ class OfferFramePipeline(
         // Monotonic clock for presence/outlier math (a wall-clock jump must not hide a live card or pin
         // a stale one); wall clock only for event timestamps and fixture filenames.
         val now = SystemClock.elapsedRealtime()
+        readTally.expire(now)
         // OS foreground identity is the only parser selector. A capture from another app cannot
         // turn masked Uber text into a DiDi offer. The lanes snapshot and recheck this host.
         val hostPackage = foregroundPackage?.takeIf {
@@ -176,7 +177,8 @@ class OfferFramePipeline(
         val guardBypassed = identityAdmitted && guardVerdict == false
         val guardOk = parsed == null || !contradictory && (guardVerdict != false || identityAdmitted)
         val decision = parsed?.takeIf { readiness?.canRead(it.platform, token) != false }?.let {
-            if (contradictory) sessions.contradicted(it) else sessions.update(it, capturedAtMs, now, guardAccepted = guardOk)
+            if (contradictory) sessions.contradicted(it)
+            else sessions.update(it, capturedAtMs, now, guardAccepted = guardOk, shownFare = fareStabilizer.confirmedFare())
         }
         val newInstance = decision?.replaced == true
         if (newInstance) {
@@ -242,21 +244,10 @@ class OfferFramePipeline(
                 cardRegionText(nodeBlocks), allowWindowIdle = true)
         } else pixelTransition
         val clearAbsence = observedAbsent || (!ownUi && !signature && transition != OcrLifecycleTransition.UNKNOWN)
-        // A frame with unreadable legs still cannot keep showing the held payment when what it does
-        // read contradicts the held offer, whatever the guard says (A1 (a)): another trip leg, or,
-        // with no readable trip leg, a fare that is not the confirmed one. The same readable trip leg
-        // with a disagreeing fare keeps the confirmed fare (A1 (c), FareStabilizer semantics).
-        val readTrip = parsed?.let { p ->
-            val km = p.tripDistanceKm
-            val min = p.tripDurationMin
-            if (km != null && min != null) OcrOfferIdentity(p.platform, 0.0, 0.0, km, min).tripKey else null
-        }
-        val contradicts = decision?.card?.let { held ->
-            decision.confidence == OcrOfferSessionTracker.Confidence.UNCERTAIN && !decision.identityUnresolved &&
-                OcrOfferIdentity.from(parsed) == null &&
-                if (readTrip != null) readTrip != OcrOfferIdentity.from(held)?.tripKey
-                else parsed.fare != null && fareStabilizer.confirmedFare()?.let { it != parsed.fare } == true
-        } == true
+        // A frame with unreadable legs that contradicts the held offer (another trip leg, or another fare than the one
+        // shown) is of unresolved identity, and so is every frame after it until the held card is re-established, a
+        // replacement is confirmed or the card is gone, whatever the guard says: the session tracker latches it (A1 (a);
+        // Codex reader 2, blocker 2). The same readable trip leg with a disagreeing fare keeps the confirmed fare (A1 (c)).
         // A route-incomplete parse is not a successful parse: main's 15 s ceiling still bounds it.
         val expired = decision != null && OcrOfferIdentity.from(parsed) == null && sessions.parseCeilingExpired(now)
         // A guard-rejected frame of the held offer only votes and is held (main's hold-last-good).
@@ -265,7 +256,7 @@ class OfferFramePipeline(
         // A self-contradictory frame always publishes its suppressed card: holding would keep the
         // previous paid chip on screen.
         val card = decision?.card?.takeIf {
-            !expired && (guardOk || newInstance || decision.identityUnresolved || contradicts || contradictory)
+            !expired && (guardOk || newInstance || decision.identityUnresolved || contradictory)
         }
         var disappeared = false
         // Placement never puts the chip over the legs; if our mask does cover them, a missing
@@ -310,7 +301,7 @@ class OfferFramePipeline(
         // evidence, not even as a new instance's first reveal (A1 (b); the seed is admitted above).
         val shownCard = card?.let { fareStabilizer.onParsed(it, now,
             confident = decision.confidence == OcrOfferSessionTracker.Confidence.CONFIDENT,
-            identityUnresolved = decision.identityUnresolved || contradicts, paymentAdmissible = guardOk,
+            identityUnresolved = decision.identityUnresolved, paymentAdmissible = guardOk,
             suppressPayment = contradictory) }
         if (parsed != null && shownCard == null) {
             diagnostics.unpublishedOffer(when {
@@ -323,14 +314,14 @@ class OfferFramePipeline(
         if (shownCard != null) {
             if (shownCard.fare != null) readiness?.readOffer(shownCard.platform,
                 shownCard.sessionId ?: "${shownCard.platform}:$capturedAtMs", capturedAtMs, token)
-            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard.fare != null, shownCard.variant, now) }
+            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard, now) }
             // Re-assert on EVERY successful parse, not only on a new offer: a Parsed on the bus
             // cancels any in-flight hide, so a stray NoCard from any other source can blank the
             // chip for at most one OCR frame (~300 ms). Downstream distinctUntilChanged collapses
             // identical verdicts, so steady re-assertion causes no re-render churn.
             OfferEventBus.tryEmit(
                 OfferEvent.Parsed(shownCard.platform, capturedAtMs, shownCard,
-                    identityUnresolved = decision?.identityUnresolved == true || contradicts),
+                    identityUnresolved = decision?.identityUnresolved == true),
             )
             diagnostics.publishedOffer()
             lastOfferPackage = shownCard.platform
@@ -381,7 +372,7 @@ class OfferFramePipeline(
                 val onScreen = notice.state == UnreadCardNotice.State.SHOWN
                 val shownMs = notice.shownForMs(now)
                 notice.retire()
-                readTally.noticeEnded()
+                readTally.noticeEnded(hostPackage)
                 if (onScreen) {
                     diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=SESSION_CEILING shownMs=$shownMs")
                     OfferEventBus.tryEmit(OfferEvent.NoCard(hostPackage, capturedAtMs, OfferEvent.Reason.CONFIRMED_ABSENCE))
@@ -404,7 +395,7 @@ class OfferFramePipeline(
                 UnreadCardNotice.Action.SHOW -> {
                     if (!wasShown) {
                         diagnostics.blocked("UNREAD_NOTICE_SHOWN", "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
-                        readTally.noticeShown(hostPackage, now)
+                        readTally.noticeShown(hostPackage, requireNotNull(parsed), now)
                         // C-08: Ganancias' first day says a card went unread; never a read, a failure or a ledger row.
                         readiness?.unreadOffer(hostPackage, capturedAtMs, token)
                     }
@@ -423,13 +414,13 @@ class OfferFramePipeline(
                     }
                     diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=$cause shownMs=$shownMs")
                     // Our own notice in the reader's way is no end of its card: the next frame may read it.
-                    if (cause != "MASKED") readTally.noticeEnded()
+                    if (cause != "MASKED") readTally.noticeEnded(hostPackage)
                     OfferEventBus.tryEmit(OfferEvent.NoCard(hostPackage, capturedAtMs, OfferEvent.Reason.CONFIRMED_ABSENCE))
                 }
                 UnreadCardNotice.Action.NONE -> Unit
             }
             // Clear absence ends the card even when a masked frame had already taken the notice down.
-            if (frame == UnreadCardNotice.Frame.ABSENT_CLEAR) readTally.noticeEnded()
+            if (frame == UnreadCardNotice.Frame.ABSENT_CLEAR) readTally.noticeEnded(hostPackage)
         }
 
         // B-039 OCR ledger: drive the trip lifecycle (offer → accept → trip → close) from the same
@@ -450,7 +441,7 @@ class OfferFramePipeline(
             val unpublished = signature && shownCard == null && !sessions.isPresent()
             lifecycleClassifier.onFrame("", shownCard, signature || sessions.isPresent(), hostPackage, capturedAtMs,
                 observedIdle = observedAbsent, transition = transition,
-                identityUnresolved = unpublished || decision?.identityUnresolved == true || contradicts,
+                identityUnresolved = unpublished || decision?.identityUnresolved == true,
                 online = markers.isConfirmedIdleChrome(joined))
                 ?.let { OcrLifecycleBus.tryEmit(it) }
         }
@@ -599,8 +590,9 @@ class OfferFramePipeline(
      * Codes and counts only.
      */
     private fun endNotice(cause: String, hideFor: String? = null, atMs: Long = 0L) {
-        // A publication has already taken its held telemetry outcome over (S5 review).
-        readTally.noticeEnded()
+        // A publication has already taken its held telemetry outcome over (S5 review), and the end of capture suspends the
+        // notice's card as it does a session (Codex reader 2, blocker 4): only a reader that may not read ends it unread.
+        if (cause == "READINESS") hideFor?.let(readTally::noticeEnded)
         val shownMs = notice.shownForMs(SystemClock.elapsedRealtime())
         if (!notice.reset()) return
         diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=$cause shownMs=$shownMs")
