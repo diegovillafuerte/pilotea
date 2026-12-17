@@ -637,6 +637,30 @@ class OfferInstanceLedgerReplayTest {
         assertNull(trip.grossMxn)
     }
 
+    // Codex 3, finding 4: the recorded $109 UberX Exclusivo card. One capture reads the pickup "h4 min" (unread) and the
+    // trip "7 min (7.8 km)": another trip, so the held card is contradicted. The next captures read every number right
+    // and pass the card's arithmetic, but their heading says "UberX" without "Exclusivo". The only doubt left is that
+    // optional label and nothing points to another card: the payment comes back and the driver's acceptance books $109.
+    @Test fun `a recovered card whose only doubt is a lost optional label gets its payment and acceptance back`() {
+        val card = RealGeometryFixtures.uberWholePeso()
+        val damaged = RealGeometryFixtures.retext(card, "4 min (0.8 km)" to "h4 min (0.8 km)", "47 min (7.8 km)" to "7 min (7.8 km)")
+        val recovered = RealGeometryFixtures.retext(card, "2 UberX Exclusivo" to "UberX")
+        val result = replay {
+            repeat(2) { frame(card, it * 850L, chip = null) }
+            frame(damaged, 1_700, chip = null)
+            assertNull(parsed.last().card.fare)
+            repeat(2) { frame(recovered, 2_550 + it * 850L, chip = null) }
+            assertEquals(listOf(109.0, 109.0), parsed.takeLast(2).map { it.card.fare })
+            frame(s25AcceptedScreen(), 4_250, chip = null)
+            frame(s25AcceptedScreen(), 5_100, chip = null)
+        }
+        val offer = result.offers.all().single()
+        assertEquals("ACCEPTED", offer.outcome)
+        val trip = result.trips.all().single()
+        assertEquals(offer.id, trip.offerId)
+        assertEquals(109.0, trip.grossMxn!!, 0.001)
+    }
+
     // Codex 3, finding 1: DiDi trip A is taken and its trip screen read; the driver leaves for navigation and finishes A
     // unseen. The reader survives the break, or restarts. Back on DiDi: two "Buscando" captures, three clean frames of B,
     // then a trip screen. A break of the shift's inactivity gap began a new shift, which retired A: the screen read before

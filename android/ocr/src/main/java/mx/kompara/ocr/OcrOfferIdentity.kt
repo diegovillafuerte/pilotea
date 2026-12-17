@@ -305,12 +305,23 @@ internal class OcrOfferSessionTracker {
         val movement = moved(previous?.instanceEvidence?.headingBounds, b?.headingBounds) ||
             moved(previous?.instanceEvidence?.actionBounds, b?.actionBounds)
         val missingTokens = a?.action != null && b?.action == null && !hiddenByUs(a.actionBounds) ||
-            a?.product != null && b?.product == null && !hiddenByUs(a.headingBounds) ||
-            (priorLabels.isNotEmpty() && newLabels.isEmpty() || (a?.labels.orEmpty() - b?.labels.orEmpty()).isNotEmpty()) &&
-                !(ownMask != null && obscuredBy(ownMask))
+            a?.product != null && b?.product == null && !hiddenByUs(a.headingBounds)
+        val missingLabels = (priorLabels.isNotEmpty() && newLabels.isEmpty() || (a?.labels.orEmpty() - b?.labels.orEmpty()).isNotEmpty()) &&
+            !(ownMask != null && obscuredBy(ownMask))
         previous = card // Follow animation continuously; never compare displacement to a frozen origin.
-        val uncertain = route == null || changes.isNotEmpty() || movement || missingTokens ||
+        val uncertainButLabels = route == null || changes.isNotEmpty() || movement || missingTokens ||
             maskedCriticalEvidence && ownMask == null || !extractionCertain
+        val uncertain = uncertainButLabels || missingLabels
+        // Codex 3, finding 4: a frame that reads the held trip leg and the payment shown, and whose own arithmetic proves
+        // it, re-establishes the held identity when its only doubt is an optional label it lost (an "Exclusivo" OCR
+        // dropped from the heading) and it shows no label the held card never had. It stays uncertain for revisions.
+        if (!uncertainButLabels && missingLabels && trip == oldTrip && card.fare != null && card.fare == shownFare &&
+            (b?.labels.orEmpty() - a?.labels.orEmpty()).isEmpty() &&
+            card.validation?.let { it.identityValidated && it.selectionCertain } == true) {
+            contradictionLatched = false
+            acceptanceVetoLatched = false
+            replacementPending = false
+        }
         if (uncertain) {
             // Same trip leg: publish this frame's legs. Unreadable/malformed legs keep the held ones.
             val shown = if (trip != null) card else old.copy(hostGeometry = card.hostGeometry,

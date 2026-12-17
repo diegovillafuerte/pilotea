@@ -82,6 +82,20 @@ internal object RealGeometryFixtures {
         b("25 min (7.8 km)", 193, 1400, 540, 1451), b("Avenida Supuesta 300, Colonia Prueba", 193, 1473, 900, 1521),
         b("Aceptar", 442, 1763, 640, 1820))
 
+    /**
+     * The S25 $109 UberX Exclusivo frame of 2026-11-10 (ocr's UberWholePesoFrame): numbers and geometry as read, the
+     * address lines, map labels and rider rating made-up text of similar shape.
+     */
+    fun uberWholePeso() = listOf(
+        b("n", 18, 1988, 30, 2030), b("Colonia", 229, 461, 532, 508), b("2 UberX Exclusivo", 126, 918, 611, 969),
+        b("\$109", 99, 1021, 394, 1130), b("D ldentidad verificada", 166, 1263, 642, 1309),
+        b("51 min 8.6 km \$12.67/km est.", 98, 1176, 837, 1222), b("* 4.80 (1200)", 122, 1391, 440, 1432),
+        b("4 min (0.8 km)", 194, 1546, 514, 1591), b("Ma", 813, 450, 932, 519),
+        b("Calle Uno - Colonia / Zona", 193, 1613, 807, 1661), b("47 min (7.8 km)", 194, 1690, 534, 1735),
+        b("Aceptar", 440, 1996, 637, 2047), b("Estacion Central Dos, Col", 196, 1764, 856, 1807),
+        b("Tres, Alcaldia - Zona", 195, 1825, 860, 1869), b("P", 1059, 183, 1077, 214), b("X", 894, 944, 933, 986),
+        b("D", 1041, 1119, 1070, 1150))
+
     /** Main's REAL DiDi S25 capture (2026-06-11), addresses replaced. No heading, no close glyph. */
     fun didi() = listOf(
         b("$132.59", 83, 973, 543, 1085), b("1 punto(s)", 96, 1134, 306, 1194),
