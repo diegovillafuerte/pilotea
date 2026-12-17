@@ -25,7 +25,7 @@ internal val helpAnswers = listOf(
         "La batería lo apagó: quita la restricción.")),
     HelpAnswer("colores", "¿Qué significan los colores?", listOf(
         "Verde: arriba de tu meta.", "Amarillo: entre tu mínimo y tu meta.", "Rojo: abajo de tu mínimo.",
-        "Sin lectura: faltó la tarifa, la distancia o el tiempo.")),
+        "Sin lectura: no pudimos leer esta oferta con seguridad. No mostramos una cifra.")),
     HelpAnswer("lectura", "¿Qué lee Kompara?", listOf(
         "Lee cada oferta con el permiso de accesibilidad de Android: toma tarifa, distancia y tiempo de una captura de pantalla y la borra.",
         "Guarda tus cifras en este teléfono, nunca imágenes ni datos del pasajero.",

@@ -92,7 +92,9 @@ object GananciasStats {
                 money.tripContribution?.takeUnless { unread }?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), ".", date) }, unread)
         }
         if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings)
-            .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.") else it })
+            .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.") else it }
+            // C-08: a card the reader showed "Sin lectura" on is not a read, so the first day stays; its promise changes.
+            .let { if (reader.lastUnreadAt != null) it.copy(line = "Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.") else it })
         return GananciasUiState(HoyMode.DAY, status, yesterday = yesterday)
     }
 

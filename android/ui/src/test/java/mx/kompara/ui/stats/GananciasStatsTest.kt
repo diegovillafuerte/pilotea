@@ -120,6 +120,15 @@ class GananciasStatsTest {
         assertEquals(GananciasStatus("Semáforo preparado", "permiso listo", StatusGlyph.WAITING, true), f.ganancias("L2").status)
     }
 
+    /** C-08: a first offer that got "Sin lectura" changes the first day's promise; the notice is not a read, so L2 stays. */
+    @Test fun `after a card went unread the first day says so`() {
+        val f = fixture
+        val unread = GananciasStats.of(f.today("L2"), f.readiness("L2").copy(lastUnreadAt = f.at(f.date, "13:05").toEpochMilli()), Settings.DEFAULT)
+        assertEquals(HoyMode.FIRST_DAY, unread.mode)
+        assertEquals("Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.", unread.firstDay!!.line)
+        assertEquals("En tu primera oferta verás el semáforo.", f.ganancias("L2").firstDay!!.line)
+    }
+
     @Test fun `an empty Hoy with history offers yesterday's line`() {
         val empty = fixture.ganancias("empty")
         assertEquals(HoyMode.DAY, empty.mode)

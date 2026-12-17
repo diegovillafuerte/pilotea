@@ -110,6 +110,11 @@ class ReaderReadinessRepository(
         if (old != null && at < old.at) return
         publish(memory.copy(lastRead = memory.lastRead + (app to AppReadProof(at, requireNotNull(signals.binding), session))))
     }
+    /** C-08: the reader showed "Sin lectura" on [app]'s card at [at]. Not a read: no proof, no failure count. */
+    @Synchronized fun unreadOffer(app: String, at: Long, token: Long) {
+        if (!canRead(app, token) || at > clock.millis() || (memory.lastUnread ?: Long.MIN_VALUE) >= at) return
+        publish(memory.copy(lastUnread = at))
+    }
     /** Only a failed offer-shaped frame counts; an idle map is not a parser failure. */
     @Synchronized fun failedOffer(app: String, token: Long) {
         if (!canRead(app, token)) return
@@ -126,7 +131,7 @@ class ReaderReadinessRepository(
      */
     @Synchronized fun forgetHistory() {
         generation++
-        publish(memory.copy(lastRead = emptyMap(), suppressionCount = 0, suppressionDate = null))
+        publish(memory.copy(lastRead = emptyMap(), suppressionCount = 0, suppressionDate = null, lastUnread = null))
     }
     @Synchronized fun resume() {
         generation++
@@ -155,7 +160,8 @@ class PreferencesReaderMemoryStore(private val prefs: SharedPreferences) : Reade
                 AppReadProof(it.getLong("at"), it.getString("binding"), it.getString("session"), it.optInt("failures"))
             } }, json.optJSONObject("incident")?.let {
                 ReaderIncident(ReaderIncidentCause.valueOf(it.getString("cause")), it.getLong("at"), it.optBoolean("notified"))
-            }, json.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse), json.optInt("count"))
+            }, json.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse), json.optInt("count"),
+            if (json.has("unread")) json.getLong("unread") else null)
     }.getOrDefault(ReaderMemory())
     override fun save(memory: ReaderMemory) {
         val reads = JSONObject()
@@ -163,6 +169,7 @@ class PreferencesReaderMemoryStore(private val prefs: SharedPreferences) : Reade
             .put("binding", proof.binding).put("session", proof.session).put("failures", proof.failures)) }
         val json = JSONObject().put("everBound", memory.everBound).put("pause", memory.pauseUntil?.toString())
             .put("reads", reads).put("date", memory.suppressionDate?.toString()).put("count", memory.suppressionCount)
+            .put("unread", memory.lastUnread)
         memory.incident?.let { json.put("incident", JSONObject().put("cause", it.cause.name).put("at", it.firstSeenAt).put("notified", it.notified)) }
         prefs.edit().putString("evidence", json.toString()).apply()
     }

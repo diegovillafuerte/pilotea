@@ -396,8 +396,11 @@ class OfferFramePipeline(
             val shownMs = notice.shownForMs(now)
             when (notice.onFrame(frame, now)) {
                 UnreadCardNotice.Action.SHOW -> {
-                    if (!wasShown) diagnostics.blocked("UNREAD_NOTICE_SHOWN",
-                        "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
+                    if (!wasShown) {
+                        diagnostics.blocked("UNREAD_NOTICE_SHOWN", "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
+                        // C-08: Ganancias' first day says a card went unread; never a read, a failure or a ledger row.
+                        readiness?.unreadOffer(hostPackage, capturedAtMs, token)
+                    }
                     OfferEventBus.tryEmit(OfferEvent.Unreadable(hostPackage, capturedAtMs, placementOnly(requireNotNull(parsed))))
                 }
                 UnreadCardNotice.Action.HEARTBEAT ->
