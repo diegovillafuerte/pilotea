@@ -323,7 +323,7 @@ class OfferFramePipeline(
         if (shownCard != null) {
             if (shownCard.fare != null) readiness?.readOffer(shownCard.platform,
                 shownCard.sessionId ?: "${shownCard.platform}:$capturedAtMs", capturedAtMs, token)
-            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard.fare != null, shownCard.variant) }
+            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard.fare != null, shownCard.variant, now) }
             // Re-assert on EVERY successful parse, not only on a new offer: a Parsed on the bus
             // cancels any in-flight hide, so a stray NoCard from any other source can blank the
             // chip for at most one OCR frame (~300 ms). Downstream distinctUntilChanged collapses
@@ -381,6 +381,7 @@ class OfferFramePipeline(
                 val onScreen = notice.state == UnreadCardNotice.State.SHOWN
                 val shownMs = notice.shownForMs(now)
                 notice.retire()
+                readTally.noticeEnded()
                 if (onScreen) {
                     diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=SESSION_CEILING shownMs=$shownMs")
                     OfferEventBus.tryEmit(OfferEvent.NoCard(hostPackage, capturedAtMs, OfferEvent.Reason.CONFIRMED_ABSENCE))
@@ -403,7 +404,7 @@ class OfferFramePipeline(
                 UnreadCardNotice.Action.SHOW -> {
                     if (!wasShown) {
                         diagnostics.blocked("UNREAD_NOTICE_SHOWN", "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
-                        readTally.noticeShown(hostPackage)
+                        readTally.noticeShown(hostPackage, now)
                         // C-08: Ganancias' first day says a card went unread; never a read, a failure or a ledger row.
                         readiness?.unreadOffer(hostPackage, capturedAtMs, token)
                     }
@@ -421,10 +422,14 @@ class OfferFramePipeline(
                         else -> "ABSENCE"
                     }
                     diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=$cause shownMs=$shownMs")
+                    // Our own notice in the reader's way is no end of its card: the next frame may read it.
+                    if (cause != "MASKED") readTally.noticeEnded()
                     OfferEventBus.tryEmit(OfferEvent.NoCard(hostPackage, capturedAtMs, OfferEvent.Reason.CONFIRMED_ABSENCE))
                 }
                 UnreadCardNotice.Action.NONE -> Unit
             }
+            // Clear absence ends the card even when a masked frame had already taken the notice down.
+            if (frame == UnreadCardNotice.Frame.ABSENT_CLEAR) readTally.noticeEnded()
         }
 
         // B-039 OCR ledger: drive the trip lifecycle (offer → accept → trip → close) from the same
@@ -591,6 +596,8 @@ class OfferFramePipeline(
      * Codes and counts only.
      */
     private fun endNotice(cause: String, hideFor: String? = null, atMs: Long = 0L) {
+        // A publication has already taken its held telemetry outcome over (S5 review).
+        readTally.noticeEnded()
         val shownMs = notice.shownForMs(SystemClock.elapsedRealtime())
         if (!notice.reset()) return
         diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=$cause shownMs=$shownMs")

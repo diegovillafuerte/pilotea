@@ -11,6 +11,7 @@ import mx.kompara.capture.telemetry.OcrReadOutcome.Kind.READ
 import mx.kompara.capture.telemetry.OcrReadOutcome.Kind.UNREAD
 import mx.kompara.capture.telemetry.OcrReadOutcomeBus
 import mx.kompara.data.service.ScreenReaderState
+import mx.kompara.data.service.ScreenRect
 import mx.kompara.parsers.model.HostRect
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -44,17 +45,21 @@ class OfferFramePipelineReadOutcomeTest {
     private val blank = emptyList<OcrBlock>()
     private val end: List<OcrBlock>? = null
 
-    /** Frames 900 ms apart; a null frame is the end of capture (a host switch). */
-    private fun outcomes(vararg runs: Pair<List<OcrBlock>?, Int>): List<OcrReadOutcome> = runBlocking {
+    /** Round 3b: a chip rect inside the card with no text beneath it (OfferFramePipelineUnreadNoticeTest). */
+    private val chipOnCard = ScreenRect(460, 1040, 840, 1100)
+
+    /** Frames 900 ms apart; a null frame is the end of capture (a host switch). [chipOn]: a run captured with our chip. */
+    private fun outcomes(vararg runs: Pair<List<OcrBlock>?, Int>, chipOn: Pair<Int, ScreenRect>? = null): List<OcrReadOutcome> = runBlocking {
         val seen = mutableListOf<OcrReadOutcome>()
         val collector = launch(Dispatchers.Unconfined) { OcrReadOutcomeBus.outcomes.collect { seen += it } }
         try {
             val pipeline = OfferFramePipeline(null)
-            for ((blocks, count) in runs) repeat(count) {
+            for ((run, frames) in runs.withIndex()) repeat(frames.second) {
+                val blocks = frames.first
                 ShadowSystemClock.advanceBy(Duration.ofMillis(900))
                 if (blocks == null) pipeline.onCaptureEnd(System.currentTimeMillis())
-                else pipeline.processOwnedFrame(blocks, null, null, displayBounds = HostRect(0, 0, 1080, 2340),
-                    density = 3f, foregroundPackage = uber)
+                else pipeline.processOwnedFrame(blocks, chipOn?.takeIf { it.first == run }?.second, null,
+                    displayBounds = HostRect(0, 0, 1080, 2340), density = 3f, foregroundPackage = uber)
                 yield()
             }
         } finally { collector.cancelAndJoin() }
@@ -74,8 +79,19 @@ class OfferFramePipelineReadOutcomeTest {
         assertEquals(listOf(OcrReadOutcome(uber, READ, "exclusive")), outcomes(paymentUnread to 2, readable to 4, blank to 4))
     }
 
-    @Test fun `the grey notice counts one UNREAD however long it stays`() {
-        assertEquals(listOf(OcrReadOutcome(uber, UNREAD)), outcomes(contradictory to 12))
+    // S5 review: one card is one attempt. The notice is held until it ends with its card unread (gone, or retired at its
+    // 15 s cap); a card that reads after it is that session's one attempt.
+    @Test fun `the grey notice counts one UNREAD once its card is gone, however long it stayed`() {
+        assertEquals("Nothing while the card may still be read", emptyList<OcrReadOutcome>(), outcomes(contradictory to 12))
+        assertEquals(listOf(OcrReadOutcome(uber, UNREAD)), outcomes(contradictory to 12, blank to 4))
+        assertEquals("Retired at its cap", listOf(OcrReadOutcome(uber, UNREAD)), outcomes(contradictory to 25))
+    }
+
+    @Test fun `a card that shows the grey notice and then reads counts one READ`() {
+        assertEquals(listOf(OcrReadOutcome(uber, READ, "exclusive")), outcomes(contradictory to 4, readable to 4, blank to 4))
+        // Round 3b: the notice's own chip in the reader's way ends it at once; the next frame reads the same card.
+        assertEquals(listOf(OcrReadOutcome(uber, READ, "exclusive")),
+            outcomes(contradictory to 3, readable to 1, readable to 3, blank to 4, chipOn = 1 to chipOnCard))
     }
 
     @Test fun `leaving the host and coming back to the same offer counts it once`() {
