@@ -110,8 +110,9 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
      *   (not the last offer's platform) — a second target app can't mutate the first's ledger.
      * @param timestampMs wall-clock epoch ms, used to stamp the signal (matches `OfferEntity.seenAt`).
      * @param identityUnresolved the pipeline could not tell this card from the next offer (a pending
-     *   replacement, a contradiction, or a recognised card it never publishes); a trip screen after it links no
-     *   offer until a card re-establishes an identity (A-02).
+     *   replacement, a contradiction, a readable trip component of another trip, or a recognised card it never
+     *   publishes): the acceptance veto (Codex 3, finding 3), not the payment's decision. A trip screen after it links
+     *   no offer until a card re-establishes an identity (A-02).
      * @param online the frame shows confirmed online idle chrome ([OcrTripMarkers.isConfirmedIdleChrome]).
      * @return a signal to publish, or null when nothing changed (steady phase / same offer session), except a
      *   throttled [LifecycleSignal.ShiftHeartbeat] while a recognised online or trip screen keeps being read.

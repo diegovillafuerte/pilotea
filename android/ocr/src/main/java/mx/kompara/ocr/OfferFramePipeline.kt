@@ -438,10 +438,11 @@ class OfferFramePipeline(
             // Both consumers receive the same stabilized card and immutable session identity.
             // Codex 2: a recognised card no frame publishes (no session: its route incomplete or withheld) is still a
             // card on screen. It freezes the screen under it and leaves the earlier offer no acceptance candidate.
+            // Codex 3, finding 3: the lifecycle takes the acceptance veto, not the payment's identity decision.
             val unpublished = signature && shownCard == null && !sessions.isPresent()
             lifecycleClassifier.onFrame("", shownCard, signature || sessions.isPresent(), hostPackage, capturedAtMs,
                 observedIdle = observedAbsent, transition = transition,
-                identityUnresolved = unpublished || decision?.identityUnresolved == true,
+                identityUnresolved = unpublished || decision?.acceptanceVetoed == true,
                 online = markers.isConfirmedIdleChrome(joined))
                 ?.let { OcrLifecycleBus.tryEmit(it) }
         }

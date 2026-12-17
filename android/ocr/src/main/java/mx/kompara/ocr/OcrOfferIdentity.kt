@@ -84,6 +84,12 @@ internal data class TripReading(val min: Int?, val km: String?) {
  */
 internal class OcrOfferSessionTracker {
     enum class Confidence { CONFIDENT, UNCERTAIN }
+    /**
+     * [identityUnresolved]: this frame may be another card, so it shows no payment (and its geometry is its own).
+     * [acceptanceVetoed]: an acceptance now cannot be linked to the held offer; the lifecycle's decision alone. Every
+     * unresolved frame vetoes, and so does every frame after a readable trip component contradicted the held trip until
+     * the held identity is re-established ([acceptanceVetoLatched]), while its payment waits for a second frame.
+     */
     data class Decision(val card: OfferCard?, val confidence: Confidence, val replaced: Boolean = false,
         val identityUnresolved: Boolean = false, val rejection: OcrPublicationRejectionReason? = null,
         /** The corroborating pending frame's clean payment, stamped with the confirmed identity. */
@@ -91,7 +97,8 @@ internal class OcrOfferSessionTracker {
         /** The guard-accepted pending frame whose economics a guard-rejected confirming frame takes. */
         val admitted: OfferCard? = null,
         /** Diagnostics only: consecutive votes per replacement key. */
-        val votes: Map<String, Int> = emptyMap())
+        val votes: Map<String, Int> = emptyMap(),
+        val acceptanceVetoed: Boolean = identityUnresolved)
     /** A frame voting for a replacement (another trip leg, or non-route keys on identical legs),
      *  kept with its trip key and guard verdict until the next frame confirms or breaks it. */
     private data class PendingTrip(val key: String, val card: OfferCard, val guardAccepted: Boolean)
@@ -124,6 +131,15 @@ internal class OcrOfferSessionTracker {
      * shown, latches on its own (Codex reader 2, blocker 2).
      */
     private var tripDisagreement: TripReading? = null
+    /**
+     * Codex 3, finding 3: the first readable trip component that contradicts the held trip vetoes the held offer's
+     * acceptance at once, while [contradictionLatched] (the payment) waits for a second frame so a correct chip does not
+     * flicker: a declined card's first damaged capture never books the held offer, whatever the next capture shows.
+     * Cleared with [contradictionLatched]: when a frame re-establishes the held identity, a replacement is confirmed or
+     * the session ends. The cost: a one-frame misread of a trip part on the held card itself, with no clean frame after
+     * it before the driver accepts, links no offer.
+     */
+    private var acceptanceVetoLatched = false
 
     fun isPresent() = presence.isPresent()
     fun obscuredBy(mask: HostRect?): Boolean {
@@ -217,6 +233,7 @@ internal class OcrOfferSessionTracker {
         pendingTrip = null
         // A route-incomplete frame (a withheld distance, an unread pickup) still reads parts of its trip leg.
         val reading = TripReading.of(card).takeIf { trip == null && extractionCertain && it.disagreesWith(TripReading.of(old)) }
+        if (reading != null) acceptanceVetoLatched = true
         if (reading != null && reading == tripDisagreement) contradictionLatched = true
         tripDisagreement = reading
         val readKm = card.tripDistanceKm
@@ -298,8 +315,9 @@ internal class OcrOfferSessionTracker {
             // Same trip leg: publish this frame's legs. Unreadable/malformed legs keep the held ones.
             val shown = if (trip != null) card else old.copy(hostGeometry = card.hostGeometry,
                 contentBounds = card.contentBounds, fareBounds = card.fareBounds)
-            return Decision(stamped(shown.withoutPayment()), Confidence.UNCERTAIN,
-                identityUnresolved = replacementPending || contradictionLatched, votes = votes.mapValues { it.value.second })
+            val unresolved = replacementPending || contradictionLatched
+            return Decision(stamped(shown.withoutPayment()), Confidence.UNCERTAIN, identityUnresolved = unresolved,
+                votes = votes.mapValues { it.value.second }, acceptanceVetoed = unresolved || acceptanceVetoLatched)
         }
         if (contradictionLatched && card.validation?.let { it.identityValidated && it.selectionCertain } == false) {
             // The held trip leg read again, but not proven by the card's own arithmetic: still unresolved.
@@ -307,6 +325,7 @@ internal class OcrOfferSessionTracker {
                 votes = votes.mapValues { it.value.second })
         }
         contradictionLatched = false
+        acceptanceVetoLatched = false
         replacementPending = false
         // A guard-rejected frame of the same offer is held: it refreshes evidence, never the legs.
         baseline = (if (guardAccepted) card else card.withLegsOf(old))
@@ -396,6 +415,7 @@ internal class OcrOfferSessionTracker {
         startedAt = 0L
         replacementPending = false
         contradictionLatched = false
+        acceptanceVetoLatched = false
         tripDisagreement = null
     }
 

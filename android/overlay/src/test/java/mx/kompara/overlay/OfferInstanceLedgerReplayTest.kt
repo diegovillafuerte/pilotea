@@ -605,6 +605,38 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(listOf("ACCEPTED", "CANCELLED"), result.offers.all().map { it.outcome })
     }
 
+    /** Two June S25 "Pon Tu Precio" carousel frames (DidiOcrParserTest), geometry and amounts verbatim, other text left out. */
+    private fun carouselA() = listOf(OcrBlock("on Tu Precio", OcrBounds(13, 639, 280, 691)),
+        OcrBlock("216.85 1.6x", OcrBounds(27, 781, 627, 881)), OcrBlock("10min (997m)", OcrBounds(1, 1335, 323, 1392)),
+        OcrBlock("47min (8.4km)", OcrBounds(1, 1547, 341, 1602)), OcrBlock("Aceptar \$216.85", OcrBounds(198, 1821, 587, 1879)),
+        OcrBlock("23.85 \$229.85 \$236.84", OcrBounds(13, 1994, 649, 2048)), OcrBlock("\$98.46", OcrBounds(733, 621, 1008, 689)),
+        OcrBlock("Pon Tu Precio", OcrBounds(745, 1659, 974, 1686)), OcrBlock("\$190.67", OcrBounds(731, 1761, 1040, 1828)))
+    private fun carouselB() = listOf(OcrBlock("Tu Precio", OcrBounds(13, 644, 212, 685)),
+        OcrBlock("90.67", OcrBounds(34, 781, 338, 881)), OcrBlock("in (973m)", OcrBounds(11, 1334, 228, 1391)),
+        OcrBlock("min (12.7km)", OcrBounds(0, 1548, 290, 1602)), OcrBlock("Aceptar \$190", OcrBounds(129, 1827, 438, 1877)),
+        OcrBlock("\$98.46 Ox1.6", OcrBounds(527, 621, 971, 687)))
+
+    // Codex 3, finding 3, on the recorded carousel frames: the driver reads A ($216.85, 47 min, 8.4 km), swipes to B and
+    // takes it before a clean capture. B's first capture withholds its fare but reads its trip distance, 12.7 km: the
+    // first readable trip component that contradicts A vetoes A's link at once. The trip books no offer, never A's.
+    @Test fun `the first readable trip component of another card vetoes the held offer's acceptance`() {
+        val didi = "com.didiglobal.driver"
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val result = replay {
+            repeat(3) { frame(carouselA(), it * 850L, chip = null, host = didi) }
+            assertEquals(216.85, parsed.last().card.fare!!, 0.001)
+            frame(carouselB(), 2_550, chip = null, host = didi)
+            frame(accepted, 3_400, chip = null, host = didi)
+            frame(accepted, 4_250, chip = null, host = didi)
+        }
+        val a = result.offers.all().single()
+        assertEquals(216.85, a.fareMxn!!, 0.001)
+        assertEquals("UNKNOWN", a.outcome)
+        val trip = result.trips.all().single()
+        assertNull(trip.offerId)
+        assertNull(trip.grossMxn)
+    }
+
     // Codex 3, finding 1: DiDi trip A is taken and its trip screen read; the driver leaves for navigation and finishes A
     // unseen. The reader survives the break, or restarts. Back on DiDi: two "Buscando" captures, three clean frames of B,
     // then a trip screen. A break of the shift's inactivity gap began a new shift, which retired A: the screen read before

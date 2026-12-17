@@ -54,6 +54,23 @@ class OcrOfferSessionTrackerTest {
         }
     }
 
+    // Codex 3, finding 3: one readable trip part that contradicts the held trip vetoes the acceptance at once, while the
+    // payment waits for a second frame (not unresolved: the chip keeps the confirmed payment). The veto outlasts a frame
+    // that reads no trip part and clears when a frame re-establishes the held trip.
+    @Test fun `one contradicting trip part vetoes the acceptance at once while the payment waits a frame`() {
+        val sessions = OcrOfferSessionTracker()
+        sessions.update(card, 100)
+        val partial = sessions.update(card.copy(fare = null, pickupEtaMin = null, tripDurationMin = null, tripDistanceKm = 12.7), 200)
+        assertFalse("The payment waits for a second frame", partial.identityUnresolved)
+        assertTrue("The acceptance is vetoed at once", partial.acceptanceVetoed)
+        val unread = sessions.update(card.copy(fare = null, pickupEtaMin = null, tripDurationMin = null, tripDistanceKm = null), 300)
+        assertFalse(unread.identityUnresolved)
+        assertTrue("Nothing re-established the held card", unread.acceptanceVetoed)
+        val clean = sessions.update(card, 400)
+        assertEquals(OcrOfferSessionTracker.Confidence.CONFIDENT, clean.confidence)
+        assertFalse("Re-established", clean.acceptanceVetoed)
+    }
+
     @Test fun `a masked pending frame publishes its own legs without payment and votes from visible legs`() {
         // Round 2 (B7): our chip mask really covers the heading-less (DiDi) baseline's card evidence.
         val headless = card.copy(platform = DidiOcrParser.DIDI_PACKAGE)
