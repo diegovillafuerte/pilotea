@@ -109,7 +109,7 @@ them. After: every table is present, `premium_until` is 1, and the last row of
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/health` | liveness |
+| GET | `/health` | 200 when the database answers `select 1` within 3 s, else 503 (the deploy health check) |
 | `/v1/auth/*` | — | WhatsApp OTP auth (request/verify/logout) |
 | GET/PATCH | `/v1/me` | current driver profile (bearer required) |
 | POST | `/v1/aggregates` | upsert weekly aggregate (bearer required) |

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import { health } from "./routes/health.js";
+import { healthRoutes } from "./routes/health.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
 import { devicesRoutes } from "./routes/devices.js";
@@ -63,7 +63,7 @@ export function createApp(
     features.imports && c.req.path === "/v1/imports" ? importTooLarge(c, next) : tooLarge(c, next),
   );
 
-  app.route("/", health);
+  app.route("/", healthRoutes(db));
   app.route("/v1/auth", authRoutes(db, sender));
   app.route("/v1", meRoutes(db, storage));
   app.route("/v1", devicesRoutes(db));
