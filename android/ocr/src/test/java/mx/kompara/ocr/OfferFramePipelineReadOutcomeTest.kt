@@ -48,8 +48,12 @@ class OfferFramePipelineReadOutcomeTest {
     /** Round 3b: a chip rect inside the card with no text beneath it (OfferFramePipelineUnreadNoticeTest). */
     private val chipOnCard = ScreenRect(460, 1040, 840, 1100)
 
-    /** Frames 900 ms apart; a null frame is the end of capture (a host switch). [chipOn]: a run captured with our chip. */
-    private fun outcomes(vararg runs: Pair<List<OcrBlock>?, Int>, chipOn: Pair<Int, ScreenRect>? = null): List<OcrReadOutcome> = runBlocking {
+    /**
+     * Frames 900 ms apart; a null frame is the end of capture (a host switch). [chipOn]: a run captured with our chip.
+     * [host]: the foreground app of every frame.
+     */
+    private fun outcomes(vararg runs: Pair<List<OcrBlock>?, Int>, chipOn: Pair<Int, ScreenRect>? = null,
+        host: String = uber): List<OcrReadOutcome> = runBlocking {
         val seen = mutableListOf<OcrReadOutcome>()
         val collector = launch(Dispatchers.Unconfined) { OcrReadOutcomeBus.outcomes.collect { seen += it } }
         try {
@@ -59,7 +63,7 @@ class OfferFramePipelineReadOutcomeTest {
                 ShadowSystemClock.advanceBy(Duration.ofMillis(900))
                 if (blocks == null) pipeline.onCaptureEnd(System.currentTimeMillis())
                 else pipeline.processOwnedFrame(blocks, chipOn?.takeIf { it.first == run }?.second, null,
-                    displayBounds = HostRect(0, 0, 1080, 2340), density = 3f, foregroundPackage = uber)
+                    displayBounds = HostRect(0, 0, 1080, 2340), density = 3f, foregroundPackage = host)
                 yield()
             }
         } finally { collector.cancelAndJoin() }
@@ -92,6 +96,35 @@ class OfferFramePipelineReadOutcomeTest {
         // Round 3b: the notice's own chip in the reader's way ends it at once; the next frame reads the same card.
         assertEquals(listOf(OcrReadOutcome(uber, READ, "exclusive")),
             outcomes(contradictory to 3, readable to 1, readable to 3, blank to 4, chipOn = 1 to chipOnCard))
+    }
+
+    // Codex reader 2, blocker 4: leaving the host suspends the notice's card, as it does a session. Back within the
+    // notice's 15 s and read, it is one READ; back later, the notice had ended unread and the reading is its own attempt.
+    @Test fun `a card left with its grey notice and read on coming back counts one READ`() {
+        assertEquals(listOf(OcrReadOutcome(uber, READ, "exclusive")),
+            outcomes(contradictory to 4, end to 1, readable to 4, blank to 4))
+        assertEquals("Back after the notice's 15 s", listOf(OcrReadOutcome(uber, UNREAD), OcrReadOutcome(uber, READ, "exclusive")),
+            outcomes(contradictory to 4, end to 20, readable to 4, blank to 4))
+    }
+
+    /** Real S25 Pon Tu Precio cards (2026-11-06; bounds verbatim, addresses left out): $68.60 with its trip row unread. */
+    private val ptpUnread = listOf(OcrBlock("X Rechazo permitido", OcrBounds(480, 163, 993, 213)),
+        OcrBlock("\$68.60", OcrBounds(83, 774, 511, 886)), OcrBlock("1 punto", OcrBounds(101, 936, 247, 991)),
+        OcrBlock("O 10 min (1.2 km)", OcrBounds(118, 1339, 504, 1394)), OcrBlock("3? min (?.2 km)", OcrBounds(151, 1550, 524, 1602)),
+        OcrBlock("Aceptar \$68.60", OcrBounds(348, 1822, 722, 1876)), OcrBlock("\$73.60 \$76.60 \$79.60", OcrBounds(99, 1996, 796, 2045)))
+    /** The tall $41.58 Pon Tu Precio card that replaced it, read whole. */
+    private val ptpTall = listOf(OcrBlock("X Rechazo permitido", OcrBounds(479, 156, 993, 212)),
+        OcrBlock("Pon Tu Precio", OcrBounds(104, 471, 420, 529)), OcrBlock("\$41.58", OcrBounds(12, 618, 472, 730)),
+        OcrBlock("1 punto", OcrBounds(96, 780, 247, 834)), OcrBlock("8 min (1.2 km)", OcrBounds(176, 1337, 483, 1394)),
+        OcrBlock("14 min (2.1 km)", OcrBounds(150, 1547, 502, 1601)), OcrBlock("Aceptar \$41.58", OcrBounds(357, 1823, 717, 1882)),
+        OcrBlock("\$42.58 \$43.58 \$45.58", OcrBounds(98, 1996, 795, 2045)))
+
+    // Codex reader 2, blocker 4: a notice's card replaced by another offer read within the notice's 15 s is two offers:
+    // the fare the notice's card showed is not the one read.
+    @Test fun `another offer read after the grey notice counts the notice UNREAD and itself READ`() {
+        val didi = DidiOcrParser.DIDI_PACKAGE
+        assertEquals(listOf(OcrReadOutcome(didi, UNREAD), OcrReadOutcome(didi, READ, "bid")),
+            outcomes(ptpUnread to 4, ptpTall to 4, blank to 4, host = didi))
     }
 
     @Test fun `leaving the host and coming back to the same offer counts it once`() {

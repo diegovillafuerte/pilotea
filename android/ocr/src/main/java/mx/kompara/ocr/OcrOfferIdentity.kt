@@ -31,7 +31,7 @@ internal data class OcrOfferIdentity(
 }
 
 /** The readable parts of a card's trip leg, normalized as [OcrOfferIdentity.tripKey] compares them. */
-private data class TripReading(val min: Int?, val km: String?) {
+internal data class TripReading(val min: Int?, val km: String?) {
     /** Any part read by both that differs: each part contradicts on its own. */
     fun disagreesWith(held: TripReading) = min != null && held.min != null && min != held.min ||
         km != null && held.km != null && km != held.km

@@ -114,6 +114,7 @@ class OfferFramePipeline(
         // Monotonic clock for presence/outlier math (a wall-clock jump must not hide a live card or pin
         // a stale one); wall clock only for event timestamps and fixture filenames.
         val now = SystemClock.elapsedRealtime()
+        readTally.expire(now)
         // OS foreground identity is the only parser selector. A capture from another app cannot
         // turn masked Uber text into a DiDi offer. The lanes snapshot and recheck this host.
         val hostPackage = foregroundPackage?.takeIf {
@@ -313,7 +314,7 @@ class OfferFramePipeline(
         if (shownCard != null) {
             if (shownCard.fare != null) readiness?.readOffer(shownCard.platform,
                 shownCard.sessionId ?: "${shownCard.platform}:$capturedAtMs", capturedAtMs, token)
-            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard.fare != null, shownCard.variant, now) }
+            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard, now) }
             // Re-assert on EVERY successful parse, not only on a new offer: a Parsed on the bus
             // cancels any in-flight hide, so a stray NoCard from any other source can blank the
             // chip for at most one OCR frame (~300 ms). Downstream distinctUntilChanged collapses
@@ -371,7 +372,7 @@ class OfferFramePipeline(
                 val onScreen = notice.state == UnreadCardNotice.State.SHOWN
                 val shownMs = notice.shownForMs(now)
                 notice.retire()
-                readTally.noticeEnded()
+                readTally.noticeEnded(hostPackage)
                 if (onScreen) {
                     diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=SESSION_CEILING shownMs=$shownMs")
                     OfferEventBus.tryEmit(OfferEvent.NoCard(hostPackage, capturedAtMs, OfferEvent.Reason.CONFIRMED_ABSENCE))
@@ -394,7 +395,7 @@ class OfferFramePipeline(
                 UnreadCardNotice.Action.SHOW -> {
                     if (!wasShown) {
                         diagnostics.blocked("UNREAD_NOTICE_SHOWN", "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
-                        readTally.noticeShown(hostPackage, now)
+                        readTally.noticeShown(hostPackage, requireNotNull(parsed), now)
                         // C-08: Ganancias' first day says a card went unread; never a read, a failure or a ledger row.
                         readiness?.unreadOffer(hostPackage, capturedAtMs, token)
                     }
@@ -413,13 +414,13 @@ class OfferFramePipeline(
                     }
                     diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=$cause shownMs=$shownMs")
                     // Our own notice in the reader's way is no end of its card: the next frame may read it.
-                    if (cause != "MASKED") readTally.noticeEnded()
+                    if (cause != "MASKED") readTally.noticeEnded(hostPackage)
                     OfferEventBus.tryEmit(OfferEvent.NoCard(hostPackage, capturedAtMs, OfferEvent.Reason.CONFIRMED_ABSENCE))
                 }
                 UnreadCardNotice.Action.NONE -> Unit
             }
             // Clear absence ends the card even when a masked frame had already taken the notice down.
-            if (frame == UnreadCardNotice.Frame.ABSENT_CLEAR) readTally.noticeEnded()
+            if (frame == UnreadCardNotice.Frame.ABSENT_CLEAR) readTally.noticeEnded(hostPackage)
         }
 
         // B-039 OCR ledger: drive the trip lifecycle (offer → accept → trip → close) from the same
@@ -589,8 +590,9 @@ class OfferFramePipeline(
      * Codes and counts only.
      */
     private fun endNotice(cause: String, hideFor: String? = null, atMs: Long = 0L) {
-        // A publication has already taken its held telemetry outcome over (S5 review).
-        readTally.noticeEnded()
+        // A publication has already taken its held telemetry outcome over (S5 review), and the end of capture suspends the
+        // notice's card as it does a session (Codex reader 2, blocker 4): only a reader that may not read ends it unread.
+        if (cause == "READINESS") hideFor?.let(readTally::noticeEnded)
         val shownMs = notice.shownForMs(SystemClock.elapsedRealtime())
         if (!notice.reset()) return
         diagnostics.blocked("UNREAD_NOTICE_ENDED", "cause=$cause shownMs=$shownMs")
