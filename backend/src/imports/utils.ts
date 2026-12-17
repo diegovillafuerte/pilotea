@@ -22,16 +22,14 @@ type VisionMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif" |
 
 // sharp's type is only needed for the lazily-imported module; avoid a top-level
 // `import sharp from "sharp"` so the native addon is never required at module
-// load (tests inject normalization or never reach the image path). sharp ships
-// as a CommonJS `export = sharp`, so the dynamic import's namespace IS the
-// callable; under esModuleInterop it's also surfaced as `.default`.
-type SharpFactory = typeof import("sharp");
+// load (tests inject normalization or never reach the image path). Since 0.35
+// sharp ships an ES module whose default export is the callable.
+type SharpFactory = typeof import("sharp").default;
 let sharpFactory: SharpFactory | null = null;
 
 async function loadSharp(): Promise<SharpFactory> {
   if (!sharpFactory) {
-    const mod = (await import("sharp")) as { default?: SharpFactory } & SharpFactory;
-    sharpFactory = mod.default ?? mod;
+    sharpFactory = (await import("sharp")).default;
   }
   return sharpFactory;
 }
