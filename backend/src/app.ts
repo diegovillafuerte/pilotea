@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { health } from "./routes/health.js";
 import { authRoutes } from "./routes/auth.js";
@@ -9,7 +10,7 @@ import { benchmarksRoutes } from "./routes/benchmarks.js";
 import { parserConfigsRoutes } from "./routes/parser-configs.js";
 import { telemetryRoutes } from "./routes/telemetry.js";
 import { fixtureReportsRoutes } from "./routes/fixture-reports.js";
-import { importsRoutes } from "./routes/imports.js";
+import { importsRoutes, MAX_IMPORT_BODY_BYTES } from "./routes/imports.js";
 import { subscriptionsRoutes } from "./routes/subscriptions.js";
 import { adminRoutes } from "./routes/admin.js";
 import { fiscalConfigRoutes } from "./routes/fiscal-config.js";
@@ -17,7 +18,11 @@ import { appConfigRoutes } from "./routes/app-config.js";
 import { referralRoutes } from "./routes/referrals.js";
 import { senderFromEnv, type MessageSender } from "./auth/message-sender.js";
 import { storageFromEnv, type StorageAdapter } from "./imports/storage.js";
+import { featuresFromEnv, type Features } from "./features.js";
 import type { Database } from "./db/client.js";
+
+/** Largest request body any route but POST /v1/imports accepts (all of them take small JSON). */
+const MAX_BODY_BYTES = 64 * 1024;
 
 /**
  * Build the Hono app against a given Drizzle DB, WhatsApp message sender and
@@ -32,13 +37,31 @@ import type { Database } from "./db/client.js";
  * instance is shared by the imports router (which stores the originals) and the
  * me router (whose DELETE removes them), so account deletion reaches the same
  * store even on the in-memory dev fallback.
+ *
+ * `features` (default {@link featuresFromEnv}) mounts the routers the 0.3.x app
+ * does not call; each one left off answers 404. Every request body is bounded
+ * before a handler parses it: imports get room for their files, every other
+ * route {@link MAX_BODY_BYTES}.
  */
 export function createApp(
   db: Database,
   sender: MessageSender = senderFromEnv(),
   storage: StorageAdapter = storageFromEnv(),
+  features: Features = featuresFromEnv(),
 ) {
   const app = new Hono();
+
+  const tooLarge = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  });
+  const importTooLarge = bodyLimit({
+    maxSize: MAX_IMPORT_BODY_BYTES,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  });
+  app.use("*", (c, next) =>
+    features.imports && c.req.path === "/v1/imports" ? importTooLarge(c, next) : tooLarge(c, next),
+  );
 
   app.route("/", health);
   app.route("/v1/auth", authRoutes(db, sender));
@@ -49,12 +72,14 @@ export function createApp(
   app.route("/v1", parserConfigsRoutes(db));
   app.route("/v1", telemetryRoutes(db));
   app.route("/v1", fixtureReportsRoutes(db));
-  app.route("/v1", importsRoutes(db, undefined, storage)); // default Claude Vision client
-  app.route("/v1", subscriptionsRoutes(db));
+  if (features.imports) {
+    app.route("/v1", importsRoutes(db, undefined, storage)); // default Claude Vision client
+  }
+  if (features.billing) app.route("/v1", subscriptionsRoutes(db));
   app.route("/v1", adminRoutes(db));
   app.route("/v1", fiscalConfigRoutes(db));
   app.route("/v1", appConfigRoutes(db));
-  app.route("/v1", referralRoutes(db));
+  if (features.referrals) app.route("/v1", referralRoutes(db));
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) {

@@ -346,6 +346,19 @@ describe("validation", () => {
     expect(await errorOf(res)).toBe('El archivo "huge.pdf" excede el limite de 10 MB.');
   });
 
+  it("rejects more than two files before storing any", async () => {
+    const res = await postImport({
+      platform: "didi",
+      uploadType: "screenshot",
+      files: [1, 2, 3].map((i) => ({ name: `s${i}.png`, type: "image/png", bytes: pngBytes })),
+      auth: token,
+    });
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe("Envia como maximo 2 archivos.");
+    expect(storage.keys()).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0);
+  });
+
   it("rejects a request with no files", async () => {
     const res = await postImport({ platform: "uber", uploadType: "pdf", files: [], auth: token });
     expect(res.status).toBe(400);

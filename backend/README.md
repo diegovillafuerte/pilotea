@@ -117,11 +117,18 @@ them. After: every table is present, `premium_until` is 1, and the last row of
 | GET | `/v1/parser-configs?package=&versionCode=` | active spec rows for a package (legacy list) |
 | GET | `/v1/parser-configs/bundle` | active SIGNED OTA bundle (specs + kill switches) — see below |
 | POST | `/v1/telemetry` | parser-health counter ingest |
-| POST | `/v1/imports` | Claude Vision import (multipart; bearer required) |
-| GET | `/v1/referrals/mine` | own referral code + stats (bearer; auto-creates code) |
-| POST | `/v1/referrals/redeem` | redeem a referral/partner code (bearer) — see below |
-| POST | `/v1/admin/partners` | mint a partner code (ADMIN_TOKEN) |
-| GET | `/v1/admin/partners` | partner attribution export (ADMIN_TOKEN) |
+| POST | `/v1/imports` | Claude Vision import (multipart; bearer required). Off unless `ENABLE_IMPORTS=true` |
+| POST | `/v1/subscriptions/sync`, `/v1/rtdn` | Play billing sync and notifications. Off unless `ENABLE_BILLING=true` |
+| GET | `/v1/referrals/mine` | own referral code + stats (bearer; auto-creates code). Off unless `ENABLE_REFERRALS=true` |
+| POST | `/v1/referrals/redeem` | redeem a referral/partner code (bearer) — see below. Off unless `ENABLE_REFERRALS=true` |
+| POST | `/v1/admin/partners` | mint a partner code (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
+| GET | `/v1/admin/partners` | partner attribution export (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
+
+The Android 0.3.x app calls none of the routes marked "Off unless": each is
+mounted only when its variable is exactly `true` (`src/features.ts`) and
+answers 404 otherwise. Request bodies are bounded before any handler parses
+them: 64 KiB everywhere, and two 10 MB files plus 1 MB for `/v1/imports`.
+Read TD-041 and TD-V4-52 in `techdebt.md` before turning any of them on.
 
 ### `POST /v1/imports`
 

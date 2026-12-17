@@ -49,6 +49,10 @@ import { writeMergedAggregate } from "../imports/aggregate-write.js";
 
 // ─── Constants (ported from web /api/uploads) ─────────────────
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+// DiDi sends two screenshots; every other parser reads one file.
+const MAX_FILES = 2;
+/** Largest request body POST /v1/imports accepts: its files plus room for the form fields. */
+export const MAX_IMPORT_BODY_BYTES = MAX_FILES * MAX_FILE_SIZE + 1024 * 1024;
 
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
@@ -186,6 +190,10 @@ export function importsRoutes(
         { error: "No se encontraron archivos. Selecciona al menos un archivo para subir." },
         400,
       );
+    }
+
+    if (files.length > MAX_FILES) {
+      return c.json({ error: `Envia como maximo ${MAX_FILES} archivos.` }, 400);
     }
 
     // 4. Validate each file (MIME + size), collect buffers
