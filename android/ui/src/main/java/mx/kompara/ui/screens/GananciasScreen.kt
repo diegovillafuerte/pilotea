@@ -239,10 +239,11 @@ private fun ColumnScope.ReaderOffBody(state: GananciasUiState, actions: Ganancia
         state.yesterday?.let { DayLineText(it, { actions.day(it.day) }) }
         state.today?.let { DayLineText(it, { actions.day(it.day) }, style = GananciasType.rowDetail) }
         if (state.todayUnread) Text("Hoy no hemos leído ofertas.", Modifier.padding(top = 4.dp), style = GananciasType.rowDetail, color = c.inkSecondary)
-        // C-09: what the driver kept stays one tap away; the cause stays on the status line above.
-        if (state.earnings) { Spacer(Modifier.height(10.dp)); Rule(); FirstDayRow("Ver mis ganancias", null, null, actions.earnings) }
     }
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // C-09: what the driver kept stays one tap away; the cause stays on the status line above. It sits with the
+        // buttons, so a long cause at large text never pushes it out of sight.
+        if (state.earnings) Column(Modifier.padding(bottom = 8.dp)) { Rule(); FirstDayRow("Ver mis ganancias", null, null, actions.earnings) }
         PrimaryButton(off.primary, actions.recovery)
         if (off.secondary) KomparaButton(GananciasStats.SECONDARY, actions.battery, variant = ButtonVariant.TEXT, fullWidth = true, contentColor = c.ink)
     }

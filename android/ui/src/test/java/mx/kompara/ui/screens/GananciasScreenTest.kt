@@ -118,7 +118,8 @@ class GananciasScreenTest {
         compose.onNode(isSelectable() and hasText("Semana")).assertDoesNotExist()
         compose.onNodeWithText("Semáforo apagado", substring = true).performClick()
         assertTrue("the tab shows the cause, so the line opens nothing", opened.isEmpty())
-        compose.onNodeWithText("Ver mis ganancias").performScrollTo().performClick()
+        // The row sits with the buttons, outside the scrolling cause (C-09 follow-up): no scroll is needed to reach it.
+        compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed().performClick()
         compose.onNode(isSelectable() and hasText("Semana")).assertExists()
         compose.onNodeWithText("$6,480").assertExists()
         compose.onNodeWithText("Falta el permiso de Accesibilidad").assertDoesNotExist()
@@ -128,6 +129,22 @@ class GananciasScreenTest {
             mx.kompara.data.settings.Settings.DEFAULT) }
         compose.onNodeWithText("Activa el semáforo").assertExists()
         compose.onNodeWithText("Ver mis ganancias").assertDoesNotExist()
+    }
+
+    /**
+     * C-09 follow-up: at 320 dp and 2× text the cause fills the scrolling part of L3, and "Ver mis ganancias" sat below it
+     * with no hint. It now sits with the buttons, on screen without scrolling.
+     */
+    @Test fun `at 320 dp and twice the text the way to the earnings is on screen without scrolling`() {
+        var frame by mutableStateOf("L3")
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) { KomparaTheme(darkTheme = true) {
+            Box(Modifier.width(320.dp).height(852.dp)) { key(frame) { GananciasFixtureHost(frame, Modifier.fillMaxSize()) } }
+        } } }
+        for (id in listOf("L3", "stopped")) {
+            compose.runOnIdle { frame = id }
+            compose.waitForIdle()
+            compose.onNodeWithText("Ver mis ganancias").assertIsDisplayed()
+        }
     }
 
     @Test fun `Hoy and Semana open the Semáforo screen the offer sheet the calculation and the days`() {
