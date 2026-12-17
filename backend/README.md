@@ -25,6 +25,7 @@ backend/
     index.ts            # server entrypoint (boots Hono on PORT)
     shutdown.ts         # SIGTERM/SIGINT drain: finish in-flight requests, close the pool, exit
     app.ts              # createApp(db) — wires routes; testable factory
+    features.ts         # ENABLE_IMPORTS / ENABLE_BILLING / ENABLE_REFERRALS (all off by default)
     db/
       schema.ts         # Drizzle schema v1
       client.ts         # runtime Postgres client (lazy)
