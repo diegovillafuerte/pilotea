@@ -1066,3 +1066,26 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** 0.3.1 product check. `OfferFramePipeline` writes one fixture per session or lookalike frame and then calls `pruneFixtures`, which lists the whole `ocr-fixtures` directory (an `isFile` stat per entry), sorts it by a selector that parses each name on every comparison, and deletes the overflow; once the cap of 1,500 files is reached (about 2 h of driving) that is over 1,500 stats and about 16,000 comparisons per recorded frame, inside the capture lock (`ownership.withOwner`), so the next screenshot and a lane stop or start wait for it. The current frame's chip is emitted before recording. Not measured; estimated at tens of ms per recorded frame on a mid-range phone.
 - **Why deferred:** only the founder's debug phone runs it, and the product check left it for later.
 - **When to fix:** if debug sessions on the S25 show frame gaps or late chips after about 2 h: prune by count (every 100 writes, or from an in-memory list seeded at lane start), filter by name before `isFile`, sort by the name itself (13-digit millisecond names sort as text), and prune outside the capture lock.
+
+## TD-V4-35: the fourth Codex review's residuals (one realistic, four synthetic)
+
+- **Date / severity:** 2026-12-17 / Medium (B is realistic and very rare; the four others are seen only in reasoning, none on a phone or in the replay).
+- **Context:** 0.3.1. The fourth Codex desk review found two realistic regressions; A (the swipe back) is fixed. One line each, with the suggested fix:
+  - (B, Medium, realistic) A recovered Uber card (Codex 3, finding 4: "Exclusivo" lost) whose pickup really changes (4 min, 0.8 km to 5 min, 0.9 km) keeps the old pickup: the recovery frames stay uncertain, so `FareStabilizer` never confirms the new one, and the rate is judged and the acceptance stored on the old one. Fix: let validated optional-label recovery frames take part in the existing two-reading pickup confirmation.
+  - (Undo, High, synthetic) Undoing a hand-cancelled trip from an earlier shift after the new shift's one sweep restores it open (`OfferCorrections.undo`), so the next card taken links nothing and its cancellation can cancel the restored trip. Fix: restore an earlier-shift open trip as END_UNOBSERVED, with `TripDao.endOpenBefore`'s predicate.
+  - (Clock, High, synthetic) After a backward clock step a repeated trip marker is dated before the shift start; when its 5 watched seconds expire, the inferred "no trip screen" keeps that date, is discarded as pre-shift (`OcrLifecycleClassifier`, `TripLifecycleTracker`) and can leave the next card's acceptance unconfirmed. Fix: date the watched-time expiry when it happens.
+  - (Outlier, Medium, synthetic) Reads 2.1 km, a damaged 22.1 km, then a clean 2.1 km: `FrameOutlierGuard` can reject the clean frame against the damaged median, the pipeline withholds it and the acceptance veto stays set, so a real acceptance links nothing. Fix: propagate a positively established identity recovery apart from payment publication.
+  - (Watchdog, Low, synthetic) If the one extra settings read before posting an outage notice throws, `ServiceWatchdog`'s collection ends and `started` keeps it from restarting: no later outage notice in that process. Fix: catch that read's failure, keep the incident and retry on the next sample.
+- **Why deferred:** none meets the review's weekly-frequency bar; B's combination is absent from the replay (all 17 saved $109 captures read clean numbers) and the four others are unobserved; this round takes only the smallest contained fix before the phone test.
+- **When to fix:** each with a regression test of its sequence, after the supervised 0.3.1 phone run; B first if a recovered Uber card with a pickup change is ever seen.
+
+## TD-V4-36: small leftovers from the 0.3.1 product check
+- **Date / severity:** 2026-12-17 / Low.
+- **Context:** (1) An arrow choice in Semana survives a warm return to the app, so it can show a past week days later
+  until the driver taps the forward arrow or the app is closed from recent apps. The Monday notice no longer causes
+  this. (2) At night the "Tu nombre" field has almost no edge on its sheet until it is focused, because it takes its
+  fill from the Material scheme. (3) A DiDi card read twice during a swipe, then the first card read once and accepted
+  before the next capture, still leaves that trip "Sin confirmar". (4) At 320 dp and 2x text, the battery first day
+  pushes the limit and cost rows below the fold (TD-V4-31 class).
+- **Why deferred:** none shows a wrong amount, and the build was frozen for phone testing.
+- **When to fix:** (1) and (2) in the first round after the S25 run; (3) and (4) if a driver meets them.

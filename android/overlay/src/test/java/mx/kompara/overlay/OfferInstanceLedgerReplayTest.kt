@@ -637,6 +637,35 @@ class OfferInstanceLedgerReplayTest {
         assertNull(trip.grossMxn)
     }
 
+    // Codex 4, finding A, on the same carousel frames: the driver swipes to B (12.7 km read, the veto set) and back to A,
+    // whose next capture reads it completely and right: $216.85 and both legs. Its button sits where A's always did; it
+    // moved only against B's frame. That movement is its only doubt, so the veto clears and taking A books $216.85.
+    // A return frame that reads another pickup does not match the held card: the veto stays and the trip books no offer.
+    @Test fun `a complete reading of the held card after a swipe back clears the veto set by the other card`() {
+        val didi = "com.didiglobal.driver"
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        for (back in listOf(carouselA(), RealGeometryFixtures.retext(carouselA(), "10min (997m)" to "11min (997m)"))) {
+            val result = replay {
+                repeat(3) { frame(carouselA(), it * 850L, chip = null, host = didi) }
+                frame(carouselB(), 2_550, chip = null, host = didi)
+                frame(back, 3_400, chip = null, host = didi)
+                frame(accepted, 4_250, chip = null, host = didi)
+                frame(accepted, 5_100, chip = null, host = didi)
+            }
+            val a = result.offers.all().single()
+            val trip = result.trips.all().single()
+            if (back == carouselA()) {
+                assertEquals("ACCEPTED", a.outcome)
+                assertEquals(a.id, trip.offerId)
+                assertEquals(216.85, trip.grossMxn!!, 0.001)
+            } else {
+                assertEquals("UNKNOWN", a.outcome)
+                assertNull(trip.offerId)
+                assertNull(trip.grossMxn)
+            }
+        }
+    }
+
     // Codex 3, finding 4: the recorded $109 UberX Exclusivo card. One capture reads the pickup "h4 min" (unread) and the
     // trip "7 min (7.8 km)": another trip, so the held card is contradicted. The next captures read every number right
     // and pass the card's arithmetic, but their heading says "UberX" without "Exclusivo". The only doubt left is that

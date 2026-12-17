@@ -453,9 +453,9 @@ Version **0.3.1** (`versionCode` 31). Four review-and-fix rounds against the Cod
 two later Codex reviews, merged on `feat/v5-quality`, then a fifth round on `wip/v5-trips` for the third Codex
 review's five findings, then a product check on `wip/v5-polish` (six fixes). Each rule below is stated as the code has
 it now. Every fix has a test that failed before it.
-Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,442 unit tests, none
+Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,443 unit tests, none
 failed or skipped. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
-never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-34.
+never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-36.
 
 **Reading fares and distances**
 - *DiDi whole km.* A km token of two or more digits with no separator has two readings, as printed and with the
@@ -483,7 +483,8 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   one shown; when it reads only one trip part (minutes or km) differently, the same disagreement must repeat on the
   next frame, so a correct chip does not flicker. The acceptance (`acceptanceVetoed`, the only one the lifecycle
   reads): the first readable trip part that contradicts the held trip vetoes the held offer's link at once, and the
-  veto holds until the held identity is re-established. Why: on the recorded June carousel frames, accepting card
+  veto holds until the held identity is re-established, which includes one complete, matching reading of the held
+  card after a swipe moved it. Why: on the recorded June carousel frames, accepting card
   B right after its first capture (fare withheld, 12.7 km read against A's 8.4 km) booked the declined A at
   $216.85. A frame that reads the held trip leg and the fare shown, and proves them by the card's arithmetic,
   re-establishes the held card when its only doubt is an optional label it lost and it shows no new label or
