@@ -31,12 +31,18 @@ object Formatters {
     }
 
     /**
-     * B-11: [rate] to print with [digits] decimals beside a verdict that puts it under [under] (the minimum for red, the
-     * goal for yellow): rounded half up, unless that would print the limit itself, then rounded down ($5.999 under $6
-     * prints $5.99; $199.80 under $200 prints $199). Limits sit on the printed grid, so no other figure changes.
+     * B-11, M1: [rate] in pesos beside a verdict that puts it at or above [over] (the goal for green, the minimum for
+     * yellow) and under [under] (the minimum for red, the goal for yellow), with [digits] decimals: rounded half up,
+     * unless that would print [under] itself, then rounded down ($5.999 under $6 prints $5.99; $199.80 under $200
+     * prints $199). Where whole pesos would still land outside those limits, the figure keeps its cents ($315.30 over a
+     * $315.25 goal prints $315.30, never $315). Limits are typed with cents at most.
      */
-    fun rateUnder(rate: java.math.BigDecimal, digits: Int, under: java.math.BigDecimal?): java.math.BigDecimal =
-        if (under != null && rate.setScale(digits, java.math.RoundingMode.HALF_UP) >= under) rate.setScale(digits, java.math.RoundingMode.FLOOR) else rate
+    fun formatJudgedRate(rate: java.math.BigDecimal, digits: Int, over: java.math.BigDecimal?, under: java.math.BigDecimal?): String {
+        fun at(scale: Int) = rate.setScale(scale, java.math.RoundingMode.HALF_UP)
+            .let { if (under != null && it >= under) rate.setScale(scale, java.math.RoundingMode.FLOOR) else it }
+        val printed = at(digits).let { if (over != null && it < over || under != null && it >= under) at(maxOf(digits, 2)) else it }
+        return money(printed, printed.scale())
+    }
 
     fun formatMxn(amount: Double): String = formatMxn(java.math.BigDecimal.valueOf(amount))
     fun formatMxn(amount: java.math.BigDecimal): String = money(amount, 2)

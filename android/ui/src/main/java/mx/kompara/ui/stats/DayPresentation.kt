@@ -22,17 +22,21 @@ private val spanish = Locale.forLanguageTag("es-MX")
 internal fun basisWord(basis: RateBasis) = if (basis == RateBasis.GROSS) "bruto" else "neto"
 /** The words every list of rates carries: "por km, neto" (plan 4.2). */
 internal fun unitWords(metric: PreferredMetric, basis: RateBasis) = "${if (metric == PreferredMetric.IPH) "por hora" else "por km"}, ${basisWord(basis)}"
-internal fun formatRate(value: BigDecimal, metric: PreferredMetric) =
-    if (metric == PreferredMetric.IPH) Formatters.formatPerHourWhole(value) else Formatters.formatPerKm(value)
 /** B-11: the limit a row's frozen mark puts its judged rate under (its minimum when red, its goal when yellow). */
 private val OfferRowModel.under: BigDecimal? get() = when (mark) {
     OfferMarkState.BELOW -> evaluation?.minimum
     OfferMarkState.MEETS -> evaluation?.goal
     else -> null
 }?.toBigDecimalOrNull()
-/** A row's rate in the unit and basis it was judged in, printed under the limit its mark puts it under. */
-private fun OfferRowModel.judgedRate(raw: OfferEntity): BigDecimal? = rate(raw, judgedMetric, judgedBasis)?.let {
-    Formatters.rateUnder(it, if (judgedMetric == PreferredMetric.IPH) 0 else 2, under)
+/** M1: the limit a row's frozen mark says its judged rate reached (its goal when green, its minimum when yellow). */
+private val OfferRowModel.over: BigDecimal? get() = when (mark) {
+    OfferMarkState.ABOVE -> evaluation?.goal
+    OfferMarkState.MEETS -> evaluation?.minimum
+    else -> null
+}?.toBigDecimalOrNull()
+/** A row's rate in pesos, in the unit and basis it was judged in, printed inside the band its mark puts it in. */
+private fun OfferRowModel.judgedRate(raw: OfferEntity): String? = rate(raw, judgedMetric, judgedBasis)?.let {
+    Formatters.formatJudgedRate(it, if (judgedMetric == PreferredMetric.IPH) 0 else 2, over, under)
 }
 /** "Lunes 19 oct", the title of a past day (L6). */
 internal fun LocalDate.dayTitle(today: LocalDate): String = format(spanishDate(
@@ -81,7 +85,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
      * follows the rate ("$12.33/km bruto"). None for an unread offer.
      */
     fun rate(row: OfferRowModel): String? = row.judgedRate(raw(row))?.let {
-        formatRate(it, row.judgedMetric) + if (row.judgedBasis != settings.rateBasis) " ${basisWord(row.judgedBasis)}" else ""
+        it + (if (row.judgedMetric == PreferredMetric.IPH) "/h" else "/km") + if (row.judgedBasis != settings.rateBasis) " ${basisWord(row.judgedBasis)}" else ""
     }
     private fun suppressed(row: OfferRowModel): OfferPresentationEntity? {
         val session = raw(row).sessionId ?: return null
@@ -97,9 +101,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
         val basis = row.judgedBasis
         val legacy = raw.inputProvenance == "LEGACY_UNSPECIFIED"
         val cost = snapshot.runningCosts.firstOrNull { it.id == evaluation?.costVersionId }
-        val rate = row.judgedRate(raw)?.let {
-            (if (metric == PreferredMetric.IPH) Formatters.formatMxnWhole(it) + " por hora" else Formatters.formatMxn(it) + " por km") + " " + basisWord(basis)
-        }
+        val rate = row.judgedRate(raw)?.let { it + (if (metric == PreferredMetric.IPH) " por hora" else " por km") + " " + basisWord(basis) }
         val suffix = row.historicalLimitSuffix(settings.effectiveThreshold, settings.preferredMetric, settings.rateBasis)
         val why = if (rate != null && suffix != null && evaluation != null) {
             fun limit(value: String) = value.toBigDecimal().let { if (metric == PreferredMetric.IPH && it.stripTrailingZeros().scale() <= 0) Formatters.formatMxnWhole(it) else Formatters.formatMxn(it) }

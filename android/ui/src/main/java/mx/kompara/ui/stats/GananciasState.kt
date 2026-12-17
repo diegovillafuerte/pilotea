@@ -122,7 +122,7 @@ object GananciasStats {
         }
         val rate = sample.rate(settings.preferredMetric, settings.rateBasis)
         val unit = if (hour) ReglaUnit.HOUR else ReglaUnit.KM
-        val example = if (rate != null && position != null) ReglaModel.rated(position, rate, unit, settings.rateBasis, sample.verdict.under)
+        val example = if (rate != null && position != null) ReglaModel.rated(position, rate, unit, settings.rateBasis, sample.verdict.under, sample.verdict.over)
             else ReglaModel(ReglaBand.Unavailable(ReglaUnavailable.UNCONFIRMED), unit, settings.rateBasis)
         val words = unitWords(settings.preferredMetric, settings.rateBasis).replaceFirstChar { it.uppercase() }
         return FirstDay("Tu meta ${limit(goal)} · tu mínimo ${limit(minimum)}",

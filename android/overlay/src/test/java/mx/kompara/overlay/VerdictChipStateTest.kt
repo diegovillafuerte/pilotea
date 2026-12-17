@@ -75,6 +75,30 @@ class VerdictChipStateTest {
         assertEquals("$2.20/km", VerdictChipState.from(engine.evaluate(TripOffer("uber", 62.0, 5.2, 12.0, 7.1, 18.0), kitCost, limits)).heroRate)
     }
 
+    /**
+     * M1: the figure comes from the amount the verdict judged and stays inside its colour's band, hourly limits with
+     * cents included. At the typical cost, $61.10 over 12 km in 24 min leaves exactly $27, $67.50 an hour: yellow on
+     * the $67.50 minimum, once printed $67. Where whole pesos would land outside the band, the figure keeps its cents.
+     */
+    @Test fun `a rate prints inside its band, with cents when whole pesos would leave it`() {
+        val typical = mx.kompara.data.accounting.RunningCostInputs.TYPICAL
+        val onMinimum = VerdictChipState.from(engine.evaluate(TripOffer("didi", 61.10, 2.0, 4.0, 10.0, 20.0), typical.costPerKm,
+            PlatformThreshold.DEFAULT, PreferredMetric.IPH, exactCost = typical.exactCostPerKm))
+        assertEquals(VerdictLevel.YELLOW, onMinimum.level)
+        assertEquals("$68/h", onMinimum.heroRate)
+        // Screens LOW: $157.65 in 30 min is $315.30 an hour, green over a $315.25 goal, once printed $315.
+        val overGoal = VerdictChipState.from(engine.evaluate(TripOffer("uber", 157.65, 1.0, 5.0, 9.0, 25.0), BigDecimal.ZERO,
+            PlatformThreshold(11.0, 315.25, 9.0, 250.0), PreferredMetric.IPH, mx.kompara.data.settings.RateBasis.GROSS))
+        assertEquals(VerdictLevel.GREEN, overGoal.level)
+        assertEquals("$315.30/h", overGoal.heroRate)
+        assertEquals("Arriba de tu meta: 315.30 pesos por hora, bruto", overGoal.regla.spokenBand)
+        // $67.70 an hour between a $67.30 minimum and a $67.80 goal: $68 reaches the goal, $67 misses the minimum.
+        val between = VerdictChipState.from(engine.evaluate(TripOffer("uber", 67.70, 0.0, 0.0, 10.0, 60.0), BigDecimal.ZERO,
+            PlatformThreshold(8.0, 67.80, 6.0, 67.30), PreferredMetric.IPH))
+        assertEquals(VerdictLevel.YELLOW, between.level)
+        assertEquals("$67.70/h", between.heroRate)
+    }
+
     @Test fun `complete offer has one net rate and both evaluated limits`() {
         val state = state()
         assertEquals("$10.00/km", state.heroRate)

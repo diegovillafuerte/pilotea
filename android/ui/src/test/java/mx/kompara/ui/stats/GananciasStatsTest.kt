@@ -91,7 +91,7 @@ class GananciasStatsTest {
         val day = first.firstDay!!
         assertEquals("Tu meta $8.00 · tu mínimo $6.00", day.limits); assertEquals("Por km, neto. Valores iniciales", day.limitsDetail)
         assertEquals("Manejar te cuesta $2.84 por km", day.cost); assertEquals("Costo típico de un sedán", day.costDetail)
-        assertEquals(ReglaBand.Rated(ReglaPosition.ABOVE, day.example.let { (it.band as ReglaBand.Rated).rate }), day.example.band)
+        assertEquals(ReglaBand.Rated(ReglaPosition.ABOVE, day.example.let { (it.band as ReglaBand.Rated).rate }, over = java.math.BigDecimal("8.0")), day.example.band)
         assertEquals("$9.49", day.example.rateText); assertEquals("neto", day.example.basisWord); assertEquals(ReglaUnit.KM, day.example.unit)
         val f = fixture
         val chosen = GananciasStats.of(f.today("L2"), f.readiness("L2"), Settings.DEFAULT.copy(threshold = PlatformThreshold(11.0, 300.0, 9.0, 225.0),
