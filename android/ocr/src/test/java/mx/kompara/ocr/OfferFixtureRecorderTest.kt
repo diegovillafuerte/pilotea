@@ -100,6 +100,21 @@ class OfferFixtureRecorderTest {
         assertFalse("The oldest two make room", "ocr_1.json" in names || "ocr_2.json" in names)
     }
 
+    // TD-V4-34: the lane lists the directory once when it starts; a recorded frame then deletes only the oldest
+    // file it knows of, so a file the recorder never listed shows that no frame listed the directory again.
+    @Test fun `a recorded frame keeps the cap without listing the directory`() {
+        val dir = Files.createTempDirectory("fixtures").toFile()
+        val fixtures = java.io.File(dir, "ocr-fixtures").apply { mkdirs() }
+        (1..OfferFramePipeline.MAX_FIXTURE_FILES).forEach { java.io.File(fixtures, "ocr_${100 + it}.json").writeText("{}") }
+        OfferFramePipeline.pruneFixtures(dir)
+        java.io.File(fixtures, "ocr_1.json").writeText("{}")
+        run(true, listOf(fixture()), dir)
+        val names = fixtures.listFiles().orEmpty().map { it.name }.toSet()
+        assertTrue("Unlisted, so never counted", "ocr_1.json" in names)
+        assertFalse("The oldest listed file makes room", "ocr_101.json" in names)
+        assertTrue(names.containsAll(listOf("ocr_102.json", "ocr_1000000.json")))
+    }
+
     @Test fun `nothing is written when the debug flag is off`() {
         val dir = run(false, listOf(fixture(), fixture()))
         assertTrue(java.io.File(dir, "ocr-fixtures").listFiles().isNullOrEmpty())
