@@ -160,6 +160,7 @@ class OfferFramePipelineDiagnosticsTest {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) = Unit
         }, java.time.Clock.systemUTC()).apply {
+            disclosure(true)
             bound()
             supportedApps(setOf(DidiOcrParser.DIDI_PACKAGE))
         }

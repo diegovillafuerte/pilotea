@@ -19,6 +19,7 @@ import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.sync.auth.AuthRepository
 import mx.kompara.sync.auth.SessionState
 import mx.kompara.sync.privacy.UploadPrivacy
+import mx.kompara.ui.notifications.SummaryDelivery
 import java.io.File
 import javax.inject.Inject
 
@@ -27,9 +28,10 @@ class LocalHistoryEraser @Inject constructor(
     private val settings: SettingsRepository,
     private val reader: ReaderReadinessRepository,
     private val uploads: UploadPrivacy,
+    private val summaries: SummaryDelivery,
     @ApplicationContext private val context: Context,
 ) {
-    suspend fun erase() {
+    suspend fun erase() = summaries.erase {
         uploads.revoke(deleting = true)
         reader.forgetHistory()
         localData.eraseHistory()

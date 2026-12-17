@@ -39,12 +39,15 @@ class ReaderReadinessMonitor @Inject constructor(
     private val readiness: ReaderReadinessRepository,
     private val specs: ActiveSpecProvider,
     private val presentations: OfferPresentationDao,
+    private val settings: mx.kompara.data.settings.SettingsRepository,
 ) {
     private var job: Job? = null
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun start(scope: CoroutineScope) {
         if (job != null) return
         specs.specs.onEach { readiness.supportedApps(ReaderSupportAdapter.supported(it)) }.launchIn(scope)
+        // S1: the reader stays closed until the stored answer to the disclosure loads, and reads only after "Acepto".
+        settings.settings.map { it.readerDisclosureAccepted }.distinctUntilChanged().onEach(readiness::disclosure).launchIn(scope)
         readiness.state.map { it.date }.distinctUntilChanged().flatMapLatest { date ->
             val zone = ZoneId.systemDefault()
             presentations.observeSuppressedCount(date.atStartOfDay(zone).toInstant().toEpochMilli(),

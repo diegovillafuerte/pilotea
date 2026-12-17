@@ -128,6 +128,14 @@ class SummaryDelivery @Inject constructor(
         }
         false
     }
+    /**
+     * S3: "Borrar datos del teléfono" takes the posted summaries away and erases [history] under the delivery lock, so no
+     * summary stays in the shade and none counted from the erased data is posted after it.
+     */
+    suspend fun erase(history: suspend () -> Unit) = mutex.withLock {
+        NoticeKind.entries.filter { it != NoticeKind.READER }.forEach(poster::cancelSummaries)
+        history()
+    }
     private fun enabled(kind: NoticeKind, prefs: Settings) = when (kind) {
         NoticeKind.DAY -> prefs.dailySummaryEnabled
         NoticeKind.WEEK -> prefs.shareWeeklyReminderEnabled

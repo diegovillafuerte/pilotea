@@ -73,7 +73,7 @@ class IncidentDeliveryTest {
         settings.setOnboardingCompleted(true)
         ShadowBuild.setManufacturer("samsung") // Not exempt from battery optimization: Robolectric's default.
         val reader = ReaderReadinessRepository(store, clock)
-        reader.supportedApps(setOf(ReaderReadinessReducer.UBER)); reader.bound(); reader.captureRunning(true)
+        reader.supportedApps(setOf(ReaderReadinessReducer.UBER)); reader.bound(); reader.captureRunning(true); reader.disclosure(true)
         reader.observeEnvironment(true, ReaderDeviceEnvironment.batteryRestricted(context))
         reader.readOffer(ReaderReadinessReducer.UBER, "offer", now, reader.captureToken())
         assertEquals(ReaderPhase.ATTENTION, reader.state.value.phase)

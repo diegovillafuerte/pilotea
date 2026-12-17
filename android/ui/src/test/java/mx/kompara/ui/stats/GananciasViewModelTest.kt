@@ -58,7 +58,7 @@ class GananciasViewModelTest {
             private var value = ReaderMemory()
             override fun load() = value
             override fun save(memory: ReaderMemory) { value = memory }
-        }, Clock.fixed(fixture.afternoon, zone))
+        }, Clock.fixed(fixture.afternoon, zone)).apply { disclosure(true) }
         val store = ViewModelStore()
         var id = 0
         suspend fun seed(offers: Boolean = true) {
@@ -121,6 +121,50 @@ class GananciasViewModelTest {
                 vm.resume()
                 assertEquals(HoyMode.DAY, vm.await { it.mode == HoyMode.DAY }.mode)
                 assertFalse(h.reader.state.value.paused)
+            } finally { job.cancel() }
+        }
+    }
+
+    /**
+     * S7: on a phone that reads by sharing the screen (below Android 11, or a measured silent-lane failure) "Ahora no" on
+     * that step leaves nothing to read with. Ganancias says the semáforo is off and offers to continue, as onboarding does.
+     */
+    @Test fun `with screen sharing needed and missing Ganancias says the semáforo is off and offers to continue`() = runBlocking {
+        Harness().use { h ->
+            h.seed(offers = false)
+            ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false); ScreenReaderState.setSilentLaneFailed(true)
+            h.reader.observeEnvironment(true, false); h.reader.bound()
+            val vm = h.vm()
+            val job = launch { vm.uiState.collect() }
+            try {
+                val off = vm.await { it.mode != HoyMode.LOADING }
+                assertEquals(HoyMode.OFF, off.mode)
+                assertEquals(GananciasStatus("Semáforo apagado", "falta otro permiso", StatusGlyph.OFF, false), off.status)
+                assertEquals("Este teléfono necesita otro permiso", off.off!!.headline)
+                assertEquals("Continuar", off.off!!.primary)
+                assertEquals(OffAction.CAPTURE, off.off!!.action)
+                // Sharing the screen starts: the first day's promise holds again.
+                ScreenReaderState.setRunning(true)
+                assertEquals("Semáforo preparado", vm.await { it.mode == HoyMode.FIRST_DAY }.status!!.title)
+            } finally { job.cancel(); ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneFailed(false) }
+        }
+    }
+
+    /** S1: Android kept the permission after "No acepto"; Ganancias says why nothing is read and opens the disclosure. */
+    @Test fun `after No acepto Ganancias says the semáforo is off and offers the disclosure`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            h.reader.observeEnvironment(true, false); h.reader.bound(); h.reader.captureRunning(true)
+            h.reader.disclosure(false)
+            val vm = h.vm()
+            val job = launch { vm.uiState.collect() }
+            try {
+                val off = vm.await { it.mode != HoyMode.LOADING }
+                assertEquals(HoyMode.OFF, off.mode)
+                assertEquals(GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, false), off.status)
+                assertEquals(ReaderOff("Activa el semáforo", "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo",
+                    OffAction.RECOVERY, secondary = false), off.off)
+                assertTrue("C-09: what the driver kept stays one tap away", off.earnings)
             } finally { job.cancel() }
         }
     }

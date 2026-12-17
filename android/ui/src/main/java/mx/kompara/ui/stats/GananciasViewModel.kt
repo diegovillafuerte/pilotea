@@ -1,5 +1,6 @@
 package mx.kompara.ui.stats
 
+import android.os.Build
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,9 +10,11 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import mx.kompara.data.accounting.PeriodWindow
 import mx.kompara.data.service.ReaderReadinessRepository
+import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.metrics.PeriodMoneyRepository
 import mx.kompara.ui.notifications.NotificationAsk
+import mx.kompara.ui.onboarding.OnboardingViewModel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -44,8 +47,13 @@ class GananciasViewModel @Inject constructor(
         }
     }
 
-    val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings) { result, readiness, prefs ->
-        result.fold({ GananciasStats.of(it, readiness, prefs) }, { GananciasUiState(HoyMode.ERROR) })
+    /** S7: onboarding's screen-sharing condition, so Ganancias never calls a phone with nothing to read with prepared. */
+    private val captureConsent = combine(ScreenReaderState.silentLaneFailed, ScreenReaderState.silentLaneActive, ScreenReaderState.running) {
+        failed, silent, running -> OnboardingViewModel.needsCaptureConsent(Build.VERSION.SDK_INT, failed, silent, running)
+    }
+
+    val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings, captureConsent) { result, readiness, prefs, capture ->
+        result.fold({ GananciasStats.of(it, readiness, prefs, capture) }, { GananciasUiState(HoyMode.ERROR) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GananciasUiState())
 
     private val weekData: Flow<WeekUiState> = combine(selectedPeriod.week, snapshots.state) { selected, today -> selected to today }

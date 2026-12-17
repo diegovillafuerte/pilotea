@@ -93,19 +93,19 @@ class PrivacyViewModelsTest {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) {}
         }, java.time.Clock.fixed(Instant.parse("2026-10-19T20:40:00Z"), ZoneId.of("America/Mexico_City")))
-        reader.observeEnvironment(true, false); reader.bound()
+        reader.observeEnvironment(true, false); reader.bound(); reader.disclosure(true)
         reader.supportedApps(setOf(ReaderReadinessReducer.UBER))
         billing = EntitlementRepository(FakeBillingClient(), SubscriptionBackend.NONE, object : EntitlementCache {
             override suspend fun read() = Entitlement.Free
             override suspend fun write(entitlement: Entitlement) {}
         }, BillingLogger.NOOP)
-        eraser = LocalHistoryEraser(db.localDataDao(), settings, reader, privacy, context)
+        eraser = LocalHistoryEraser(db.localDataDao(), settings, reader, privacy, delivery(), context)
     }
     @After fun after() = runBlocking {
         jobs.forEach { it.cancelAndJoin() }; store.clear(); vmJobs.forEach { it.join() }; scope.cancel()
         WorkManager.getInstance(context).cancelAllWork().result.get()
         androidx.work.testing.WorkManagerTestInitHelper.closeWorkDatabase()
-        db.close(); http.close(); Dispatchers.resetMain()
+        db.close(); http.close(); Dispatchers.resetMain(); DrivingActivity.unknown()
     }
     private fun <T> observe(vm: ViewModel, flow: StateFlow<T>) {
         store.put("vm${vmJobs.size}", vm); vmJobs += vm.viewModelScope.coroutineContext[Job]!!
@@ -158,6 +158,51 @@ class PrivacyViewModelsTest {
         }
         eraser.erase()
         assertTrue(recordings.none { it.exists() || it.parentFile!!.exists() })
+    }
+    private val zone = ZoneId.of("America/Mexico_City")
+    private val manager get() = context.getSystemService(android.app.NotificationManager::class.java)
+    private fun summaries() = manager.activeNotifications.filter { it.tag?.startsWith("kompara:") == true }
+    private fun delivery(clock: AppClock = AppClock { LocalDate.parse("2026-10-19").atTime(21, 12).atZone(zone).toInstant().toEpochMilli() }) =
+        mx.kompara.ui.notifications.SummaryDelivery(context, settings, mx.kompara.ui.notifications.NoticeChannels(context, settings),
+            mx.kompara.ui.notifications.NoticePoster(context), mx.kompara.ui.notifications.SummarySafety(db.offerDao(), db.tripDao()),
+            mx.kompara.metrics.PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()), CarCostRepository(db.carCostDao())), clock, zone)
+    /** A trip on Monday 12 Oct, so the summary of 12 – 18 oct has something to say on the 19th. */
+    private suspend fun lastWeek() {
+        mx.kompara.ui.notifications.allowNotices(context); DrivingActivity.foreground(null)
+        settings.setOnboardingCompleted(true)
+        val start = LocalDate.parse("2026-10-12").atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val offer = db.offerDao().insert(OfferEntity(seenAt = start, platform = "UBER", fareMxn = 148.0, distanceKm = 12.0, durationMin = 24.0, outcome = "ACCEPTED"))
+        db.tripDao().insert(TripEntity(offerId = offer, startedAt = start, endedAt = start + 1_440_000, platform = "UBER",
+            grossMxn = 148.0, distanceKm = 12.0, durationMin = 24.0, lifecycle = "FINISHED"))
+    }
+    /** S3: "Tu semana está lista" left in the shade shows last week's trips and dates; the phone's data includes it. */
+    @Test fun `local erase removes a weekly summary already posted`() = runBlocking {
+        lastWeek()
+        assertFalse(delivery().deliver(mx.kompara.ui.notifications.NoticeKind.WEEK))
+        assertEquals(1, summaries().size)
+        eraser.erase()
+        assertTrue(summaries().isEmpty())
+    }
+    /**
+     * S3: a Monday summary counted before the erase, still on its way to the shade, does not land after "Datos del teléfono
+     * borrados". The clock read just before posting holds the delivery there while the driver erases.
+     */
+    @Test fun `a weekly summary counted before the erase is not posted after it`() = runBlocking {
+        lastWeek()
+        val monday = LocalDate.parse("2026-10-19").atTime(21, 12).atZone(zone).toInstant().toEpochMilli()
+        val posting = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val delivery = delivery(AppClock { if (reads.incrementAndGet() == 2) { posting.countDown(); release.await() }; monday })
+        val eraser = LocalHistoryEraser(db.localDataDao(), settings, reader, privacy, delivery, context)
+        val delivering = async(Dispatchers.IO) { delivery.deliver(mx.kompara.ui.notifications.NoticeKind.WEEK) }
+        assertTrue(posting.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val erasing = async(Dispatchers.IO) { eraser.erase() }
+        // Unserialized, the erase finishes here, before the summary is posted.
+        withTimeoutOrNull(1_000) { erasing.await() }
+        release.countDown()
+        assertFalse(delivering.await()); erasing.await()
+        assertTrue(summaries().isEmpty())
     }
     @Test fun `local history transaction rolls back all rows when any delete fails`() = runBlocking {
         val id = seed()

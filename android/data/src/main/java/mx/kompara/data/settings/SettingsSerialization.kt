@@ -106,8 +106,11 @@ object SettingsSerialization {
         lookupString: (String) -> String? = { null },
         lookupInt: (String) -> Int? = { null },
     ): Settings {
+        val onboardingCompleted = lookupBoolean(KEY_ONBOARDING_COMPLETED) ?: Settings.DEFAULT_ONBOARDING_COMPLETED
         return Settings(
-            readerDisclosureAccepted = lookupBoolean("reader_disclosure_v3") ?: false,
+            // Every first run since 0.2.0 stores its answer. One finished before that (0.1.x) keeps reading after the
+            // update without a new question.
+            readerDisclosureAccepted = lookupBoolean("reader_disclosure_v3") ?: onboardingCompleted,
             readerAlertsEnabled = lookupBoolean("reader_alerts_enabled") ?: true,
             dailySummaryEnabled = lookupBoolean("daily_summary_enabled") ?: true,
             importReminderEnabled = lookupBoolean("import_reminder_enabled") ?: true,
@@ -116,8 +119,7 @@ object SettingsSerialization {
             threshold = decodeThreshold(lookupDouble),
             telemetryEnabled = lookupBoolean(KEY_TELEMETRY_ENABLED)
                 ?: Settings.DEFAULT_TELEMETRY_ENABLED,
-            onboardingCompleted = lookupBoolean(KEY_ONBOARDING_COMPLETED)
-                ?: Settings.DEFAULT_ONBOARDING_COMPLETED,
+            onboardingCompleted = onboardingCompleted,
             weeklyNetGoalMxn = lookupDouble(KEY_WEEKLY_NET_GOAL),
             shareAggregates = lookupBoolean(KEY_SHARE_AGGREGATES)
                 ?: Settings.DEFAULT_SHARE_AGGREGATES,

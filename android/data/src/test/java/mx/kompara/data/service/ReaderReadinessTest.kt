@@ -16,7 +16,9 @@ class ReaderReadinessTest {
     }
     private val clock = TestClock()
     private val store = Store()
-    private var repo = ReaderReadinessRepository(store, clock)
+    /** A driver who accepted the disclosure; the gate's own test builds its repository closed. */
+    private fun repository() = ReaderReadinessRepository(store, clock).apply { disclosure(true) }
+    private var repo = repository()
     private val uber = ReaderReadinessReducer.UBER
     private val didi = ReaderReadinessReducer.DIDI
     private fun bind() { repo.supportedApps(setOf(uber, didi)); repo.bound(); repo.captureRunning(true) }
@@ -40,6 +42,27 @@ class ReaderReadinessTest {
         assertEquals("a host it may not read is ignored", first, repo.state.value.lastUnreadAt)
         repo.forgetHistory()
         assertNull(repo.state.value.lastUnreadAt)
+    }
+
+    /**
+     * S1: the shared gate holds the driver's answer to the disclosure. Closed while the stored answer loads, open only on a
+     * yes; a no turns the reader off with no outage (nothing to warn about) and drops the frames already on their way.
+     */
+    @Test fun `nothing is read until a yes to the disclosure and a no drops the frames on their way`() {
+        val repo = ReaderReadinessRepository(store, clock)
+        repo.observeEnvironment(true, false); repo.supportedApps(setOf(uber)); repo.bound(); repo.captureRunning(true)
+        assertFalse(repo.canRead(uber))
+        assertFalse(repo.state.value.canRead)
+        repo.disclosure(true)
+        assertTrue(repo.canRead(uber))
+        val inFlight = repo.captureToken()
+        repo.disclosure(false)
+        assertFalse(repo.canRead(uber))
+        assertEquals(ReaderPhase.OFF, repo.state.value.phase)
+        assertNull(repo.state.value.incident)
+        repo.disclosure(true)
+        assertTrue(repo.canRead(uber))
+        assertFalse(repo.canRead(uber, inFlight))
     }
 
     @Test fun `grant without binding and binding without proof are prepared`() {
@@ -81,7 +104,7 @@ class ReaderReadinessTest {
     @Test fun `rebind and process restart require new offer even on same date`() {
         bind(); read(); repo.bound()
         assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)
-        repo = ReaderReadinessRepository(store, clock); bind()
+        repo = repository(); bind()
         assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)
         assertNotNull(repo.state.value.apps[uber]?.lastReadAt)
         read(); assertEquals(ReaderPhase.WORKING, repo.state.value.phase)
@@ -162,7 +185,7 @@ class ReaderReadinessTest {
         val original = repo.state.value.incident!!
         repo.markNotified(original)
         clock.time = clock.time.plusSeconds(43000)
-        repo = ReaderReadinessRepository(store, clock)
+        repo = repository()
         repo.observeEnvironment(false, true)
         assertEquals(original.copy(notified = true), repo.state.value.incident)
         repo.bound(); assertNull(repo.state.value.incident)
@@ -181,7 +204,7 @@ class ReaderReadinessTest {
         assertEquals(LocalDate.parse("2026-10-20"), store.memory.pauseUntil)
         assertEquals(ReaderPhase.PAUSED, repo.state.value.phase)
         assertFalse(repo.canRead(uber, token))
-        repo = ReaderReadinessRepository(store, clock); bind()
+        repo = repository(); bind()
         assertFalse(repo.canRead())
         clock.time = Instant.parse("2026-10-20T05:59:59Z"); repo.refresh(); assertTrue(repo.state.value.paused)
         clock.time = clock.time.plusSeconds(1); repo.refresh(); assertFalse(repo.state.value.paused)
@@ -200,7 +223,7 @@ class ReaderReadinessTest {
         bind(); repo.suppressionCount(repo.state.value.date, -1)
         assertEquals(0, repo.state.value.noRoomCount)
         repo.suppressionCount(repo.state.value.date, 2)
-        repo = ReaderReadinessRepository(store, clock); assertEquals(2, repo.state.value.noRoomCount)
+        repo = repository(); assertEquals(2, repo.state.value.noRoomCount)
         repo.pauseUntilTomorrow(); assertEquals(0, repo.state.value.noRoomCount)
         repo.resume(); assertEquals(2, repo.state.value.noRoomCount)
         clock.time = clock.time.plusSeconds(86400); repo.refresh(); assertEquals(0, repo.state.value.noRoomCount)

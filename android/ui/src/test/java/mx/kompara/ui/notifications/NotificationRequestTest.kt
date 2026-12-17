@@ -94,7 +94,7 @@ class NotificationRequestTest {
         val app = compose.activity.application
         val notifications = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
         notifications.setNotificationsEnabled(false)
-        val vm = mx.kompara.ui.screens.LectorViewModel(reader, mx.kompara.ui.stats.WeekClock(java.time.ZoneId.of("America/Mexico_City")))
+        val vm = mx.kompara.ui.screens.LectorViewModel(reader, mx.kompara.ui.stats.WeekClock(java.time.ZoneId.of("America/Mexico_City")), settings)
         compose.setContent { mx.kompara.ui.theme.KomparaTheme { mx.kompara.ui.screens.LectorScreen({}, {}, {}, {}, viewModel = vm) } }
         compose.onNodeWithText("Recibe un aviso si dejamos de leer tus ofertas y cuando tu semana esté lista.").assertExists()
         compose.onNodeWithText("Activar avisos").performScrollTo().performClick()
@@ -105,6 +105,47 @@ class NotificationRequestTest {
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         compose.waitForIdle()
+        compose.onNodeWithText("Activar avisos").assertDoesNotExist()
+    }
+
+    /**
+     * S6: Android lets the driver block one category and keep the rest. With "Se apagó el semáforo"'s category blocked the
+     * notice cannot arrive, so the row shows and opens that category's settings; on return with it allowed, the row leaves.
+     */
+    @Test fun `with the reader's category blocked the Semáforo screen opens that category`() {
+        val app = compose.activity.application
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        manager.createNotificationChannel(android.app.NotificationChannel(NoticeChannels.READER, "Estado del lector",
+            android.app.NotificationManager.IMPORTANCE_NONE))
+        manager.createNotificationChannel(android.app.NotificationChannel(NoticeChannels.SUMMARIES, "Resúmenes",
+            android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val vm = mx.kompara.ui.screens.LectorViewModel(reader, mx.kompara.ui.stats.WeekClock(java.time.ZoneId.of("America/Mexico_City")), settings)
+        compose.setContent { mx.kompara.ui.theme.KomparaTheme { mx.kompara.ui.screens.LectorScreen({}, {}, {}, {}, viewModel = vm) } }
+        compose.onNodeWithText("Activar avisos").performScrollTo().performClick()
+        val opened = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, opened.action)
+        assertEquals(app.packageName, opened.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE))
+        assertEquals(NoticeChannels.READER, opened.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+        // The driver allows it in Android's settings (Robolectric hands back the stored channel).
+        manager.getNotificationChannel(NoticeChannels.READER).importance = android.app.NotificationManager.IMPORTANCE_HIGH
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.onNodeWithText("Activar avisos").assertDoesNotExist()
+    }
+
+    /**
+     * S6: 0.2.x's Avisos row could store a "no" to the outage notice; the launch set has no such row, and Android's switches
+     * are all on. The Semáforo screen offers the same row, and its tap turns the stored choice back on.
+     */
+    @Test fun `a stored no to the outage notice is turned back on from the Semáforo screen`() = runBlocking {
+        settings.setReaderAlertsEnabled(false)
+        val vm = mx.kompara.ui.screens.LectorViewModel(reader, mx.kompara.ui.stats.WeekClock(java.time.ZoneId.of("America/Mexico_City")), settings)
+        compose.setContent { mx.kompara.ui.theme.KomparaTheme { mx.kompara.ui.screens.LectorScreen({}, {}, {}, {}, viewModel = vm) } }
+        compose.onNodeWithText("Activar avisos").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertNull("Android's settings are not where this choice lives", shadowOf(compose.activity).nextStartedActivity)
+        assertTrue(settings.settings.first().readerAlertsEnabled)
         compose.onNodeWithText("Activar avisos").assertDoesNotExist()
     }
 

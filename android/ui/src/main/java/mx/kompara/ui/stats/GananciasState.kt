@@ -23,8 +23,11 @@ enum class HoyMode { LOADING, ERROR, OFF, FIRST_DAY, DAY }
 /** The one status line at the top of the tab; it opens the Semáforo screen unless the tab already shows the cause. */
 data class GananciasStatus(val title: String, val detail: String?, val glyph: StatusGlyph, val opens: Boolean)
 
-/** What L3's primary button does: open the permission flow, open the Semáforo screen, or turn a stopped reader back on. */
-enum class OffAction { RECOVERY, SEMAFORO, RESUME }
+/**
+ * What L3's primary button does: open the permission flow, open the Semáforo screen, turn a stopped reader back on, or
+ * ask Android to share the screen (S7).
+ */
+enum class OffAction { RECOVERY, SEMAFORO, RESUME, CAPTURE }
 
 /**
  * L3: the cause and its primary button. A reader the driver stopped has no secondary (Android did not
@@ -60,13 +63,20 @@ data class GananciasUiState(
 object GananciasStats {
     const val SECONDARY = "Que no se vuelva a apagar"
 
-    fun of(snapshot: TodayMoneySnapshot, reader: ReaderReadiness, settings: Settings): GananciasUiState {
+    /**
+     * [needsCaptureConsent]: this phone reads only while it shares the screen (onboarding's condition), and it does not.
+     */
+    fun of(snapshot: TodayMoneySnapshot, reader: ReaderReadiness, settings: Settings, needsCaptureConsent: Boolean = false): GananciasUiState {
         if (reader.permission == null) return GananciasUiState()
         val money = snapshot.today.money
         val date = money.window.start
         val zone = money.window.zone
         val hasHistory = snapshot.hasHistory || reader.apps.values.any { it.lastReadAt != null }
-        val status = when (reader.phase) {
+        // S7: "Ahora no" on the screen-sharing step leaves nothing to read with; the semáforo is off, not prepared.
+        val capture = needsCaptureConsent && reader.permission == true && !reader.paused
+        val status = if (capture && reader.phase != ReaderPhase.OFF) {
+            GananciasStatus("Semáforo apagado", "falta otro permiso", StatusGlyph.OFF, opens = false)
+        } else when (reader.phase) {
             ReaderPhase.OFF -> GananciasStatus("Semáforo apagado", reader.incident?.let { Formatters.formatSince(it.firstSeenAt, date, zone) }
                 ?: "falta el permiso".takeIf { reader.permission == false }, StatusGlyph.OFF, opens = false)
             ReaderPhase.WORKING -> GananciasStatus("Semáforo funcionando", null, StatusGlyph.HEALTHY, true)
@@ -81,13 +91,19 @@ object GananciasStats {
             DayLine("${Formatters.formatDatedRelativeLabel(date.minusDays(1), date)}, ganaste ", Formatters.formatMxnWhole(value),
                 "." + missingFaresSuffix(snapshot.yesterday.unreadFares), date.minusDays(1))
         }
-        if (reader.phase == ReaderPhase.OFF || reader.paused) {
+        if (reader.phase == ReaderPhase.OFF || reader.paused || capture) {
             val off = when {
                 reader.paused -> ReaderOff(STOPPED_TITLE, STOPPED_LINE, "Encender el semáforo", OffAction.RESUME)
+                // S1: after "No acepto" nothing is read; the way back is the disclosure itself.
+                reader.disclosureAccepted == false -> ReaderOff("Activa el semáforo",
+                    "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo", OffAction.RECOVERY, secondary = false)
                 reader.permission == false && !hasHistory -> ReaderOff("Activa el semáforo",
                     "Sin el permiso de Accesibilidad, Kompara no ve tus ofertas.", "Activar el semáforo", OffAction.RECOVERY, secondary = false)
                 reader.permission == false -> ReaderOff("Falta el permiso de Accesibilidad",
                     "Android a veces lo apaga, por ejemplo al ahorrar batería. Sin él, Kompara no ve tus ofertas.", "Volver a dar el permiso", OffAction.RECOVERY)
+                // Onboarding's screen-sharing page, word for word; its button asks Android at once.
+                capture -> ReaderOff("Este teléfono necesita otro permiso", "Android te pedirá compartir la pantalla para leer tus ofertas. " +
+                    "Kompara toma tarifa, distancia y tiempo; no guarda imágenes ni toca botones.", "Continuar", OffAction.CAPTURE, secondary = false)
                 else -> ReaderOff("Dejamos de leer tus ofertas",
                     "Revisa el estado del semáforo para volver a leer tus ofertas.", "Revisar el semáforo", OffAction.SEMAFORO)
             }

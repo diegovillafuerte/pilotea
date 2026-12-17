@@ -34,6 +34,16 @@ class SemaforoStateTest {
         assertEquals("Última lectura ayer 20:10", state(yesterday).apps[0].detail)
         assertEquals("Tu primera oferta de hoy lo confirma", state(yesterday).detail)
     }
+    /** S1: after "No acepto" the reader is off with Android's permission granted; its button opens the disclosure again. */
+    @Test fun `after No acepto the semáforo is off and its button opens the disclosure`() {
+        val refused = state(f.readiness("off").copy(permission = true, incident = null, disclosureAccepted = false), capture = true)
+        assertEquals("Semáforo apagado", refused.title)
+        assertEquals("Falta aceptar lo que hace Kompara", refused.detail)
+        assertNull(refused.consequence)
+        assertEquals(SemaforoAction.DISCLOSURE, refused.primary)
+        assertEquals("Activar el semáforo", refused.primaryLabel)
+        assertEquals(listOf("Sin lectura de ofertas", "Sin lectura de ofertas", "Aún no disponible"), refused.apps.map { it.detail })
+    }
     @Test fun `a stored pause is a stopped reader with one button that turns it back on and no mañana`() {
         // A pause can only come from the screen-capture fallback's own stop (below Android 11).
         val stopped = state(f.readiness("stopped"))

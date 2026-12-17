@@ -65,6 +65,16 @@ class ReaderReadinessRepository(
         }
         publish(withIncident(cause))
     }
+    /**
+     * S1: the stored answer to the screen-reading disclosure, or a "No acepto" just given. Until the stored answer loads
+     * nothing is read; a no closes the reader even with Android's permission granted and drops the frames already on
+     * their way.
+     */
+    @Synchronized fun disclosure(accepted: Boolean) {
+        if (signals.disclosure == true && !accepted) generation++
+        signals = signals.copy(disclosure = accepted)
+        publish()
+    }
     @Synchronized fun bound() {
         generation++
         signals = signals.copy(permission = true, binding = UUID.randomUUID().toString(),

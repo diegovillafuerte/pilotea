@@ -369,6 +369,30 @@ class SettingsSerializationTest {
         assertFalse(off.shareWeeklyReminderEnabled)
     }
 
+    /**
+     * S1: the reader reads only after the disclosure's "Acepto". A first run finished before its answer was stored
+     * (0.1.x) was a yes; a stored answer wins; a first run not yet finished is no.
+     */
+    @Test
+    fun `a first run finished before the disclosure answer was stored counts as accepted`() {
+        fun decode(completed: Boolean?, answer: Boolean?) = SettingsSerialization.decode(
+            enabledNames = null,
+            lookupDouble = { null },
+            lookupBoolean = { key ->
+                when (key) {
+                    SettingsSerialization.KEY_ONBOARDING_COMPLETED -> completed
+                    "reader_disclosure_v3" -> answer
+                    else -> null
+                }
+            },
+        ).readerDisclosureAccepted
+        assertTrue(decode(completed = true, answer = null))
+        assertFalse(decode(completed = true, answer = false))
+        assertTrue(decode(completed = true, answer = true))
+        assertFalse(decode(completed = null, answer = null))
+        assertTrue(decode(completed = null, answer = true))
+    }
+
     @Test
     fun `share watermark and count default empty and round-trip (B-055)`() {
         val fresh = SettingsSerialization.decode(

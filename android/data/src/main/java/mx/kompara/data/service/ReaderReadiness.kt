@@ -26,6 +26,8 @@ data class ReaderSignals(
     val captureRunning: Boolean? = null,
     val batteryRestricted: Boolean = false,
     val supportedApps: Set<String> = emptySet(),
+    /** The driver's answer to the screen-reading disclosure; null until the stored answer loads. Only a yes reads. */
+    val disclosure: Boolean? = null,
 )
 data class AppReadiness(val supported: Boolean, val lastReadAt: Long?, val verifiedToday: Boolean)
 data class ReaderReadiness(
@@ -40,9 +42,11 @@ data class ReaderReadiness(
     val noRoomCount: Int,
     /** C-08: see [ReaderMemory.lastUnread]. */
     val lastUnreadAt: Long? = null,
+    /** See [ReaderSignals.disclosure]: false is "No acepto". */
+    val disclosureAccepted: Boolean?,
 ) {
     val paused get() = phase == ReaderPhase.PAUSED
-    val canRead get() = !paused && permission == true && bound
+    val canRead get() = !paused && permission == true && bound && disclosureAccepted == true
     val canShowStoppedTab get() = canRead && incident?.cause == ReaderIncidentCause.CAPTURE_STOPPED
     val alertIncident get() = incident?.takeUnless { paused }
 }
@@ -69,13 +73,14 @@ object ReaderReadinessReducer {
         val phase = when {
             paused -> ReaderPhase.PAUSED
             signals.permission == false || signals.disconnected ||
-                memory.incident != null -> ReaderPhase.OFF
+                memory.incident != null || signals.disclosure == false -> ReaderPhase.OFF
             working && signals.batteryRestricted -> ReaderPhase.ATTENTION
             working -> ReaderPhase.WORKING
             else -> ReaderPhase.PREPARED
         }
         return ReaderReadiness(phase, signals.permission, signals.binding != null,
             signals.captureRunning == true, signals.batteryRestricted, appStates, memory.incident,
-            date, if (!paused && memory.suppressionDate == date) memory.suppressionCount.coerceAtLeast(0) else 0, memory.lastUnread)
+            date, if (!paused && memory.suppressionDate == date) memory.suppressionCount.coerceAtLeast(0) else 0, memory.lastUnread,
+            signals.disclosure)
     }
 }
