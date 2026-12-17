@@ -83,6 +83,16 @@ export const otpCodes = pgTable(
   ],
 );
 
+// ─── otp_send_counts ───────────────────────────────────────────
+// Sign-in codes sent per clock hour, across every phone: the global bound on
+// paid WhatsApp sends (OTP_GLOBAL_MAX_PER_HOUR) on top of the per-phone limit.
+// Holds no phone number, so account deletion leaves it alone and it keeps
+// counting what was sent.
+export const otpSendCounts = pgTable("otp_send_counts", {
+  hour: timestamp("hour", { withTimezone: true }).primaryKey(),
+  sends: integer("sends").notNull(),
+});
+
 // ─── sessions ──────────────────────────────────────────────────
 // Server-side session records. Only the SHA-256 hash of the token is stored.
 export const sessions = pgTable(

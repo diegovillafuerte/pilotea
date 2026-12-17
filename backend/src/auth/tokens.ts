@@ -24,6 +24,15 @@ export const OTP_RATE_LIMIT_WINDOW_MINUTES = 15;
 export const OTP_MAX_ATTEMPTS = 5;
 
 /**
+ * Max codes sent per clock hour across every phone: a ceiling on paid WhatsApp sends however many
+ * numbers the requests name. Past it, requests answer as usual and send nothing until the next hour.
+ */
+export const OTP_GLOBAL_MAX_PER_HOUR = 100;
+
+/** Sign-in codes older than this are deleted (they serve only the 15-minute per-phone count). */
+export const OTP_RETENTION_HOURS = 24;
+
+/**
  * SHA-256 hex digest. Used for both OTP codes and session tokens so the same
  * fixed-length (64-char) column type holds either.
  */

@@ -10,7 +10,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createApp } from "../app.js";
-import { devices, drivers, otpCodes } from "../db/schema.js";
+import { devices, drivers, otpCodes, otpSendCounts, sessions } from "../db/schema.js";
+import { OTP_GLOBAL_MAX_PER_HOUR, OTP_MAX_ATTEMPTS } from "../auth/tokens.js";
 import type { MessageSender } from "../auth/message-sender.js";
 import { AnthropicVisionClient } from "../imports/claude.js";
 import { MemoryStorage } from "../imports/storage.js";
@@ -168,6 +169,132 @@ describe("POST /v1/auth/otp/verify", () => {
 
     const [driver] = await db.select().from(drivers).where(sql`id = ${driverId}`);
     expect(driver!.anonymousDeviceId).toBe(deviceId);
+  });
+});
+
+describe("one-time codes under concurrent requests", () => {
+  it("a burst of wrong guesses still spends the code's attempts", async () => {
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const code = sender.lastCodeFor(PHONE)!;
+    const wrong = code === "000000" ? "111111" : "000000";
+
+    const guesses = await Promise.all(
+      Array.from({ length: OTP_MAX_ATTEMPTS * 2 }, () =>
+        post("/v1/auth/otp/verify", { phone: PHONE, code: wrong }),
+      ),
+    );
+    expect(guesses.every((r) => r.status === 401)).toBe(true);
+
+    const res = await post("/v1/auth/otp/verify", { phone: PHONE, code });
+    expect(res.status).toBe(401);
+    expect(await db.select().from(sessions)).toHaveLength(0);
+  });
+
+  it("a code verified twice at once signs in once", async () => {
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const code = sender.lastCodeFor(PHONE)!;
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => post("/v1/auth/otp/verify", { phone: PHONE, code })),
+    );
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(await db.select().from(sessions)).toHaveLength(1);
+  });
+
+  it("an older code dies when a newer one is used", async () => {
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const older = sender.lastCodeFor(PHONE)!;
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const newer = sender.lastCodeFor(PHONE)!;
+
+    expect((await post("/v1/auth/otp/verify", { phone: PHONE, code: newer })).status).toBe(200);
+    expect((await post("/v1/auth/otp/verify", { phone: PHONE, code: older })).status).toBe(401);
+  });
+
+  it("a burst of requests for one phone sends no more than its limit", async () => {
+    await Promise.all(Array.from({ length: 10 }, () => post("/v1/auth/otp/request", { phone: PHONE })));
+    expect(sender.sent).toHaveLength(3);
+    expect(await db.select().from(otpCodes)).toHaveLength(3);
+  });
+});
+
+describe("global bound on sends", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("stops sending to any phone once the hour's sends reach the bound, still answering 200", async () => {
+    // This hour has room for exactly one more send.
+    await db.insert(otpSendCounts).values({
+      hour: sql`date_trunc('hour', now())`,
+      sends: OTP_GLOBAL_MAX_PER_HOUR - 1,
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect((await post("/v1/auth/otp/request", { phone: "+5215500000001" })).status).toBe(200);
+    const blocked = await post("/v1/auth/otp/request", { phone: "+5215500000002" });
+    expect(blocked.status).toBe(200);
+    expect(await json(blocked)).toEqual({ ok: true });
+
+    expect(sender.sent.map((s) => s.phone)).toEqual(["+5215500000001"]);
+    expect(await db.select().from(otpCodes)).toHaveLength(1);
+    expect(logged).toHaveBeenCalledOnce();
+    expect(String(logged.mock.calls[0]![0])).not.toContain("+5215500000002");
+  });
+
+  it("is not reset by deleting an account", async () => {
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const verify = await post("/v1/auth/otp/verify", { phone: PHONE, code: sender.lastCodeFor(PHONE)! });
+    const token = (await json(verify)).token as string;
+    await app.request("/v1/me", { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+
+    const [hour] = await db.select().from(otpSendCounts);
+    expect(hour!.sends).toBe(1);
+  });
+
+  it("drops sign-in codes more than a day old", async () => {
+    await db.insert(otpCodes).values({
+      phone: "+5215500000009",
+      codeHash: "d".repeat(64),
+      expiresAt: new Date(Date.now() - 2 * 86_400_000),
+      createdAt: new Date(Date.now() - 2 * 86_400_000),
+    });
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const phones = (await db.select().from(otpCodes)).map((r) => r.phone);
+    expect(phones).toEqual([PHONE]);
+  });
+});
+
+describe("device ids at sign-in", () => {
+  const DEVICE = "44444444-5555-4666-8777-888888888888";
+  const OTHER_PHONE = "+5215522223333";
+
+  async function signIn(phone: string, deviceId?: string) {
+    await post("/v1/auth/otp/request", { phone });
+    return post("/v1/auth/otp/verify", { phone, code: sender.lastCodeFor(phone)!, deviceId });
+  }
+
+  it("a returning account cannot take a device another account holds", async () => {
+    const owner = (await json(await signIn(PHONE, DEVICE))).driver.id as string;
+    await signIn(OTHER_PHONE); // an account of its own, no device
+    const res = await signIn(OTHER_PHONE, DEVICE);
+    expect(res.status).toBe(200);
+
+    const [device] = await db.select().from(devices).where(sql`device_id = ${DEVICE}`);
+    expect(device!.driverId).toBe(owner);
+    const [other] = await db.select().from(drivers).where(sql`phone = ${OTHER_PHONE}`);
+    expect(other!.anonymousDeviceId).toBeNull();
+  });
+
+  it("a new account on a device another account holds signs in without taking it", async () => {
+    const owner = (await json(await signIn(PHONE, DEVICE))).driver.id as string;
+    const res = await signIn(OTHER_PHONE, DEVICE);
+    expect(res.status).toBe(200);
+
+    const [device] = await db.select().from(devices).where(sql`device_id = ${DEVICE}`);
+    expect(device!.driverId).toBe(owner);
+    const [other] = await db.select().from(drivers).where(sql`phone = ${OTHER_PHONE}`);
+    expect(other!.anonymousDeviceId).toBeNull();
   });
 });
 
