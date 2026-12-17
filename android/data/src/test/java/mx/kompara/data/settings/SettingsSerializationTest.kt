@@ -370,12 +370,14 @@ class SettingsSerializationTest {
     }
 
     /**
-     * S1: the reader reads only after the disclosure's "Acepto". A first run finished before its answer was stored
-     * (0.1.x) was a yes; a stored answer wins; a first run not yet finished is no.
+     * S1: the reader reads only after the disclosure's "Acepto". A stored answer wins. A first run finished before its
+     * answer was stored (0.1.x) left only its funnel counters: it was a yes only when it accepted and never refused. 0.1.x
+     * let a driver accept, go back and pick "No acepto", then finish ("Continuar sin el lector"); that, a plain refusal,
+     * or no evidence at all asks again. A first run not yet finished is no.
      */
     @Test
-    fun `a first run finished before the disclosure answer was stored counts as accepted`() {
-        fun decode(completed: Boolean?, answer: Boolean?) = SettingsSerialization.decode(
+    fun `a 0_1_x first run counts as accepted only when it accepted and never refused`() {
+        fun decode(completed: Boolean?, answer: Boolean?, accepted: Int? = null, declined: Int? = null) = SettingsSerialization.decode(
             enabledNames = null,
             lookupDouble = { null },
             lookupBoolean = { key ->
@@ -385,11 +387,28 @@ class SettingsSerializationTest {
                     else -> null
                 }
             },
+            lookupInt = { key ->
+                when (key) {
+                    "onboarding_funnel_disclosure_accepted" -> accepted
+                    "onboarding_funnel_disclosure_declined" -> declined
+                    else -> null
+                }
+            },
         ).readerDisclosureAccepted
-        assertTrue(decode(completed = true, answer = null))
-        assertFalse(decode(completed = true, answer = false))
-        assertTrue(decode(completed = true, answer = true))
-        assertFalse(decode(completed = null, answer = null))
+        // 0.1.x: an ordinary yes keeps reading without a new question.
+        assertTrue(decode(completed = true, answer = null, accepted = 1))
+        assertTrue(decode(completed = true, answer = null, accepted = 2, declined = 0))
+        // 0.1.x: "No acepto", then finished: no.
+        assertFalse(decode(completed = true, answer = null, declined = 1))
+        // Accepted, went back, refused (or the other way round): asked again.
+        assertFalse(decode(completed = true, answer = null, accepted = 1, declined = 1))
+        // Finished with no evidence either way: asked again.
+        assertFalse(decode(completed = true, answer = null))
+        // A stored answer wins over any history.
+        assertFalse(decode(completed = true, answer = false, accepted = 1))
+        assertTrue(decode(completed = true, answer = true, declined = 3))
+        // A first run not finished.
+        assertFalse(decode(completed = null, answer = null, accepted = 1))
         assertTrue(decode(completed = null, answer = true))
     }
 
