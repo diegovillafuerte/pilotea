@@ -85,6 +85,7 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
     // Looked up when shown and on every return: the driver may install the app and come back.
     var rideApp by remember { mutableStateOf(HoyHostLinks.rideApp(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { rideApp = HoyHostLinks.rideApp(context) }
+    WeekChoiceReturns(viewModel::left, viewModel::returned)
     val askNotifications by viewModel.askNotifications.collectAsStateWithLifecycle()
     val notifications = rememberNotificationAsk(askNotifications, viewModel::notificationsAnswered)
     // C-09: "Ver mis ganancias" while the reader is off, kept until the cause changes.
@@ -106,11 +107,19 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
     if (weekSheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
 }
 
+/** TD-V4-36: Semana's chosen week is weighed against how long its screen was away ([GananciasViewModel.returned]). */
+@Composable
+internal fun WeekChoiceReturns(left: () -> Unit, returned: () -> Unit) {
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP, onEvent = left)
+    LifecycleEventEffect(Lifecycle.Event.ON_START, onEvent = returned)
+}
+
 /** A week opened from its notice: Semana alone, under the shell's back arrow. */
 @Composable
 fun WeekScreen(onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier, viewModel: GananciasViewModel = hiltViewModel()) {
     val week by viewModel.week.collectAsStateWithLifecycle()
     val sheet by viewModel.weekSheet.collectAsStateWithLifecycle()
+    WeekChoiceReturns(viewModel::left, viewModel::returned)
     Column(modifier.fillMaxSize()) {
         WeekBody(week, GananciasActions(day = onDay, previousWeek = { viewModel.step(-1) }, nextWeek = { viewModel.step(1) },
             weekCalculation = { viewModel.showWeekCalculation(true) }, retry = viewModel::retry))

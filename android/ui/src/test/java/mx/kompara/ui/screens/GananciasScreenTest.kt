@@ -62,6 +62,24 @@ class GananciasScreenTest {
     }
     private data class Case(val frame: String, val dark: Boolean, val font: Float, val width: Int)
 
+    /** TD-V4-36: the week screens tell their view model when they leave the screen and when they are back on it. */
+    @Test fun `the week's screens report leaving the screen and coming back`() {
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
+            override val lifecycle get() = registry
+        }
+        owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                WeekChoiceReturns({ calls += "left" }, { calls += "back" })
+            }
+        }
+        compose.runOnIdle { calls.clear(); owner.registry.currentState = androidx.lifecycle.Lifecycle.State.CREATED }
+        compose.runOnIdle { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        compose.runOnIdle { assertEquals(listOf("left", "back"), calls) }
+    }
+
     /**
      * C-11: Semana's ordinary bars carry the comparison, so they are drawn at least 3:1 against the page (the divider
      * colour was 1.24:1 by day, 1.34:1 at night); a day still to come stays a hairline. An offer not taken stays dimmer

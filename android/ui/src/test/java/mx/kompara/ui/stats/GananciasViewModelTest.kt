@@ -253,6 +253,47 @@ class GananciasViewModelTest {
         }
     }
 
+    /**
+     * TD-V4-36: a warm return used to keep an arrow's week, so Semana could open on a past week days later. Back in view,
+     * Ganancias keeps a week chosen today after a quick switch away (under 5 minutes); after a longer absence, or on a
+     * later day, it is on the week in progress again. The Monday notice's week follows the same rule.
+     */
+    @Test fun `a chosen week lasts a quick switch away but not a long absence or another day`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val minute = 60_000L
+            val past = LocalDate.parse("2026-10-12")
+            val vm = h.vm()
+            vm.awaitWeek()
+            vm.step(-1)
+            assertEquals(past, vm.awaitWeek { it.start == past }.start)
+            vm.left(); h.now += 4 * minute; vm.returned()
+            assertEquals("a quick switch keeps the choice", past, vm.awaitWeek { it.start == past }.start)
+            vm.left(); h.now += 5 * minute; vm.returned()
+            assertTrue("five minutes away opens the week in progress", vm.awaitWeek { it.start == h.fixture.date }.open)
+
+            // Chosen at 23:58, back at 00:01 the next day: three minutes away, but chosen on an earlier day.
+            h.now = h.fixture.at(h.fixture.date, "23:58").toEpochMilli(); h.snapshots.retry()
+            vm.step(-1)
+            assertEquals(past, vm.awaitWeek { it.start == past }.start)
+            vm.left(); h.now += 3 * minute; vm.returned(); h.snapshots.retry()
+            val tuesday = vm.awaitWeek { it.start == h.fixture.date && it.today == h.fixture.date.plusDays(1) }
+            assertTrue(tuesday.open)
+
+            // The notice's week, and a process restored from its saved state, follow the same rule.
+            h.now = h.fixture.afternoon.toEpochMilli(); h.snapshots.retry()
+            val handle = SavedStateHandle(mapOf(GananciasViewModel.ARG_WEEK_START to "2026-10-12"))
+            val notice = h.vm(handle)
+            assertEquals(past, notice.awaitWeek { it.start == past }.start)
+            notice.left(); h.now += minute; notice.returned()
+            assertEquals(past, notice.awaitWeek { it.start == past }.start)
+            notice.left(); h.now += 30 * minute
+            val restored = h.vm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
+            restored.returned()
+            assertTrue(restored.awaitWeek { it.start == h.fixture.date }.open)
+        }
+    }
+
     @Test fun `legacy imports cannot replace another app or draw false bars`() = runBlocking {
         Harness().use { h ->
             h.seed()
