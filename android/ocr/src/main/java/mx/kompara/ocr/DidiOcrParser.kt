@@ -75,16 +75,20 @@ class DidiOcrParser {
         if (Regex("""MX[N$]|\bUber\w*""", RegexOption.IGNORE_CASE)
                 .containsMatchIn(text)) return false
         // Any amount where a fare stands, agreed or withheld and above the legs or not: presence never
-        // depends on which reading of the price wins.
-        val fare = extractFare(blocks, firstLeg = null)
+        // depends on which reading of the price wins. A fare supplement's amount is a card's, never its fare.
+        val amount = extractFare(blocks, firstLeg = null) != null || blocks.any { b ->
+            fareSupplement.containsMatchIn(b.text) && fareRegex.findAll(b.text).any {
+                (it.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) > 0.0
+            }
+        }
         val legs = extractLegs(blocks)
         val action = Regex("""\bAceptar\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
         // The wallet is independent of an offer's price; retain C4 when the action/route identify it.
-        if (fare == null && !(action && (legs.size >= 2 || text.contains("DiDi", ignoreCase = true))) &&
+        if (!amount && !(action && (legs.size >= 2 || text.contains("DiDi", ignoreCase = true))) &&
             blocks.any { b -> fareRegex.findAll(b.text).any {
                 it.groupValues[1].replace(",", "").toDoubleOrNull() == 0.0
             } }) return false
-        return (fare != null && legs.isNotEmpty()) || (action && legs.size >= 2) ||
+        return (amount && legs.isNotEmpty()) || (action && legs.size >= 2) ||
             (action && text.contains("DiDi", ignoreCase = true))
     }
 
@@ -92,6 +96,16 @@ class DidiOcrParser {
     private data class FareHit(val value: Double?, val bounds: OcrBounds)
 
     private val rateContext = Regex("""/\s*km\b|\bkm\s+est\b|\best\.""", RegexOption.IGNORE_CASE)
+
+    /**
+     * A line under the headline naming an amount of its own (S25 captures): "$13.87 de tarifa base dinámica",
+     * "$30.46 de tarifa Más Rápido", "$21.00 adicionales".
+     */
+    private val fareSupplement = Regex("""tarifa base|de\s+tarifa|adicional""", RegexOption.IGNORE_CASE)
+
+    /** Never the fare or where it is drawn ([extractFare], [visibleFareBounds]): a fare supplement, a bonus, a "+" amount. */
+    private fun isSupplement(block: OcrBlock) = fareSupplement.containsMatchIn(block.text) ||
+        block.text.contains("bono", ignoreCase = true) || block.text.trimStart().startsWith("+")
 
     /** Currency and rate suffixes can be separate OCR boxes; inspect the visual row as Uber does. */
     private fun isRate(block: OcrBlock, blocks: List<OcrBlock>): Boolean {
@@ -125,8 +139,7 @@ class DidiOcrParser {
         val above = firstLeg?.top ?: button?.bounds?.top
         val column = listOfNotNull(firstLeg, button?.bounds)
         val headline = paymentBlocks
-            .filterNot { acceptRegex.containsMatchIn(it.text) || it.text.contains("tarifa base", ignoreCase = true) ||
-                it.text.contains("bono", ignoreCase = true) || it.text.trimStart().startsWith("+") }
+            .filterNot { acceptRegex.containsMatchIn(it.text) || isSupplement(it) }
             .filter { above == null || it.bounds.bottom <= above }
             .filter { b -> column.isEmpty() || column.any { it.left < b.bounds.right && b.bounds.left < it.right } }
             .mapNotNull { b -> fareRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) } }
@@ -145,9 +158,7 @@ class DidiOcrParser {
      */
     private fun visibleFareBounds(blocks: List<OcrBlock>, firstLegTop: Int?): OfferContentBounds? {
         if (firstLegTop == null) return null
-        return blocks.filterNot { isRate(it, blocks) || acceptRegex.containsMatchIn(it.text) ||
-                it.text.contains("tarifa base", ignoreCase = true) || it.text.contains("bono", ignoreCase = true) ||
-                it.text.trimStart().startsWith("+") }
+        return blocks.filterNot { isRate(it, blocks) || acceptRegex.containsMatchIn(it.text) || isSupplement(it) }
             .filter { it.bounds.bottom <= firstLegTop && fareRegex.containsMatchIn(it.text) }
             .maxByOrNull { it.bounds.bottom - it.bounds.top }
             ?.bounds?.let { OfferContentBounds(it.left, it.top, it.right, it.bottom) }
