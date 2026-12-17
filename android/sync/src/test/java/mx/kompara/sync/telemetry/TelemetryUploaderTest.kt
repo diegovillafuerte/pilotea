@@ -152,6 +152,45 @@ class TelemetryUploaderTest {
         assertTrue(counters.rows.isEmpty())
     }
 
+    // B-13: the backend adds every body under host, version, spec and day; a variant row sent beside its _total row would
+    // count the same attempts twice. Only the _total row leaves the phone, and the variant row goes with its upload.
+    @Test
+    fun `a variant row is never uploaded beside its total`() = runTest {
+        val counters = FakeCounterDao().apply {
+            put(uberCounter())
+            put(uberCounter(attempts = 4, successes = 4, failures = 0).copy(variant = "surge"))
+        }
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, bodies), { true }, json)
+
+        val outcome = uploader.flush()
+
+        assertEquals(listOf("\"attempts\":10"), bodies.map { Regex("\"attempts\":\\d+").find(it)!!.value })
+        assertEquals(1, outcome.countersUploaded)
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // B-13: counts that arrive while an upload is in flight are sent on the next run, once, never with the acknowledged ones.
+    @Test
+    fun `counts added during an upload are sent once on the next run`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        var arriving = true
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (arriving) { counters.rows[0] = uberCounter(attempts = 11, successes = 8); arriving = false }
+            ok()
+        }, bodies), { true }, json)
+
+        uploader.flush()
+        uploader.flush()
+
+        assertEquals(2, bodies.size)
+        assertTrue(bodies[0], bodies[0].contains("\"attempts\":10"))
+        assertTrue(bodies[1], bodies[1].contains("\"attempts\":1,") && bodies[1].contains("\"successes\":1,") &&
+            bodies[1].contains("\"failures\":0"))
+        assertTrue(counters.rows.isEmpty())
+    }
+
     @Test
     fun `transient failure leaves the queue intact and reports failed`() = runTest {
         val counters = FakeCounterDao().apply { put(uberCounter()) }
@@ -265,16 +304,25 @@ private class FakeCounterDao : TelemetryCounterDao {
     override suspend fun all(): List<TelemetryCounterEntity> = rows.toList()
     override suspend fun count(): Int = rows.size
 
-    override suspend fun deleteIfUnchanged(
+    override suspend fun subtractAcked(
         hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String,
         dayUtc: String, attempts: Long, successes: Long, failures: Long,
-    ): Int {
-        val removed = rows.removeAll {
+    ) {
+        val i = rows.indexOfFirst {
             it.hostPackage == hostPackage && it.hostVersionCode == hostVersionCode &&
-                it.specVersion == specVersion && it.variant == variant && it.dayUtc == dayUtc &&
-                it.attempts == attempts && it.successes == successes && it.failures == failures
+                it.specVersion == specVersion && it.variant == variant && it.dayUtc == dayUtc
         }
-        return if (removed) 1 else 0
+        if (i >= 0) rows[i] = rows[i].let {
+            it.copy(attempts = maxOf(it.attempts - attempts, 0), successes = maxOf(it.successes - successes, 0),
+                failures = maxOf(it.failures - failures, 0))
+        }
+    }
+
+    override suspend fun deleteIfEmpty(hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String, dayUtc: String) {
+        rows.removeAll {
+            it.hostPackage == hostPackage && it.hostVersionCode == hostVersionCode && it.specVersion == specVersion &&
+                it.variant == variant && it.dayUtc == dayUtc && it.attempts == 0L && it.successes == 0L && it.failures == 0L
+        }
     }
 }
 

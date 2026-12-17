@@ -244,22 +244,11 @@ private class FakeCounterDao : TelemetryCounterDao {
     override suspend fun all(): List<TelemetryCounterEntity> = rows.values.toList()
     override suspend fun count(): Int = rows.size
 
-    override suspend fun deleteIfUnchanged(
-        hostPackage: String,
-        hostVersionCode: Long,
-        specVersion: Int,
-        variant: String,
-        dayUtc: String,
-        attempts: Long,
-        successes: Long,
-        failures: Long,
-    ): Int {
-        val key = Key(hostPackage, hostVersionCode, specVersion, variant, dayUtc)
-        val row = rows[key] ?: return 0
-        if (row.attempts == attempts && row.successes == successes && row.failures == failures) {
-            rows.remove(key)
-            return 1
-        }
-        return 0
-    }
+    override suspend fun subtractAcked(
+        hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String,
+        dayUtc: String, attempts: Long, successes: Long, failures: Long,
+    ) = error("unused")
+
+    override suspend fun deleteIfEmpty(hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String, dayUtc: String) =
+        error("unused")
 }

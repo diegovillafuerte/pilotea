@@ -90,24 +90,23 @@ interface TelemetryCounterDao {
     suspend fun count(): Int
 
     /**
-     * Delete a specific counter only if its values are unchanged since it was
-     * uploaded — guards against dropping increments that arrived during the
-     * in-flight upload. Returns the number of rows deleted (0 if it changed).
+     * Take an acknowledged upload's counts off its row (B-13). Counts that arrived during the upload stay, to be sent
+     * once on the next run. Never below zero: "Borrar datos del teléfono" can empty the table during an upload.
      */
     @Query(
         """
-        DELETE FROM telemetry_counters
+        UPDATE telemetry_counters
+        SET attempts = MAX(attempts - :attempts, 0),
+            successes = MAX(successes - :successes, 0),
+            failures = MAX(failures - :failures, 0)
         WHERE hostPackage = :hostPackage
           AND hostVersionCode = :hostVersionCode
           AND specVersion = :specVersion
           AND variant = :variant
           AND dayUtc = :dayUtc
-          AND attempts = :attempts
-          AND successes = :successes
-          AND failures = :failures
         """,
     )
-    suspend fun deleteIfUnchanged(
+    suspend fun subtractAcked(
         hostPackage: String,
         hostVersionCode: Long,
         specVersion: Int,
@@ -116,13 +115,35 @@ interface TelemetryCounterDao {
         attempts: Long,
         successes: Long,
         failures: Long,
-    ): Int
+    )
 
-    /** Delete a batch on ack, each row only if unchanged since upload. */
+    /** Delete a counter with nothing left to send. */
+    @Query(
+        """
+        DELETE FROM telemetry_counters
+        WHERE hostPackage = :hostPackage
+          AND hostVersionCode = :hostVersionCode
+          AND specVersion = :specVersion
+          AND variant = :variant
+          AND dayUtc = :dayUtc
+          AND attempts = 0
+          AND successes = 0
+          AND failures = 0
+        """,
+    )
+    suspend fun deleteIfEmpty(
+        hostPackage: String,
+        hostVersionCode: Long,
+        specVersion: Int,
+        variant: String,
+        dayUtc: String,
+    )
+
+    /** On ack, each row loses exactly the counts it was sent with, and goes once nothing is left. */
     @Transaction
     suspend fun deleteAcked(rows: List<TelemetryCounterEntity>) {
         for (row in rows) {
-            deleteIfUnchanged(
+            subtractAcked(
                 hostPackage = row.hostPackage,
                 hostVersionCode = row.hostVersionCode,
                 specVersion = row.specVersion,
@@ -132,6 +153,7 @@ interface TelemetryCounterDao {
                 successes = row.successes,
                 failures = row.failures,
             )
+            deleteIfEmpty(row.hostPackage, row.hostVersionCode, row.specVersion, row.variant, row.dayUtc)
         }
     }
 }
