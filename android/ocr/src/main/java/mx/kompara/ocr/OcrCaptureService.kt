@@ -277,10 +277,20 @@ class OcrCaptureService : Service() {
                     // Hand off to the sequential consumer, tagged with this session's generation; CONFLATED
                     // replaces any unprocessed frame. Recycle if the channel is closed (teardown race).
                     val capturedAtMs = System.currentTimeMillis()
+                    val windows = mx.kompara.capture.HostWindowOwnershipSource.current(host, capturedAtMs)
+                    // A-08: a frame is owned only at the display's size. After a rotation this reader still has the
+                    // old one: it is rebuilt at the new size first, and this frame is not read.
+                    val display = windows?.displayBounds
+                    if (display != null && (display.width != width || display.height != height)) {
+                        mainHandler.post {
+                            try { resizeSurface(display.width, display.height) }
+                            catch (error: Throwable) { stopAfterFailure("MediaProjection resize", error) }
+                        }
+                        return@setOnImageAvailableListener
+                    }
                     val frame = CapturedFrame(permit, host, burst, image.toBitmap(width, height), ScreenReaderState.overlayChipRect, token,
                         capturedAtMs, resources.displayMetrics.density,
-                        mx.kompara.capture.HostGeometryEvidence.state.value,
-                        mx.kompara.capture.HostWindowOwnershipSource.current(host, capturedAtMs))
+                        mx.kompara.capture.HostGeometryEvidence.state.value, windows)
                     if (frameChannel.trySend(frame).isFailure) frame.bitmap.recycle()
                 } finally {
                     image.close()
@@ -291,9 +301,29 @@ class OcrCaptureService : Service() {
         }, null)
     }
 
+    /**
+     * A-08: rotating the display leaves the projection's reader at its old size. The virtual display is resized onto a
+     * new reader of the display's size under the same consent; frames of the old size still waiting for OCR belong to
+     * an ended burst and are never read. Nothing happens while the sizes already agree.
+     */
+    internal fun resizeSurface(width: Int, height: Int) {
+        val display = virtualDisplay ?: return
+        val old = imageReader ?: return
+        if (!lifecycle.isRunning || (old.width == width && old.height == height)) return
+        val next = CaptureSurface(ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2), width, height,
+            resources.displayMetrics.densityDpi)
+        ownership.serialized { burstGeneration++ }
+        imageReader = next.reader
+        display.resize(next.width, next.height, next.density)
+        display.surface = next.reader.surface
+        wireReader(next) { captureSession }
+        cleanup("image reader") { old.close() }
+    }
+
     internal suspend fun runOcr(frame: CapturedFrame) {
-        if (ownership.permit(frame.permit.session) != frame.permit || !readiness.canRead(token = frame.token)) {
-            diagnostics.blocked("MediaProjection readiness/canRead false or stale capture token")
+        if (ownership.permit(frame.permit.session) != frame.permit || !readiness.canRead(token = frame.token) ||
+            ownership.serialized { burstGeneration } != frame.burst) {
+            diagnostics.blocked("MediaProjection readiness/canRead false, stale capture token or ended burst")
             frame.bitmap.recycle()
             return
         }
