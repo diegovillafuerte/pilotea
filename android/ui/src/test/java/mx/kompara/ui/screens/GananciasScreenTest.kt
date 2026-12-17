@@ -212,6 +212,27 @@ class GananciasScreenTest {
         V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) })
     }
 
+    /** TD-V4-17: the first day after "Ahora no" on the battery step (no kit frame): the status line says the risk. */
+    @Test fun `a restricted battery before any read matches its reviewed baselines`() {
+        var dark by mutableStateOf(false)
+        var font by mutableFloatStateOf(1f)
+        var width by mutableIntStateOf(393)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme(darkTheme = dark) {
+            Box(Modifier.width(width.dp).height(852.dp)) { GananciasFixtureHost("battery", Modifier.fillMaxSize()) }
+        } } }
+        for (case in listOf(Case("battery", false, 1f, 393), Case("battery", true, 2f, 320))) {
+            compose.runOnIdle { dark = case.dark; font = case.font; width = case.width }
+            compose.waitForIdle()
+            val name = V4Snapshot.name("ganancias", case.frame, case.dark, case.width, case.font)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+            compose.onNodeWithText("Batería con restricciones", substring = true).assertExists()
+            compose.onNodeWithText("puede apagar el semáforo", substring = true).assertExists()
+            compose.onNodeWithText("Abre tu app de viajes.").assertExists()
+            V4Snapshot.assertNothingClipped(compose, name)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+        }
+    }
+
     @Test fun `a report shows its text before sharing and removing a trip asks first`() {
         val day = fixture.dayPresentation("L1")
         val model = day.offer(day.rows.first { day.clock(it) == "14:32" }.offerId)!!

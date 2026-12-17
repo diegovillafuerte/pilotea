@@ -101,6 +101,25 @@ class GananciasStatsTest {
         assertEquals(HoyMode.DAY, read.mode)
     }
 
+    /**
+     * TD-V4-17: after "Ahora no" on the battery step the reader is prepared with the battery still restricted, and no read
+     * has come to raise the warning (on a Samsung the freezer can stop the reader before one). Ganancias said "Semáforo
+     * preparado · permiso listo" and "Listo. Abre tu app de viajes."; the status line now says the risk and opens the
+     * Semáforo screen, whose button lifts the restriction, and the first day drops its "Listo".
+     */
+    @Test fun `a restricted battery before any read is said on the status line and the first day claims nothing ready`() {
+        val f = fixture
+        val restricted = GananciasStats.of(f.today("L2"), f.readiness("L2").copy(batteryRestricted = true), Settings.DEFAULT)
+        assertEquals(HoyMode.FIRST_DAY, restricted.mode)
+        assertEquals(GananciasStatus("Batería con restricciones", "puede apagar el semáforo", StatusGlyph.ATTENTION, true), restricted.status)
+        assertEquals("Abre tu app de viajes.", restricted.firstDay!!.headline)
+        // With history but no read today, the same line; unrestricted, L2 as drawn.
+        val day = GananciasStats.of(f.today("empty"), f.readiness("empty").copy(batteryRestricted = true), Settings.DEFAULT)
+        assertEquals(HoyMode.DAY, day.mode); assertEquals(restricted.status, day.status)
+        assertEquals("Listo. Abre tu app de viajes.", f.ganancias("L2").firstDay!!.headline)
+        assertEquals(GananciasStatus("Semáforo preparado", "permiso listo", StatusGlyph.WAITING, true), f.ganancias("L2").status)
+    }
+
     @Test fun `an empty Hoy with history offers yesterday's line`() {
         val empty = fixture.ganancias("empty")
         assertEquals(HoyMode.DAY, empty.mode)

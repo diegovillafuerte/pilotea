@@ -177,8 +177,8 @@ private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions,
     val c = KomparaTheme.colors
     val snackbar = LocalLimitsSnackbar.current?.takeIf { it.message != null }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
-        Text("Listo. Abre tu app de viajes.", Modifier.padding(top = 20.dp), style = KomparaType.headline)
-        Text("En tu primera oferta verás el semáforo.", Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
+        Text(first.headline, Modifier.padding(top = 20.dp), style = KomparaType.headline)
+        Text(first.line, Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
         // The example pill sits centred in its 108 dp box (`.mini`). With large text it moves under its label and grows
         // no further than the kit's 1.3× pill (`.pill.xl`), so it stays whole on a narrow phone.
         val density = LocalDensity.current
