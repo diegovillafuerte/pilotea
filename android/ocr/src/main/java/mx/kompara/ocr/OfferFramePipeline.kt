@@ -441,7 +441,8 @@ class OfferFramePipeline(
             // so the offer session doesn't split on a single OCR dropout — same policy as the chip.
             // Both consumers receive the same stabilized card and immutable session identity.
             lifecycleClassifier.onFrame("", shownCard, signature || sessions.isPresent(), hostPackage, capturedAtMs,
-                observedIdle = observedAbsent, transition = transition)
+                observedIdle = observedAbsent, transition = transition,
+                identityUnresolved = decision?.identityUnresolved == true || contradicts)
                 ?.let { OcrLifecycleBus.tryEmit(it) }
         }
 
@@ -563,8 +564,8 @@ class OfferFramePipeline(
 
     /**
      * End visibility, not the offer. Departure/lock/capture interruption hides immediately and
-     * breaks consecutive agreement. A return to either host resumes its own durable session;
-     * only observed absence or corroborated replacement retires it.
+     * breaks consecutive agreement. A return to either host within the parse ceiling resumes its own
+     * durable session; observed absence, corroborated replacement or the ceiling (A-09) retires it.
      */
     fun onCaptureEnd(nowWallMs: Long) {
         currentHost?.let { host ->

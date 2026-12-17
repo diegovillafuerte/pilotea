@@ -41,6 +41,17 @@ interface TripDao {
             inputProvenance = offer.inputProvenance))
     }
 
+    /**
+     * A new acceptance while [open]'s end was never seen (A-04): the new trip gets its own row. [open]
+     * keeps its economics and no end time, and leaves the open set so nothing else lands on it.
+     */
+    @Transaction
+    suspend fun acceptSuperseding(open: TripEntity, trip: TripEntity): Long {
+        findById(open.id)?.takeIf { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") }
+            ?.let { update(it.copy(lifecycle = "END_UNOBSERVED")) }
+        return accept(trip)
+    }
+
     /** An explicit correction affects only this trip and keeps all captured economics for audit. */
     @Transaction
     suspend fun cancel(id: Long, at: Long, source: String = "USER"): Boolean {
@@ -73,7 +84,7 @@ interface TripDao {
     @Query("SELECT * FROM trips WHERE startedAt >= :since ORDER BY startedAt DESC")
     fun observeSince(since: Long): Flow<List<TripEntity>>
 
-    @Query("SELECT COALESCE(SUM(grossMxn), 0.0) FROM trips WHERE startedAt >= :since AND lifecycle IN ('ACCEPTED_ESTIMATE','IN_PROGRESS','FINISHED') AND offerId IS NOT NULL AND paymentBasis = 'DRIVER_PAYMENT'")
+    @Query("SELECT COALESCE(SUM(grossMxn), 0.0) FROM trips WHERE startedAt >= :since AND lifecycle IN ('ACCEPTED_ESTIMATE','IN_PROGRESS','FINISHED','END_UNOBSERVED') AND offerId IS NOT NULL AND paymentBasis = 'DRIVER_PAYMENT'")
     fun observeGrossSince(since: Long): Flow<Double>
 
     /** The most recent still-open trip (endedAt IS NULL) — closed by the trip-end heuristic (B-039). */

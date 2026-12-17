@@ -178,6 +178,118 @@ class TripLifecycleTrackerTest {
         assertNull("overlapping offer is not completion evidence", firstTrip.endedAt)
     }
 
+    // A-04 / B-01: trip A's end was never seen (another app in front, DiDi's waiting screen). A later
+    // offer B is seen and taken: B gets its own row; A keeps its money and no end time, and from then
+    // on nothing (trip screens, idle, a cancellation) lands on it.
+    @Test fun `a fresh offer accepted while an older trip is open gets its own row`() = runTest {
+        val offers = FakeOfferDao(); val trips = FakeTripDao(offers)
+        val t = tracker(offers, trips, FakeShiftDao(), CountingRollupTrigger())
+        val t0 = 9_000_000L
+        t.handle(LifecycleSignal.OfferSeen(uber, t0, card(fare = 100.0, tripKm = 10.0)))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 5_000))
+        val a = trips.all().single()
+        t.handle(LifecycleSignal.OfferSeen(uber, t0 + 20 * minute, card(fare = 200.0, tripKm = 10.0, tripMin = 25.0)))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 20 * minute + 4_000))
+
+        assertEquals(2, trips.all().size)
+        val b = trips.all().last()
+        val offerB = offers.all().last()
+        assertEquals(offerB.id, b.offerId)
+        assertEquals(OfferOutcome.ACCEPTED.name, offerB.outcome)
+        assertEquals(200.0, b.grossMxn!!, 0.0)
+        assertEquals(TripLifecycle.ACCEPTED_ESTIMATE.name, b.lifecycle)
+        val older = trips.all().first()
+        assertEquals("END_UNOBSERVED", older.lifecycle)
+        assertNull("no end time is invented for A", older.endedAt)
+        assertEquals("A's last observation stays its own", a.lastObservedAt, older.lastObservedAt)
+        assertEquals(100.0, older.grossMxn!!, 0.0)
+
+        // Nothing else lands on A: a trip screen, a cancellation and the idle that ends B.
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 30 * minute, inProgress = true))
+        t.handle(LifecycleSignal.IdleStateEntered(uber, t0 + 45 * minute))
+        t.handle(LifecycleSignal.TripCancelled(uber, t0 + 46 * minute))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 47 * minute))
+        t.handle(LifecycleSignal.IdleStateEntered(uber, t0 + 60 * minute))
+        assertEquals(older, trips.all().first())
+        assertEquals(TripLifecycle.FINISHED.name, trips.all()[1].lifecycle)
+        assertEquals(t0 + 45 * minute, trips.all()[1].endedAt)
+
+        // Both taken trips are earnings; A is taken, not "under way" forever.
+        val income = mx.kompara.data.rollup.capturedIncomeRecords(trips.all(), offers.all(), t0 + 61 * minute,
+            java.time.ZoneId.of("America/Mexico_City"))
+        assertEquals(listOf(100.0, 200.0), income.map { it.payment!!.toDouble() })
+        assertEquals(0, income.sumOf { it.inProgress })
+    }
+
+    // Uber sends the next request while a trip runs. Taking it books it once, however often the trip
+    // screen comes back; the running trip stops collecting evidence and keeps its money.
+    @Test fun `a stacked offer taken during a running trip is booked once`() = runTest {
+        val offers = FakeOfferDao(); val trips = FakeTripDao(offers)
+        val t = tracker(offers, trips, FakeShiftDao(), CountingRollupTrigger())
+        val t0 = 10_000_000L
+        t.handle(LifecycleSignal.OfferSeen(uber, t0, card(fare = 100.0)))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 3_000))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 4 * minute, inProgress = true))
+        t.handle(LifecycleSignal.OfferSeen(uber, t0 + 12 * minute, card(fare = 150.0, tripKm = 7.0, tripMin = 15.0)))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 12 * minute + 9_000, inProgress = true))
+        // The same acceptance seen again: the screen flickers, capture is lost and found, the process restarts.
+        t.handle(LifecycleSignal.ObservationLost(uber, t0 + 12 * minute + 10_000))
+        t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 12 * minute + 11_000, inProgress = true))
+        val restarted = tracker(offers, trips, FakeShiftDao(), CountingRollupTrigger())
+        restarted.handle(LifecycleSignal.TripStateEntered(uber, t0 + 12 * minute + 12_000))
+        restarted.handle(LifecycleSignal.TripStateEntered(uber, t0 + 13 * minute, inProgress = true))
+
+        assertEquals(2, trips.all().size)
+        assertEquals(offers.all().map { it.id }, trips.all().map { it.offerId })
+        assertEquals(listOf("END_UNOBSERVED", TripLifecycle.IN_PROGRESS.name), trips.all().map { it.lifecycle })
+        assertTrue(offers.all().all { it.outcome == OfferOutcome.ACCEPTED.name })
+    }
+
+    // A-02: the card taken was of unresolved identity (maybe the next offer's first frame). The trip
+    // links no offer and the held offer is not booked as taken, with or without an older trip open.
+    @Test fun `an acceptance while the card identity is unresolved links no offer`() = runTest {
+        for (tripOpen in listOf(false, true)) {
+            val offers = FakeOfferDao(); val trips = FakeTripDao(offers)
+            val t = tracker(offers, trips, FakeShiftDao(), CountingRollupTrigger())
+            val t0 = 11_000_000L
+            if (tripOpen) {
+                t.handle(LifecycleSignal.OfferSeen(uber, t0 - 10 * minute, card(fare = 60.0)))
+                t.handle(LifecycleSignal.TripStateEntered(uber, t0 - 10 * minute + 3_000))
+            }
+            t.handle(LifecycleSignal.OfferSeen(uber, t0, card(fare = 79.45, tripKm = 2.4, tripMin = 24.0)))
+            t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 2_700, offerIdentityUnresolved = true))
+            val trip = trips.all().last()
+            assertNull(trip.offerId); assertNull(trip.grossMxn)
+            assertEquals(TripLifecycle.UNKNOWN.name, trip.lifecycle)
+            val held = offers.all().last()
+            assertEquals(OfferOutcome.UNKNOWN.name, held.outcome)
+            assertFalse(held.accepted)
+            assertEquals(if (tripOpen) 2 else 1, trips.all().size)
+            if (tripOpen) assertEquals(60.0, trips.all().first().grossMxn!!, 0.0)
+        }
+    }
+
+    // Rows already stuck on phones: an open trip from an earlier day (linked, or a bare UNKNOWN one)
+    // stops swallowing acceptances after the update, with no repair step and no invented end.
+    @Test fun `a trip left open on an earlier day no longer swallows a new acceptance`() = runTest {
+        for (stuck in listOf(TripEntity(offerId = 99, startedAt = 1_000_000L, platform = "UBER", grossMxn = 80.0,
+                distanceKm = 8.0, durationMin = 20.0, lifecycle = TripLifecycle.ACCEPTED_ESTIMATE.name),
+            TripEntity(startedAt = 1_000_000L, platform = "UBER", grossMxn = null, distanceKm = null, durationMin = null,
+                lifecycle = TripLifecycle.UNKNOWN.name, paymentBasis = "UNCONFIRMED"))) {
+            val offers = FakeOfferDao(); val trips = FakeTripDao(offers)
+            trips.insert(stuck)
+            val t = tracker(offers, trips, FakeShiftDao(), CountingRollupTrigger())
+            val today = 1_000_000L + 24 * 60 * minute
+            t.handle(LifecycleSignal.OfferSeen(uber, today, card(fare = 120.0)))
+            t.handle(LifecycleSignal.TripStateEntered(uber, today + 6_000))
+            assertEquals(2, trips.all().size)
+            assertEquals(offers.all().single().id, trips.all().last().offerId)
+            assertEquals(120.0, trips.all().last().grossMxn!!, 0.0)
+            assertEquals("END_UNOBSERVED", trips.all().first().lifecycle)
+            assertNull(trips.all().first().endedAt)
+        }
+    }
+
     @Test
     fun `a short flicker becomes unknown and preserves captured economics`() = runTest {
         val offers = FakeOfferDao()
@@ -602,8 +714,10 @@ private class FakeTripDao(private val offers: FakeOfferDao? = null) : TripDao {
     override fun observeGrossSince(since: Long): Flow<Double> =
         MutableStateFlow(all().filter { it.startedAt >= since }.sumOf { it.grossMxn ?: 0.0 })
 
+    // Mirrors TripDao.latestOpen's SQL, lifecycle filter included.
     override suspend fun latestOpen(platform: String?): TripEntity? =
-        rows.values.filter { it.endedAt == null && (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
+            (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

@@ -79,7 +79,8 @@ class PeriodMoneyRepositoryTest {
             val car = CarCostRepository(db.carCostDao())
             running.saveRunningCosts(RunningCostInputs.TYPICAL, start, start)
             car.save(BigDecimal("1500"), day, start)
-            db.shiftDao().insert(ShiftEntity(startedAt = start))
+            // B-10: still live at 14:40 (last event a minute before), so it counts from midnight to as of.
+            db.shiftDao().insert(ShiftEntity(startedAt = start, lastEventAt = now.toEpochMilli() - 60_000))
             val offer = db.offerDao().insert(OfferEntity(seenAt = start - 1_000, platform = "UBER", fareMxn = 148.0,
                 distanceKm = 12.0, durationMin = 24.0, outcome = "ACCEPTED"))
             val trip = db.tripDao().insert(TripEntity(offerId = offer, startedAt = start, platform = "UBER",
@@ -95,6 +96,20 @@ class PeriodMoneyRepositoryTest {
             val finished = repo.snapshot(today.window)
             assertEquals(today.periodResult, finished.periodResult)
             assertEquals(0, finished.inProgress)
+        } finally { db.close() }
+    }
+
+    // B-10: Ganancias opened at 20:00 after a shift from 10:00 whose last event was at 14:00: four hours.
+    @Test fun `an open shift the driver stopped counts until its last event`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
+        try {
+            val day = LocalDate.parse("2026-10-19")
+            val zone = ZoneId.of("America/Mexico_City")
+            fun at(h: Int) = day.atTime(h, 0).atZone(zone).toInstant()
+            db.shiftDao().insert(ShiftEntity(startedAt = at(10).toEpochMilli(), lastEventAt = at(14).toEpochMilli()))
+            val repo = PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()), CarCostRepository(db.carCostDao()))
+            assertEquals(4.0, repo.snapshot(PeriodWindow(day, day, at(20), zone)).hoursOnline.toDouble(), 1e-12)
+            assertEquals(4.0, repo.weekSnapshot(PeriodWindow(day, day.plusDays(6), at(20), zone)).money.hoursOnline.toDouble(), 1e-12)
         } finally { db.close() }
     }
 

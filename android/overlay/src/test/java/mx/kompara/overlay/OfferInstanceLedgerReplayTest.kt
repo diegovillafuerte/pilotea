@@ -223,6 +223,74 @@ class OfferInstanceLedgerReplayTest {
     @Test fun `S25 above-card acceptance then identical-leg offer leaves accepted row untouched`() =
         assertFreshOfferAfterS25Acceptance(changedLegs = false)
 
+    // A-02: offer A, then B's first frame (another trip leg), and the card is taken before B's second
+    // frame. Which card was taken is not known: the trip carries no offer, never A's fare or km.
+    @Test fun `accepting a replacement before its second frame books no offer`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            frame(nextOffer(changedLegs = true), 1800)
+            frame(s25AcceptedScreen(), 2700)
+            frame(s25AcceptedScreen(), 3600, chip = null)
+        }
+        val trip = result.trips.all().single()
+        assertNull(trip.offerId); assertNull(trip.grossMxn); assertNull(trip.distanceKm)
+        val a = result.offers.all().single()
+        assertEquals("UNKNOWN", a.outcome)
+        assertFalse(a.accepted)
+    }
+
+    // A-02, the other side: B's second frame confirmed it, so B is the card taken.
+    @Test fun `accepting a confirmed replacement books the replacement`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            frame(nextOffer(changedLegs = true), 1800); frame(nextOffer(changedLegs = true), 2700)
+            frame(s25AcceptedScreen(), 3600)
+            frame(s25AcceptedScreen(), 4500, chip = null)
+        }
+        assertEquals(listOf("UNKNOWN", "ACCEPTED"), result.offers.all().map { it.outcome })
+        val trip = result.trips.all().single()
+        assertEquals(result.offers.all().last().id, trip.offerId)
+        assertEquals(147.46, trip.grossMxn!!, 0.001)
+    }
+
+    // A-04: Uber's next request while a trip runs. Taken, it is its own trip, booked once however often
+    // the trip screen comes back; the first trip keeps its money and gets no end time.
+    @Test fun `an offer taken during a running trip is its own trip, booked once`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            repeat(3) { frame(nextOffer(changedLegs = true), 60_000 + it * 900L) }
+            frame(s25AcceptedScreen(), 63_000)
+            frame(s25AcceptedScreen(), 63_900, chip = null)
+            frame(emptyList(), 64_800, chip = null)
+            frame(s25AcceptedScreen(), 65_700, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "ACCEPTED"), result.offers.all().map { it.outcome })
+        assertEquals(result.offers.all().map { it.id }, result.trips.all().map { it.offerId })
+        assertEquals(listOf(79.45, 147.46), result.trips.all().map { it.grossMxn })
+        assertEquals("END_UNOBSERVED", result.trips.all().first().lifecycle)
+        assertNull(result.trips.all().first().endedAt)
+    }
+
+    // A-09: offer A, then minutes in another app; back on Uber a different offer has the same trip leg.
+    // Nobody looked in between, so it is a new offer with its own row, fare and time.
+    @Test fun `a card after a long unobserved interval is a new offer even with the same trip leg`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            frame(revised(fixture()), 180_000)
+            assertEquals(99.45, parsed.last().card.fare!!, 0.001)
+        }
+        val (a, b) = result.offers.all()
+        assertNotEquals(a.sessionId, b.sessionId)
+        assertEquals(79.45, a.fareMxn!!, 0.001)
+        assertEquals("UNKNOWN", a.outcome)
+        assertEquals(99.45, b.fareMxn!!, 0.001)
+        assertEquals(a.seenAt + 180_000, b.seenAt)
+        assertEquals("PENDING", b.outcome)
+    }
+
     // These four to-pickup anchors are transcribed from the device capture in B-084, 2026-06-15.
     private fun didiOffer() = listOf(
         OcrBlock("DiDi", OcrBounds(96, 650, 400, 740)),
@@ -714,14 +782,15 @@ class OfferInstanceLedgerReplayTest {
             frame(candidate, 3000)
             assertEquals(79.45, parsed.last().card.fare!!, 0.001)
             assertEquals(79.45, offers.all().single().fareMxn!!, 0.001)
-            frame(unread, 60_000)
+            // A-09: the gap stays inside the 15 s parse ceiling (it was 57 s, which no card survives).
+            frame(unread, 12_000)
             assertEquals(79.45, parsed.last().card.fare!!, 0.001)
             assertEquals(79.45, offers.all().single().fareMxn!!, 0.001)
             assertEquals(1, signals.filterIsInstance<LifecycleSignal.OfferSeen>().size)
-            frame(candidate, 60_300)
+            frame(candidate, 12_300)
             assertEquals(79.45, parsed.last().card.fare!!, 0.001)
             assertEquals(79.45, offers.all().single().fareMxn!!, 0.001)
-            frame(candidate, 60_600)
+            frame(candidate, 12_600)
             assertEquals(99.45, parsed.last().card.fare!!, 0.001)
             assertEquals(99.45, offers.all().single().fareMxn!!, 0.001)
         }
@@ -867,8 +936,10 @@ private class ReplayTripDao(private val offers: ReplayOfferDao? = null) : TripDa
     override fun observeGrossSince(since: Long): Flow<Double> =
         MutableStateFlow(all().filter { it.startedAt >= since }.sumOf { it.grossMxn ?: 0.0 })
 
+    // Mirrors TripDao.latestOpen's SQL, lifecycle filter included.
     override suspend fun latestOpen(platform: String?): TripEntity? =
-        rows.values.filter { it.endedAt == null && (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
+            (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

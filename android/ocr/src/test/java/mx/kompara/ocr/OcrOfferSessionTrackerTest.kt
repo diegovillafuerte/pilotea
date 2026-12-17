@@ -22,6 +22,20 @@ class OcrOfferSessionTrackerTest {
     }
 
     // 0.2.14: the replacement key is main's trip leg; pickup (live ETA) only corroborates.
+    // A-09: a complete card read past the parse ceiling since the session's last complete parse, with
+    // nothing observed in between, is a first frame: a fresh session with its own start, never a return.
+    @Test fun `a complete card after the parse ceiling starts a fresh session`() {
+        val sessions = OcrOfferSessionTracker()
+        val first = sessions.parsed(card, 100)
+        assertEquals(first.sessionId, sessions.parsed(card, 100 + CardPresenceTracker.DEFAULT_PARSE_CEILING_MS - 1).sessionId)
+        val later = 100 + 2 * CardPresenceTracker.DEFAULT_PARSE_CEILING_MS
+        val back = sessions.update(card.copy(fare = 99.45), later)
+        assertEquals(OcrOfferSessionTracker.Confidence.CONFIDENT, back.confidence)
+        assertNotEquals(first.sessionId, back.card!!.sessionId)
+        assertEquals(later, back.card!!.sessionStartedAt)
+        assertEquals(99.45, back.card!!.fare!!, 0.0)
+    }
+
     @Test fun `a sustained trip leg change starts a session but one frame or a pickup change does not`() {
         for (other in listOf(card.copy(tripDistanceKm = 6.4), card.copy(tripDurationMin = 50.0))) {
             val sessions = OcrOfferSessionTracker()

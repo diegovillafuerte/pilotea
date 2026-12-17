@@ -18,7 +18,7 @@ class RollupCalculator(private val zone: ZoneId, private val costs: CostSchedule
 
     fun rollup(trips: List<TripEntity>, shifts: List<ShiftEntity>, offers: List<OfferEntity>, computedAt: Long): RollupResult {
         val records = capturedIncomeRecords(trips, offers, computedAt, zone)
-        val intervals = shifts.map { TimeInterval(it.startedAt, it.endedAt) }
+        val intervals = shifts.map { TimeInterval(it.startedAt, it.endAsOf(computedAt)) }
         fun bucket(rows: List<IncomeRecord>, start: LocalDate, end: LocalDate) = PeriodAccounting.calculate(
             PeriodWindow(start, end, Instant.ofEpochMilli(computedAt), zone), rows, costs, intervals)
         fun acceptance(platform: String, start: LocalDate, end: LocalDate): Double? {

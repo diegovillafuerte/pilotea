@@ -62,23 +62,33 @@ class TripLifecycleTracker @Inject constructor(
             }
             is LifecycleSignal.TripStateEntered -> {
                 val open = tripDao.latestOpen(platform)
-                if (open != null) {
+                val pending = offerDao.latestPending(platform)
+                val candidate = pending?.takeIf { now - it.lastSeenAt in 0..heuristics.acceptWindowMs }
+                // A-04: an offer first seen after the open trip began, then a trip screen, is another
+                // acceptance (Uber's next request during a trip, or the open trip's end went unseen).
+                // Any other trip screen is the open trip still going.
+                val fresh = candidate?.takeIf { open == null || it.seenAt > open.startedAt && now >= open.lastObservedAt }
+                if (open != null && fresh == null) {
                     if (now >= open.lastObservedAt) tripDao.update(open.copy(lastObservedAt = now,
                         lifecycle = if (open.offerId == null) TripLifecycle.UNKNOWN.name
                             else if (signal.inProgress) TripLifecycle.IN_PROGRESS.name else open.lifecycle))
                 } else {
-                    val pending = offerDao.latestPending(platform)
-                    val linked = pending?.takeIf { now - it.lastSeenAt in 0..heuristics.acceptWindowMs }
-                    if (pending != null && linked == null && now >= pending.lastSeenAt) {
+                    if (pending != null && candidate == null && now >= pending.lastSeenAt) {
                         offerDao.resolvePending(pending.id, OfferOutcome.UNKNOWN.name, now,
                             lastSeenAtMost = now - heuristics.acceptWindowMs - 1)
                     }
-                    tripDao.accept(TripEntity(offerId = linked?.id, shiftId = shiftId ?: linked?.shiftId,
+                    // A-02: the card that left was of unresolved identity (maybe the next offer's first
+                    // frame): which card was taken is unknown. Link none; the held offer is not known taken.
+                    val linked = fresh?.takeUnless { signal.offerIdentityUnresolved }
+                    if (fresh != null && linked == null) offerDao.resolvePending(fresh.id, OfferOutcome.UNKNOWN.name, now)
+                    val trip = TripEntity(offerId = linked?.id, shiftId = shiftId ?: linked?.shiftId,
                         startedAt = now, platform = platform, grossMxn = linked?.fareMxn,
                         distanceKm = linked?.distanceKm, durationMin = linked?.durationMin,
                         lifecycle = if (linked == null) TripLifecycle.UNKNOWN.name
                             else if (signal.inProgress) TripLifecycle.IN_PROGRESS.name else TripLifecycle.ACCEPTED_ESTIMATE.name,
-                        paymentBasis = linked?.paymentBasis ?: "UNCONFIRMED"))
+                        paymentBasis = linked?.paymentBasis ?: "UNCONFIRMED")
+                    // The open trip's end was not seen: it keeps no end time and takes nothing more.
+                    if (open != null) tripDao.acceptSuperseding(open, trip) else tripDao.accept(trip)
                     rollupTrigger.requestRollup()
                 }
             }
