@@ -145,36 +145,45 @@ class DidiOcrParser {
             ?.bounds?.let { OfferContentBounds(it.left, it.top, it.right, it.bottom) }
     }
 
-    /** [minToken], [startsBlock] and [printedKm] (before decimal recovery) are the row as read, for [plausibleMinutes] and [extractLegs]. */
-    private data class Leg(val min: Double?, val km: Double, val bounds: OcrBounds, val minToken: String,
-        val startsBlock: Boolean, val printedKm: Double)
+    /**
+     * [minToken], [startsBlock] and [printedKm] are the row as read, for [plausibleMinutes] and [extractLegs].
+     * [restoredKm] is the km token with the point OCR may have dropped put back; null when it cannot have
+     * lost one (a separator, a single digit, metres). [km] is null when the distance is withheld.
+     */
+    private data class Leg(val min: Double?, val km: Double?, val bounds: OcrBounds, val minToken: String,
+        val startsBlock: Boolean, val printedKm: Double, val restoredKm: Double?)
 
     private fun extractLegs(blocks: List<OcrBlock>): List<Leg> {
         val legs = blocks
             .mapNotNull { b ->
                 legRegex.find(b.text)?.let { m ->
-                    val min = m.groupValues[1].toDoubleOrNull()
                     val normalized = m.groupValues[2].replace(",", ".")
+                    // Meters are a genuine integer ("862m" → 0.862 km) — never a dropped decimal.
                     val meters = m.groupValues[3].equals("m", ignoreCase = true)
-                    val km = if (meters) {
-                        // Meters are a genuine integer ("862m" → 0.862 km) — never a dropped decimal.
-                        normalized.toDoubleOrNull()?.let { it / 1000.0 }
-                    } else {
-                        // Only a candidate: DiDi prints some km whole ("30 km") and OCR can drop a point
-                        // ("50" for 5.0). extractLegs keeps this value or printedKm once it knows the minutes.
-                        recoverDroppedDistanceDecimal(normalized).toDoubleOrNull()
-                    }
-                    if (km == null) null else
-                        Leg(min, km, b.bounds, m.groupValues[1], b.text.take(m.range.first).isBlank(),
-                            normalized.toDouble() / if (meters) 1000.0 else 1.0)
+                    val printed = normalized.toDouble() / if (meters) 1000.0 else 1.0
+                    val restored = recoverDroppedDistanceDecimal(normalized).takeIf { !meters && it != normalized }
+                    Leg(m.groupValues[1].toDoubleOrNull(), printed, b.bounds, m.groupValues[1],
+                        b.text.take(m.range.first).isBlank(), printed, restored?.toDouble())
                 }
             }
             .sortedBy { it.bounds.top }
-        // More km than minutes is over 60 km/h: OCR dropped the point. Unread minutes prove nothing.
         return legs.map { leg ->
             val min = plausibleMinutes(leg, legs, blocks)
-            leg.copy(min = min, km = if (min != null && leg.printedKm > min) leg.km else leg.printedKm)
+            leg.copy(min = min,
+                km = if (leg.restoredKm == null) leg.printedKm else wholeOrRestoredKm(leg.printedKm, leg.restoredKm, min))
         }
+    }
+
+    /**
+     * A km token of two or more digits with no separator is either whole kilometres, as DiDi prints some
+     * cards ("59 min (30 km)"), or a decimal OCR dropped ("50" for 5.0). DiDi prints no total to check it
+     * against, so the row's own minutes decide: the one reading at a plausible speed wins. When both are
+     * plausible ("29 min (30 km)": 62 or 6.2 km/h), neither is, or the minutes are unread, the distance is
+     * withheld: no verdict is painted from a guess (review A-01).
+     */
+    private fun wholeOrRestoredKm(printed: Double, restored: Double, min: Double?): Double? {
+        if (min == null) return null
+        return listOf(printed, restored).singleOrNull { kmPerHour(it, min) in MIN_READING_KMH..MAX_LEG_KMH }
     }
 
     /**
@@ -183,7 +192,8 @@ class DidiOcrParser {
      * not corruption (a real "2 min (50 m)" is 1.5 km/h): only a leg of at least [QUESTIONED_MIN]
      * minutes implying under [MIN_LEG_KMH] is questioned. An icon-glued row whose minutes begin its
      * block drops that digit when the rest is plausible; any other questioned row's minutes stay
-     * unread and its distance stands. An icon already read apart ("9 94 min") is not in the token.
+     * unread and its distance stands (unless [wholeOrRestoredKm] must choose it: then it is withheld).
+     * An icon already read apart ("9 94 min") is not in the token.
      * Speed uses the distance as printed: a row with no separator ("243min (14km)") is ambiguous
      * and cannot prove its minutes wrong.
      */
@@ -231,5 +241,11 @@ class DidiOcrParser {
         private const val QUESTIONED_MIN = 60.0
         private const val MIN_LEG_KMH = 2.0
         private const val MAX_LEG_KMH = 110.0
+        /**
+         * The slowest plausible reading of a km token without a separator. Real DiDi legs with a separator
+         * (June and November S25 captures) run from 6.6 km/h; the restored readings of the three real
+         * whole-km offers would run at 1.4 to 3.8 km/h.
+         */
+        private const val MIN_READING_KMH = 5.0
     }
 }
