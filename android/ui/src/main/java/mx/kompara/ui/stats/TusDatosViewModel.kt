@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mx.kompara.billing.EntitlementRepository
 import mx.kompara.data.db.dao.LocalDataDao
+import mx.kompara.data.service.DebugRecordings
 import mx.kompara.data.service.ReaderReadinessRepository
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.sync.auth.AuthRepository
@@ -38,6 +39,7 @@ class LocalHistoryEraser @Inject constructor(
                 val file = File(context.cacheDir, directory)
                 check(!file.exists() || file.deleteRecursively()) { "Could not erase export" }
             }
+            check(DebugRecordings.erase(context.getExternalFilesDir(null))) { "Could not erase recordings" }
         }
     }
 }

@@ -150,6 +150,15 @@ class PrivacyViewModelsTest {
         assertNull(reader.state.value.apps[ReaderReadinessReducer.UBER]?.lastReadAt)
         assertTrue(db.costProfileDao().observeVersions().first().isNotEmpty()); assertEquals(0, deletes)
     }
+    // A-11: a debug build's card recordings (OCR frames and node snapshots, with real addresses) are phone data too.
+    @Test fun `local erase removes the debug card recordings`() = runBlocking {
+        val external = requireNotNull(context.getExternalFilesDir(null))
+        val recordings = listOf("ocr-fixtures/ocr_1.json", "fixtures/com_ubercab_driver_1_PARSED.json").map {
+            File(external, it).apply { parentFile!!.mkdirs(); writeText("private") }
+        }
+        eraser.erase()
+        assertTrue(recordings.none { it.exists() || it.parentFile!!.exists() })
+    }
     @Test fun `local history transaction rolls back all rows when any delete fails`() = runBlocking {
         val id = seed()
         db.tripDao().insert(TripEntity(offerId = id, startedAt = 1, platform = "UBER", grossMxn = 100.0, distanceKm = 10.0, durationMin = 20.0))
