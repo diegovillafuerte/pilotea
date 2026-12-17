@@ -164,7 +164,7 @@ class PrivacyViewModelsTest {
     private fun summaries() = manager.activeNotifications.filter { it.tag?.startsWith("kompara:") == true }
     private fun delivery(clock: AppClock = AppClock { LocalDate.parse("2026-10-19").atTime(21, 12).atZone(zone).toInstant().toEpochMilli() }) =
         mx.kompara.ui.notifications.SummaryDelivery(context, settings, mx.kompara.ui.notifications.NoticeChannels(context, settings),
-            mx.kompara.ui.notifications.NoticePoster(context), mx.kompara.ui.notifications.SummarySafety(db.offerDao(), db.tripDao()),
+            mx.kompara.ui.notifications.NoticePoster(context), mx.kompara.ui.notifications.SummarySafety(db.offerDao(), db.tripDao(), db.shiftDao(), clock),
             mx.kompara.metrics.PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()), CarCostRepository(db.carCostDao())), clock, zone)
     /** A trip on Monday 12 Oct, so the summary of 12 – 18 oct has something to say on the 19th. */
     private suspend fun lastWeek() {

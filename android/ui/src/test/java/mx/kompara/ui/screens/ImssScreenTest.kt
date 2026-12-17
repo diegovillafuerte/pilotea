@@ -9,7 +9,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -28,6 +27,8 @@ import mx.kompara.ui.fixtures.imssFixtureSheet
 import mx.kompara.ui.nav.NavigationHeader
 import mx.kompara.ui.stats.*
 import mx.kompara.ui.theme.KomparaTheme
+import mx.kompara.ui.theme.SheetColors
+import mx.kompara.ui.theme.sheetScrim
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -55,8 +56,8 @@ class ImssScreenTest {
                     { calls.rule++ }, { calls.official++ }, { calls.retry++ }, Modifier.padding(padding).consumeWindowInsets(padding), linkFailed)
             }
             if (sheet != null) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)))
-                Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 828.dp),
+                Box(Modifier.fillMaxSize().background(KomparaTheme.colors.sheetScrim))
+                SheetColors { Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 828.dp),
                     shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), color = KomparaTheme.colors.paper) {
                     Column {
                         Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).size(32.dp, 4.dp)
@@ -66,7 +67,7 @@ class ImssScreenTest {
                             SheetContent(incentivesTitle(state)) { IncentivesContent(state, { calls.drafts += it }, { calls.save++ }, { calls.remove++ }) }
                         }
                     }
-                }
+                } }
             }
         }
     }

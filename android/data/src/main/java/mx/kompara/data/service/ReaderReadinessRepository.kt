@@ -95,7 +95,17 @@ class ReaderReadinessRepository(
             stopped && !intentionalStop -> withIncident(ReaderIncidentCause.CAPTURE_STOPPED)
             running && memory.incident?.cause == ReaderIncidentCause.CAPTURE_STOPPED -> memory.copy(incident = null)
             else -> memory
-        })
+        }.let { next -> if (running || intentionalStop) next.copy(captureWasRunning = running) else next })
+    }
+    /**
+     * Below Android 11 the screen sharing ends with the process (a reboot, a killed app), and no stop is ever seen. A bind
+     * that finds no capture is then a stopped capture, as if seen stopping, when the driver had it running and never
+     * stopped it ("Detener" is an intentional stop), unless paused or refused. A new grant clears it ([captureRunning]).
+     */
+    @Synchronized fun captureNotRestored() {
+        if (!memory.captureWasRunning || signals.captureRunning == true || signals.binding == null ||
+            signals.permission != true || signals.disclosure == false || project().paused) return
+        publish(withIncident(ReaderIncidentCause.CAPTURE_STOPPED))
     }
     /** A capability refusal can happen before capture ever ran. Keep the reader-down tab available
      * without inventing a successful start. A live fallback retains ownership of its running state. */
@@ -171,7 +181,7 @@ class PreferencesReaderMemoryStore(private val prefs: SharedPreferences) : Reade
             } }, json.optJSONObject("incident")?.let {
                 ReaderIncident(ReaderIncidentCause.valueOf(it.getString("cause")), it.getLong("at"), it.optBoolean("notified"))
             }, json.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse), json.optInt("count"),
-            if (json.has("unread")) json.getLong("unread") else null)
+            if (json.has("unread")) json.getLong("unread") else null, json.optBoolean("capture"))
     }.getOrDefault(ReaderMemory())
     override fun save(memory: ReaderMemory) {
         val reads = JSONObject()
@@ -179,7 +189,7 @@ class PreferencesReaderMemoryStore(private val prefs: SharedPreferences) : Reade
             .put("binding", proof.binding).put("session", proof.session).put("failures", proof.failures)) }
         val json = JSONObject().put("everBound", memory.everBound).put("pause", memory.pauseUntil?.toString())
             .put("reads", reads).put("date", memory.suppressionDate?.toString()).put("count", memory.suppressionCount)
-            .put("unread", memory.lastUnread)
+            .put("unread", memory.lastUnread).put("capture", memory.captureWasRunning)
         memory.incident?.let { json.put("incident", JSONObject().put("cause", it.cause.name).put("at", it.firstSeenAt).put("notified", it.notified)) }
         prefs.edit().putString("evidence", json.toString()).apply()
     }

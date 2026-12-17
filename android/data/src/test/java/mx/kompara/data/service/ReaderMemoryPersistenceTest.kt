@@ -17,7 +17,8 @@ class ReaderMemoryPersistenceTest {
         val prefs = context.getSharedPreferences("readiness-test", Context.MODE_PRIVATE)
         val date = LocalDate.of(2026, 10, 20)
         val memory = ReaderMemory(true, date, mapOf("uber" to AppReadProof(123, "old-binding", "offer", 3)),
-            ReaderIncident(ReaderIncidentCause.PERMISSION_LOST, 456, true), date.minusDays(1), 1, lastUnread = 789)
+            ReaderIncident(ReaderIncidentCause.PERMISSION_LOST, 456, true), date.minusDays(1), 1, lastUnread = 789,
+            captureWasRunning = true)
         PreferencesReaderMemoryStore(prefs).save(memory)
         assertEquals(memory, PreferencesReaderMemoryStore(prefs).load())
         val repo = ReaderReadinessRepository(PreferencesReaderMemoryStore(prefs),

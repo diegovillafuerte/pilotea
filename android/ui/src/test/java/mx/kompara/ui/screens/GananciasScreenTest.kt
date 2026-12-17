@@ -162,6 +162,36 @@ class GananciasScreenTest {
         compose.onNodeWithText("Listo. Abre tu app de viajes.").assertExists()
     }
 
+    /** The first day's example chip never covers its "Ejemplo" label; at 1.3× it used to hide the label's last letter. */
+    @Test fun `the first day's example chip stays clear of its label at every text size`() {
+        var font by mutableFloatStateOf(1f)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme {
+            Box(Modifier.width(393.dp).height(852.dp)) { GananciasFixtureHost("L2", Modifier.fillMaxSize()) }
+        } } }
+        for (scale in listOf(1f, 1.1f, 1.15f, 1.2f, 1.3f, 1.5f, 2f)) {
+            compose.runOnIdle { font = scale }
+            compose.waitForIdle()
+            val label = compose.onNodeWithText("Ejemplo").fetchSemanticsNode().boundsInRoot
+            val chip = compose.onAllNodes(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role,
+                androidx.compose.ui.semantics.Role.Image)).fetchSemanticsNodes().single().boundsInRoot
+            assertTrue("at ${scale}x the chip $chip covers the label $label", !chip.overlaps(label))
+        }
+    }
+
+    /** TD-V4-17 follow-up: with the battery restricted before any read, the battery step sits under the main button, as on L3. */
+    @Test fun `a restricted battery on the first day offers the battery step under the main button`() {
+        val f = fixture
+        var state by mutableStateOf(f.ganancias("L2"))
+        var opened = 0
+        compose.setContent { KomparaTheme { GananciasContent(state, 0, DayDetailUiState.Loading(""), f.weekState("L5"),
+            GananciasActions(battery = { opened++ })) } }
+        compose.onNodeWithText("Abrir Uber para probar").assertIsDisplayed()
+        compose.onNodeWithText(GananciasStats.SECONDARY).assertDoesNotExist()
+        compose.runOnIdle { state = GananciasStats.of(f.today("L2"), f.readiness("battery"), mx.kompara.data.settings.Settings.DEFAULT) }
+        compose.onNodeWithText(GananciasStats.SECONDARY).assertIsDisplayed().performClick()
+        assertEquals(1, opened)
+    }
+
     /** C-07's row has no kit frame: "avisos" is L2 with the ask due, day at 393 dp and night at 320 dp / 2×. */
     @Test fun `the notices' row matches its reviewed baselines`() {
         var dark by mutableStateOf(false)
@@ -350,7 +380,7 @@ class GananciasScreenTest {
         }, java.time.Clock.fixed(f.afternoon, f.zone)).apply { disclosure(true); observeEnvironment(true, false); bound() }
         val rollup = mx.kompara.metrics.rollup.RollupRecomputer(db, db.offerDao(), db.tripDao(), db.shiftDao(), db.aggregateDao(), running,
             java.time.Clock.fixed(f.afternoon, f.zone))
-        val vm = mx.kompara.ui.stats.GananciasViewModel(androidx.lifecycle.SavedStateHandle(), mx.kompara.ui.stats.SelectedPeriod(prefs),
+        val vm = mx.kompara.ui.stats.GananciasViewModel(androidx.lifecycle.SavedStateHandle(),
             snapshots, reader, prefs, repo, clock, f.zone)
         val day = mx.kompara.ui.stats.DayDetailViewModel(androidx.lifecycle.SavedStateHandle(), snapshots, repo, prefs,
             mx.kompara.metrics.OfferCorrections(db, rollup, f.zone), clock)
@@ -386,6 +416,7 @@ class GananciasScreenTest {
             compose.onNodeWithText("Batería con restricciones", substring = true).assertExists()
             compose.onNodeWithText("puede apagar el semáforo", substring = true).assertExists()
             compose.onNodeWithText("Abre tu app de viajes.").assertExists()
+            compose.onNodeWithText(GananciasStats.SECONDARY).assertIsDisplayed()
             V4Snapshot.assertNothingClipped(compose, name)
             V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
         }

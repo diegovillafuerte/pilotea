@@ -116,6 +116,8 @@ class GananciasStatsTest {
         assertEquals(HoyMode.FIRST_DAY, restricted.mode)
         assertEquals(GananciasStatus("Batería con restricciones", "puede apagar el semáforo", StatusGlyph.ATTENTION, true), restricted.status)
         assertEquals("Abre tu app de viajes.", restricted.firstDay!!.headline)
+        assertTrue("the battery step under the main button", restricted.firstDay!!.battery)
+        assertFalse(f.ganancias("L2").firstDay!!.battery)
         // With history but no read today, the same line; unrestricted, L2 as drawn.
         val day = GananciasStats.of(f.today("empty"), f.readiness("empty").copy(batteryRestricted = true), Settings.DEFAULT)
         assertEquals(HoyMode.DAY, day.mode); assertEquals(restricted.status, day.status)

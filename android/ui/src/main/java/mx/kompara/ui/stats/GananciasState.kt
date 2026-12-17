@@ -43,8 +43,10 @@ data class DayLine(val prefix: String, val amount: String, val suffix: String, v
 }
 
 /** L2: its headline and line, the two defaults, one tap from being changed, and the example chip. */
+/** [battery]: the battery is restricted before any read; the battery step sits under the main button, as on L3. */
 data class FirstDay(val limits: String, val limitsDetail: String, val cost: String?, val costDetail: String?, val example: ReglaModel,
-    val headline: String = "Listo. Abre tu app de viajes.", val line: String = "En tu primera oferta verás el semáforo.")
+    val headline: String = "Listo. Abre tu app de viajes.", val line: String = "En tu primera oferta verás el semáforo.",
+    val battery: Boolean = false)
 
 data class GananciasUiState(
     val mode: HoyMode = HoyMode.LOADING,
@@ -115,7 +117,7 @@ object GananciasStats {
                 earnings = hasHistory)
         }
         if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings)
-            .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.") else it }
+            .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.", battery = true) else it }
             // C-08: a card the reader showed "Sin lectura" on is not a read, so the first day stays; its promise changes,
             // on the day it happened only.
             .let { first -> reader.lastUnreadAt?.takeIf { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == date }

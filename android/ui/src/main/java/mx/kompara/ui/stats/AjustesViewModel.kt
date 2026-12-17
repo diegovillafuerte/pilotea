@@ -37,7 +37,9 @@ fun costDate(date: LocalDate, today: LocalDate = date) = date.format(spanishDate
 fun settingsReaderText(reader: ReaderReadiness, captureMissing: Boolean = false): String =
     if (captureMissing && reader.phase != ReaderPhase.OFF) "Apagado · falta otro permiso" else when (reader.phase) {
     ReaderPhase.OFF -> if (reader.permission == false) "Apagado · falta el permiso" else "Apagado · sin lectura"
-    ReaderPhase.PREPARED -> if (reader.permission == true) "Preparado · permiso listo" else "Comprobando el permiso"
+    // TD-V4-17: before a read can raise ATTENTION, a restricted battery is said here too, as on Ganancias.
+    ReaderPhase.PREPARED -> if (reader.permission != true) "Comprobando el permiso"
+        else if (reader.batteryRestricted) "Preparado · batería con restricciones" else "Preparado · permiso listo"
     ReaderPhase.WORKING -> "Funcionando"
     ReaderPhase.ATTENTION -> "Batería con restricciones · aún funciona"
     ReaderPhase.PAUSED -> "Apagado · lo detuviste"

@@ -47,7 +47,7 @@ import java.util.concurrent.Executor
  */
 class SilentScreenshotLane(
     private val readiness: mx.kompara.data.service.ReaderReadinessRepository,
-    coordinator: CaptureCoordinator,
+    private val coordinator: CaptureCoordinator,
     private val recognize: suspend (Bitmap) -> List<OcrBlock>? = OcrEngine()::recognize,
 ) : ScreenReaderLane {
 
@@ -60,6 +60,7 @@ class SilentScreenshotLane(
         // Every bind resets readiness, including devices where this lane can never start.
         ownership.reaffirm()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            coordinator.boundWithoutSilentLane()
             Log.i(TAG, "silent lane unavailable: API below 30; MediaProjection required")
             return@serialized false
         }

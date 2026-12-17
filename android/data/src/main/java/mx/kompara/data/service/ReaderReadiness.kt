@@ -18,6 +18,11 @@ data class ReaderMemory(
     val suppressionCount: Int = 0,
     /** C-08: when the reader last showed "Sin lectura" for a card it could not read; never a financial record. */
     val lastUnread: Long? = null,
+    /**
+     * Screen capture was running when last seen and was not stopped on purpose. Below Android 11 the screen sharing
+     * ends with the process, so a bind that finds none is then a stopped capture ([ReaderReadinessRepository.captureNotRestored]).
+     */
+    val captureWasRunning: Boolean = false,
 )
 data class ReaderSignals(
     val permission: Boolean? = null,
