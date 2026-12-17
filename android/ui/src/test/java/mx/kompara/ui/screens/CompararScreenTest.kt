@@ -123,7 +123,7 @@ class CompararScreenTest {
     @Test fun `the charts read their groups aloud and follow the chosen basis and unit`() {
         val bruto = TuPresentation.of(fixture.k1(), PreferredMetric.IPK, RateBasis.GROSS)
         compose.setContent { KomparaTheme { Host(CompararUiState(tu = bruto)) } }
-        compose.onNodeWithText("Tus viajes · últimas 4 semanas · por km, bruto").assertExists()
+        compose.onNodeWithText("Tus viajes · últimas 4 semanas, hasta ayer · por km, bruto").assertExists()
         compose.onNodeWithText("DiDi te paga \$1.66 más por km.").assertExists()
         compose.onNodeWithContentDescription("DiDi \$13.46, Uber \$11.80").assertExists()
         compose.onNodeWithContentDescription("sábado \$15.50", substring = true).assertExists()

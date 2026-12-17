@@ -86,12 +86,12 @@ class CompararViewModelTest {
             h.seed(30)
             val vm = h.vm()
             val k1 = vm.await { it.tu is TuPresentation.Ready }.tu as TuPresentation.Ready
-            assertEquals("Tus viajes · últimas 4 semanas · por km, neto", k1.header)
+            assertEquals("Tus viajes · últimas 4 semanas, hasta ayer · por km, neto", k1.header)
             assertEquals(listOf("Uber", "DiDi"), k1.apps.bars.map { it.label }) // equal rates keep the platform order
             assertEquals("Uber y DiDi te dejan lo mismo por km.", k1.apps.finding)
             h.settings.saveLimits(PlatformThreshold(11.0, 280.0, 9.0, 230.0), PreferredMetric.IPH, RateBasis.GROSS)
             val hour = vm.await { (it.tu as? TuPresentation.Ready)?.header?.endsWith("bruto") == true }.tu as TuPresentation.Ready
-            assertEquals("Tus viajes · últimas 4 semanas · por hora, bruto", hour.header)
+            assertEquals("Tus viajes · últimas 4 semanas, hasta ayer · por hora, bruto", hour.header)
             assertEquals("\$450", hour.apps.bars.first().value) // 150 × 60 / 20 min
         }
     }
