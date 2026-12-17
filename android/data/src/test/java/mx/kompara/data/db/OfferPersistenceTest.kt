@@ -161,6 +161,28 @@ class OfferPersistenceTest {
         } finally { db.close(); context.deleteDatabase(name) }
     }
 
+    // Codex 3, finding 2 on the real schema: a shift's reconciliation retires every trip still open from before it (another
+    // shift's, or a row with no shift that started before it), each with its money and no end, and leaves its own open.
+    @Test fun `a shift's reconciliation retires only the trips open from before it`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
+        try {
+            val dao = db.tripDao()
+            fun trip(shift: Long?, start: Long, platform: String) = TripEntity(shiftId = shift, startedAt = start,
+                platform = platform, grossMxn = 80.0, distanceKm = 8.0, durationMin = 20.0, lifecycle = "ACCEPTED_ESTIMATE")
+            val earlier = listOf(dao.insert(trip(1, at, "DIDI")), dao.insert(trip(null, at + 1_000, "UBER")))
+            val own = listOf(dao.insert(trip(2, at + 60_000, "DIDI")), dao.insert(trip(null, at + 61_000, "UBER")))
+            assertTrue(dao.endOpenBefore(2, at + 50_000))
+            assertEquals(own, dao.allOpen().map { it.id })
+            for (id in earlier) {
+                val trip = dao.findById(id)!!
+                assertEquals("END_UNOBSERVED", trip.lifecycle)
+                assertNull(trip.endedAt)
+                assertEquals(80.0, trip.grossMxn!!, 0.0)
+            }
+            assertFalse("Nothing left from before the shift", dao.endOpenBefore(2, at + 50_000))
+        } finally { db.close() }
+    }
+
     @Test fun `resolving a pending snapshot preserves concurrently recovered money and newer observations`() = runTest {
         val db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
         try {

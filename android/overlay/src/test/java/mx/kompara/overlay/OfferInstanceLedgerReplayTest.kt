@@ -88,7 +88,7 @@ class OfferInstanceLedgerReplayTest {
                 Continuation::class.java).apply { isAccessible = true }.invoke(controller, event, continuation)
         }
         val tracker = TripLifecycleTracker(offers, trips, shifts, recorder, RollupTrigger {})
-        private val epochStart = System.currentTimeMillis()
+        val epochStart = System.currentTimeMillis()
         private var elapsedMs = 0L
         private var nextFrameMs = 0L
         suspend fun frame(blocks: List<OcrBlock>, atMs: Long = nextFrameMs,
@@ -596,6 +596,44 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(147.46, b.grossMxn!!, 0.001)
         assertEquals("CANCELLED", b.lifecycle)
         assertEquals(listOf("ACCEPTED", "CANCELLED"), result.offers.all().map { it.outcome })
+    }
+
+    // Codex 3, finding 2: an older build (0.2.x, 0.3.0) began Tuesday's shift on Uber's idle screen and left Monday's DiDi
+    // trip A open: it began shifts without retiring other apps' trips. The update resumes within that shift: eight
+    // "Buscando" frames, three clean frames of B, "Viaje aceptado", later B's cancellation. A, with its shift or with none
+    // (a row from before trips carried one), takes none of it and keeps its money; B books its own trip and fare.
+    @Test fun `a trip an older build left open before the shift it began takes neither the acceptance nor the cancellation`() {
+        val didi = "com.didiglobal.driver"
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val waiting = listOf(OcrBlock("Buscando", OcrBounds(120, 2150, 960, 2210)))
+        val cancelled = listOf(OcrBlock("¿Por qué cancelaste el viaje?", OcrBounds(100, 140, 980, 220)),
+            OcrBlock("Por favor dinos por qué", OcrBounds(100, 260, 980, 340)))
+        for (shiftless in listOf(false, true)) {
+            val result = replay {
+                val monday = epochStart - 14 * 60 * 60_000L
+                val mondayShift = shifts.insert(ShiftEntity(startedAt = monday, lastEventAt = monday + 3_000, endedAt = monday + 3_000))
+                shifts.insert(ShiftEntity(startedAt = epochStart - 10 * 60_000L))
+                val a = offers.insert(OfferEntity(seenAt = monday, platform = "DIDI", fareMxn = 79.45, distanceKm = 2.4,
+                    durationMin = 24.0, accepted = true, outcome = "ACCEPTED", resolvedAt = monday + 3_000, shiftId = mondayShift))
+                trips.insert(TripEntity(offerId = a, shiftId = mondayShift.takeUnless { shiftless }, startedAt = monday + 3_000,
+                    platform = "DIDI", grossMxn = 79.45, distanceKm = 2.4, durationMin = 24.0, lifecycle = "ACCEPTED_ESTIMATE"))
+                repeat(8) { frame(waiting, it * 850L, chip = null, host = didi) }
+                repeat(3) { frame(didiNext(), 6_800 + it * 850L, host = didi) }
+                frame(accepted, 9_350, host = didi)
+                frame(accepted, 10_200, chip = null, host = didi)
+                frame(cancelled, 120_000, chip = null, host = didi)
+                frame(cancelled, 120_850, chip = null, host = didi)
+            }
+            assertEquals("shiftless=$shiftless", 2, result.trips.all().size)
+            val (a, b) = result.trips.all()
+            assertEquals(79.45, a.grossMxn!!, 0.001)
+            assertEquals("END_UNOBSERVED", a.lifecycle)
+            assertNull(a.endedAt)
+            assertEquals(result.offers.all().last().id, b.offerId)
+            assertEquals(147.46, b.grossMxn!!, 0.001)
+            assertEquals("CANCELLED", b.lifecycle)
+            assertEquals(listOf("ACCEPTED", "CANCELLED"), result.offers.all().map { it.outcome })
+        }
     }
 
     // The card leaves onto the home screen (its idle label unread) and the driver opens the home sheet, whose header
@@ -1281,6 +1319,8 @@ private class ReplayTripDao(private val offers: ReplayOfferDao? = null) : TripDa
     override suspend fun latestOpen(platform: String?): TripEntity? =
         rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
             (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+    override suspend fun allOpen(): List<TripEntity> =
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") }.sortedBy { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

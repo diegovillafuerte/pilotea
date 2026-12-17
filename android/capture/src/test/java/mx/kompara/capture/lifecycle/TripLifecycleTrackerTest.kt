@@ -378,6 +378,41 @@ class TripLifecycleTrackerTest {
         }
     }
 
+    // Codex 3, finding 2: an older build began today's shift and left an earlier shift's DiDi trip open (it began shifts
+    // without retiring other apps' trips). After the update, within that shift, the trip takes no acceptance (the screen
+    // under the card is unknown: the reader just started), no idle and no cancellation, and keeps its money: with its
+    // shift, or with none (a row from before trips carried one).
+    @Test fun `a trip an older build left open before the shift it began takes nothing of that shift`() = runTest {
+        val didi = "com.didiglobal.driver"
+        for (signal in listOf("accept", "idle", "cancel")) for (shiftless in listOf(false, true)) {
+            val offers = FakeOfferDao(); val trips = FakeTripDao(offers); val shifts = FakeShiftDao()
+            val monday = 40_000_000L
+            val tuesday = monday + 14 * 60 * minute
+            val mondayShift = shifts.insert(ShiftEntity(startedAt = monday, lastEventAt = monday + 3_000, endedAt = monday + 3_000))
+            shifts.insert(ShiftEntity(startedAt = tuesday))
+            trips.insert(TripEntity(offerId = 99, shiftId = mondayShift.takeUnless { shiftless }, startedAt = monday + 3_000,
+                platform = "DIDI", grossMxn = 80.0, distanceKm = 8.0, durationMin = 20.0, lifecycle = TripLifecycle.ACCEPTED_ESTIMATE.name))
+            val a = trips.all().single()
+            val t = tracker(offers, trips, shifts, CountingRollupTrigger())
+            val now = tuesday + 10 * minute
+            when (signal) {
+                "accept" -> {
+                    t.handle(LifecycleSignal.OfferSeen(didi, now, card(fare = 150.0).copy(platform = didi)))
+                    t.handle(LifecycleSignal.TripStateEntered(didi, now + 5_000))
+                }
+                "idle" -> t.handle(LifecycleSignal.IdleStateEntered(didi, now))
+                else -> t.handle(LifecycleSignal.TripCancelled(didi, now))
+            }
+            assertEquals("$signal shiftless=$shiftless", a.copy(lifecycle = TripLifecycle.END_UNOBSERVED.name), trips.all().first())
+            if (signal == "accept") {
+                val b = trips.all().last()
+                assertEquals(offers.all().single().id, b.offerId)
+                assertEquals(150.0, b.grossMxn!!, 0.0)
+                assertEquals(OfferOutcome.ACCEPTED.name, offers.all().single().outcome)
+            }
+        }
+    }
+
     @Test
     fun `a short flicker becomes unknown and preserves captured economics`() = runTest {
         val offers = FakeOfferDao()
@@ -828,6 +863,8 @@ private class FakeTripDao(private val offers: FakeOfferDao? = null) : TripDao {
     override suspend fun latestOpen(platform: String?): TripEntity? =
         rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
             (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+    override suspend fun allOpen(): List<TripEntity> =
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") }.sortedBy { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

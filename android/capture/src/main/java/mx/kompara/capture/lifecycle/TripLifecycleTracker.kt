@@ -25,6 +25,8 @@ class TripLifecycleTracker @Inject constructor(
     private val heuristics: TripStateHeuristics = TripStateHeuristics.DEFAULT,
 ) {
     private val mutex = Mutex()
+    /** The shift whose earlier trips this process has retired (see [ensureShift]). */
+    private var reconciledShiftId: Long? = null
 
     /**
      * A failed write (a full disk) costs its own signal, never the ledger: later signals are still booked. The failed
@@ -129,27 +131,35 @@ class TripLifecycleTracker @Inject constructor(
         offerDao.resolvePending(pending.id, outcome.name, now)
     }
 
-    private suspend fun ensureShift(now: Long): Long? {
-        val open = shiftDao.latestOpen() ?: return startShift(now)
-        if (now < open.lastEventAt) return open.id
-        if (now - open.lastEventAt >= ShiftEntity.INACTIVITY_GAP_MS) {
-            shiftDao.update(open.copy(endedAt = open.lastEventAt))
-            return startShift(now)
-        }
-        shiftDao.update(open.copy(lastEventAt = now))
-        return open.id
-    }
-
     /**
      * An open trip only takes what plausibly continues it: signals of its own shift. Nothing was observed for the
      * shift's inactivity gap, so a trip still open then ended unseen (Codex reader 2, blocker 1): a later shift's
      * acceptance, trip screen, end or cancellation is never its own. The cost: a trip that really runs on through the
-     * whole gap with the reader seeing nothing at all keeps its money but no end time.
+     * whole gap with the reader seeing nothing at all keeps its money but no end time. One reconciliation, the first time
+     * this process meets a shift, whoever began it: an older build began shifts and left other apps' trips open
+     * (Codex 3, finding 2). After it, every open trip is this shift's.
      */
-    private suspend fun startShift(now: Long): Long {
-        if (tripDao.endOpenUnobserved()) rollupTrigger.requestRollup()
-        return shiftDao.insert(ShiftEntity(startedAt = now, lastEventAt = now))
+    private suspend fun ensureShift(now: Long): Long? {
+        val shift = currentShift(now)
+        if (shift.id != reconciledShiftId) {
+            if (tripDao.endOpenBefore(shift.id, shift.startedAt)) rollupTrigger.requestRollup()
+            reconciledShiftId = shift.id
+        }
+        return shift.id
     }
+
+    private suspend fun currentShift(now: Long): ShiftEntity {
+        val open = shiftDao.latestOpen() ?: return startShift(now)
+        if (now < open.lastEventAt) return open
+        if (now - open.lastEventAt >= ShiftEntity.INACTIVITY_GAP_MS) {
+            shiftDao.update(open.copy(endedAt = open.lastEventAt))
+            return startShift(now)
+        }
+        return open.copy(lastEventAt = now).also { shiftDao.update(it) }
+    }
+
+    private suspend fun startShift(now: Long): ShiftEntity =
+        ShiftEntity(startedAt = now, lastEventAt = now).let { it.copy(id = shiftDao.insert(it)) }
 }
 
 fun interface RollupTrigger { fun requestRollup() }

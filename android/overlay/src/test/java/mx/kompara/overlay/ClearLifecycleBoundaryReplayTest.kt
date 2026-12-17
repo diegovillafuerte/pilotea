@@ -598,6 +598,8 @@ internal class BoundaryTripDao(private val offers: BoundaryOfferDao? = null) : T
     override suspend fun latestOpen(platform: String?): TripEntity? =
         rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
             (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+    override suspend fun allOpen(): List<TripEntity> =
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") }.sortedBy { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

@@ -53,16 +53,16 @@ interface TripDao {
     }
 
     /**
-     * A new shift began (Codex reader 2, blocker 1): every trip still open belongs to an earlier one, so its end went
-     * unseen. Like [acceptSuperseding], each keeps its economics and no end time and leaves the open set. True if any did.
+     * A trip still open from before shift [shiftId] ended unseen (Codex reader 2, blocker 1), whoever began the shift: an
+     * older build (0.2.x, 0.3.0) began shifts without retiring other apps' trips (Codex 3, finding 2). A row from before
+     * trips carried a shift is earlier when it started before [shiftStartedAt]. Like [acceptSuperseding], each keeps its
+     * economics and no end time and leaves the open set. True if any did.
      */
     @Transaction
-    suspend fun endOpenUnobserved(): Boolean {
-        var ended = false
-        while (true) {
-            update((latestOpen() ?: return ended).copy(lifecycle = "END_UNOBSERVED"))
-            ended = true
-        }
+    suspend fun endOpenBefore(shiftId: Long, shiftStartedAt: Long): Boolean {
+        val earlier = allOpen().filter { trip -> trip.shiftId?.let { it != shiftId } ?: (trip.startedAt < shiftStartedAt) }
+        earlier.forEach { update(it.copy(lifecycle = "END_UNOBSERVED")) }
+        return earlier.isNotEmpty()
     }
 
     /** An explicit correction affects only this trip and keeps all captured economics for audit. */
@@ -103,6 +103,10 @@ interface TripDao {
     /** The most recent still-open trip (endedAt IS NULL) — closed by the trip-end heuristic (B-039). */
     @Query("SELECT * FROM trips WHERE endedAt IS NULL AND lifecycle IN ('ACCEPTED_ESTIMATE', 'IN_PROGRESS', 'UNKNOWN') AND (:platform IS NULL OR platform = :platform) ORDER BY startedAt DESC LIMIT 1")
     suspend fun latestOpen(platform: String? = null): TripEntity?
+
+    /** Every still-open trip, as [latestOpen] counts them. */
+    @Query("SELECT * FROM trips WHERE endedAt IS NULL AND lifecycle IN ('ACCEPTED_ESTIMATE', 'IN_PROGRESS', 'UNKNOWN') ORDER BY startedAt ASC")
+    suspend fun allOpen(): List<TripEntity>
 
     @Query("SELECT * FROM trips WHERE startedAt >= :from AND startedAt < :until ORDER BY startedAt ASC")
     suspend fun startedBetween(from: Long, until: Long): List<TripEntity>
