@@ -224,6 +224,39 @@ class OcrLifecycleClassifierTest {
         assertEquals(false, clear.offerIdentityUnresolved)
     }
 
+    // A-04 review: a trip screen after a card says what showed before the card. A trip screen already up then
+    // comes back the same way whether the card was taken, declined or let go. An idle or unread screen is not
+    // one; before any screen (a new reader, another host) nothing is known.
+    @Test fun `a trip screen after a card says whether a trip screen showed before it`() {
+        val host = "com.ubercab.driver"
+        fun after(vararg before: String, cards: List<OfferCard> = listOf(uberCard)): Boolean? {
+            val c = OcrLifecycleClassifier()
+            before.forEachIndexed { i, text -> c.onFrame(text, null, false, host, i.toLong()) }
+            cards.forEachIndexed { i, card -> c.onFrame("", card, true, host, 10L + i) }
+            return (c.onFrame("Agenda de viajes", null, false, host, 20) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
+        }
+        assertEquals(true, after("Agenda de viajes"))
+        assertEquals(true, after("Viaje en curso | Finalizar viaje"))
+        assertEquals(true, after("Agenda de viajes", cards = listOf(uberCard, uberCard.copy(fare = 50.0))))
+        assertEquals(false, after("Agenda de viajes", "mapa ilegible"))
+        assertEquals(false, after("Buscando viajes"))
+        assertNull(after())
+
+        // Several cards over the trip screen, each back to it.
+        frame(text = "Agenda de viajes", t = 1)
+        frame(card = uberCard, t = 2)
+        assertEquals(true, (frame(text = "Agenda de viajes", t = 3) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        frame(card = uberCard.copy(fare = 50.0), t = 4)
+        assertEquals(true, (frame(text = "Agenda de viajes", t = 5) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        // A restarted capture or another host knows nothing of the screen before its first card.
+        classifier.onCaptureEnd(6)
+        frame(card = uberCard, t = 7)
+        assertNull((frame(text = "Agenda de viajes", t = 8) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        val didi = "com.didiglobal.driver"
+        frame(card = uberCard.copy(platform = didi), host = didi, t = 9)
+        assertNull((frame(text = "Viaje aceptado", host = didi, t = 10) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+    }
+
     @Test fun `observed underway phase is distinct from accepted estimate`() {
         val accepted = frame(text = "Agenda de viajes", t = 1) as LifecycleSignal.TripStateEntered
         assertEquals(false, accepted.inProgress)

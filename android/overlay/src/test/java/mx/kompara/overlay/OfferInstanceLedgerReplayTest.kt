@@ -253,9 +253,10 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(147.46, trip.grossMxn!!, 0.001)
     }
 
-    // A-04: Uber's next request while a trip runs. Taken, it is its own trip, booked once however often
-    // the trip screen comes back; the first trip keeps its money and gets no end time.
-    @Test fun `an offer taken during a running trip is its own trip, booked once`() {
+    // A-04 review: Uber's next request while trip A's screen is up. Declined, left to time out or taken, the
+    // card leaves and A's screen comes back: the same frames. Nothing is booked for it (unconfirmed, never
+    // invented money) and A stays open with its money. (This replay used to assert a second trip.)
+    @Test fun `an offer over a trip screen that comes back is never booked`() {
         val result = replay {
             frame(fixture(), 0)
             frame(s25AcceptedScreen(), 300)
@@ -266,11 +267,57 @@ class OfferInstanceLedgerReplayTest {
             frame(emptyList(), 64_800, chip = null)
             frame(s25AcceptedScreen(), 65_700, chip = null)
         }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
+        assertNull(a.endedAt)
+    }
+
+    // A-04: trip A's end went unseen (a screen no marker reads came after it). A card over that screen, then
+    // an accepted screen: a new acceptance with its own trip; A keeps its money and gets no end time.
+    @Test fun `an offer taken over a screen that is no trip screen is its own trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            frame(listOf(OcrBlock("Resumen del día", OcrBounds(120, 140, 960, 220))), 1_800_000, chip = null)
+            repeat(3) { frame(nextOffer(changedLegs = true), 1_860_000 + it * 900L) }
+            frame(s25AcceptedScreen(), 1_863_000)
+            frame(s25AcceptedScreen(), 1_863_900, chip = null)
+        }
         assertEquals(listOf("ACCEPTED", "ACCEPTED"), result.offers.all().map { it.outcome })
         assertEquals(result.offers.all().map { it.id }, result.trips.all().map { it.offerId })
         assertEquals(listOf(79.45, 147.46), result.trips.all().map { it.grossMxn })
         assertEquals("END_UNOBSERVED", result.trips.all().first().lifecycle)
         assertNull(result.trips.all().first().endedAt)
+    }
+
+    // A-04 review: A's accepted header stays visible above a stacked card. One frame loses the card's
+    // signature, so the header ends the card at once and the card comes back as a new session. Neither
+    // that frame nor the driver's real choice books the card: A's screen was up before it.
+    @Test fun `a stacked card under an accepted header with a one-frame dropout is never booked`() {
+        val header = s25AcceptedScreen().first()
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            frame(listOf(header) + nextOffer(changedLegs = true), 60_000)
+            frame(listOf(header) + nextOffer(changedLegs = true), 60_900)
+            frame(s25AcceptedScreen(), 61_800)
+            frame(listOf(header) + nextOffer(changedLegs = true), 62_700)
+            frame(listOf(header) + nextOffer(changedLegs = true), 63_600)
+            frame(s25AcceptedScreen(), 64_500)
+            frame(s25AcceptedScreen(), 65_400, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED", "UNKNOWN", "UNKNOWN"), result.offers.all().map { it.outcome })
+        assertEquals(listOf(147.46, 147.46), result.offers.all().drop(1).map { it.fareMxn })
+        assertTrue(result.offers.all().drop(1).none { it.accepted })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
     }
 
     // A-09: offer A, then minutes in another app; back on Uber a different offer has the same trip leg.

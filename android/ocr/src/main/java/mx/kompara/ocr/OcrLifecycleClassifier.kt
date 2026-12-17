@@ -49,6 +49,8 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     private var lastHost: String? = null
     /** A-02: the last published card was of unresolved identity (possibly the next offer's first frame). */
     private var offerIdentityUnresolved = false
+    /** A-04 review: the phase before the current card was a trip screen; null when none was seen before it. */
+    private var tripScreenBeforeOffer: Boolean? = null
 
     /**
      * Reset to the initial phase. Called when capture restarts (re-consent) so a stale OFFER phase
@@ -61,6 +63,7 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         sessionOfferKey = null
         lastHost = null
         offerIdentityUnresolved = false
+        tripScreenBeforeOffer = null
     }
 
     /** Suspension retains deduplication and emitted fields for this host's unchanged card. */
@@ -102,13 +105,20 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         identityUnresolved: Boolean = false,
     ): LifecycleSignal? {
         val hostChanged = lastHost != hostPackage
-        if (hostChanged) { phase = Phase.NONE; offerEmitted = false; sessionOfferKey = null; offerIdentityUnresolved = false }
+        if (hostChanged) {
+            phase = Phase.NONE; offerEmitted = false; sessionOfferKey = null; offerIdentityUnresolved = false
+            tripScreenBeforeOffer = null
+        }
         lastHost = hostPackage
         // OFFER phase: an offer card is on screen (debounced), parsed this frame or not.
         if (offerPresent) {
             val entering = phase != Phase.OFFER
+            if (entering) {
+                offerEmitted = false // a fresh offer session begins
+                // A trip screen already up before the card comes back alike whether it is taken or not.
+                tripScreenBeforeOffer = if (phase == Phase.NONE) null else phase == Phase.ACCEPTED || phase == Phase.TRIP
+            }
             phase = Phase.OFFER
-            if (entering) offerEmitted = false // a fresh offer session begins
             if (card == null) return null // garbled frame: hold the session, nothing to emit yet
             // Until a card re-establishes the held identity, the held offer is no acceptance candidate.
             offerIdentityUnresolved = identityUnresolved
@@ -143,9 +153,9 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
         phase = next
         return when (next) {
             Phase.TRIP -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs, inProgress = true,
-                offerIdentityUnresolved = offerIdentityUnresolved)
+                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
             Phase.ACCEPTED -> LifecycleSignal.TripStateEntered(hostPackage, timestampMs,
-                offerIdentityUnresolved = offerIdentityUnresolved)
+                offerIdentityUnresolved = offerIdentityUnresolved, tripScreenBeforeOffer = tripScreenBeforeOffer)
             Phase.IDLE -> LifecycleSignal.IdleStateEntered(hostPackage, timestampMs)
             Phase.CANCELLED -> LifecycleSignal.TripCancelled(hostPackage, timestampMs)
             else -> LifecycleSignal.ObservationLost(hostPackage, timestampMs)

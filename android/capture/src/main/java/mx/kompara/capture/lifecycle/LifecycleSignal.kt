@@ -36,12 +36,16 @@ sealed interface LifecycleSignal {
      * The host is showing a **trip-like** screen (navigation/active-trip), per the heuristic markers.
      * Used to confirm an acceptance and to keep an open trip alive. [offerIdentityUnresolved]: the last
      * card before it was of unresolved identity (A-02), so the acceptance cannot be linked to an offer.
+     * [tripScreenBeforeOffer]: the screen seen just before the last card was a trip screen (true), another
+     * screen (false), or none was seen since the reader started (null). A trip screen that was already up
+     * comes back the same way whether the card was taken, declined or left to time out.
      */
     data class TripStateEntered(
         override val packageName: String,
         override val timestampMs: Long,
         val inProgress: Boolean = false,
         val offerIdentityUnresolved: Boolean = false,
+        val tripScreenBeforeOffer: Boolean? = null,
     ) : LifecycleSignal
 
     /**
