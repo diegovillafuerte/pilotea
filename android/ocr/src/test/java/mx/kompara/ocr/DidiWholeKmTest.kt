@@ -8,8 +8,8 @@ import org.junit.Test
  * DiDi prints whole kilometres with no decimal on some cards (`59 min (30 km)`), and OCR can also drop
  * the point from a decimal (`31 min (50 km)` among `31 min (5.0 km)`). A km token of two or more digits
  * with no separator has two readings, as printed and with the point restored. A reading is plausible
- * from 5 to 110 km/h at the row's own minutes (the bounds and the frames they come from: v5 A-01 in the
- * report). The one plausible reading wins; when both are plausible, neither is, or the minutes are
+ * from 5 to 110 km/h at the row's own minutes (the bounds' evidence: `DidiOcrParser.MIN_READING_KMH`,
+ * review A-01). The one plausible reading wins; when both are plausible, neither is, or the minutes are
  * unread, the distance is withheld: no verdict from a guess. Per row, per frame, no memory. A token
  * with its separator, a single digit and metres are read as printed.
  */
