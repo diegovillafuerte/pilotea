@@ -219,3 +219,21 @@ describe("request body bounds", () => {
     expect(res.status).toBe(413);
   });
 });
+
+describe("production configuration", () => {
+  it("refuses to build the app on development sign-in or storage", () => {
+    const saved = { ...process.env };
+    try {
+      for (const key of Object.keys(process.env)) {
+        if (key.startsWith("TWILIO_") || key.startsWith("R2_")) delete process.env[key];
+      }
+      process.env.NODE_ENV = "production";
+      expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(/TWILIO_/);
+      process.env.TWILIO_ACCOUNT_SID = "AC123";
+      process.env.TWILIO_AUTH_TOKEN = "tok";
+      expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(/R2_/);
+    } finally {
+      process.env = saved;
+    }
+  });
+});

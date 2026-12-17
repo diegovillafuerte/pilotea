@@ -133,15 +133,26 @@ export class MemoryStorage implements StorageAdapter {
  * Build the storage adapter from the environment: R2 when fully configured,
  * else an in-memory adapter (dev/CI). Keeps production wiring a one-liner while
  * letting tests and local runs work with zero credentials.
+ *
+ * With NODE_ENV=production a missing variable throws instead: the memory store
+ * would lose originals on restart, and account deletion could not reach the
+ * ones already in R2, so the server refuses to start rather than run on it.
  */
-export function storageFromEnv(): StorageAdapter {
-  const endpoint = process.env.R2_ENDPOINT;
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
-  const bucket = process.env.R2_BUCKET_NAME;
+export function storageFromEnv(env: NodeJS.ProcessEnv = process.env): StorageAdapter {
+  const endpoint = env.R2_ENDPOINT;
+  const accessKeyId = env.R2_ACCESS_KEY_ID;
+  const secretAccessKey = env.R2_SECRET_ACCESS_KEY;
+  const bucket = env.R2_BUCKET_NAME;
 
   if (endpoint && accessKeyId && secretAccessKey && bucket) {
     return new R2Storage({ endpoint, accessKeyId, secretAccessKey, bucket });
+  }
+
+  if (env.NODE_ENV === "production") {
+    const missing = ["R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME"];
+    throw new Error(
+      `Production needs R2 storage; not set: ${missing.filter((name) => !env[name]).join(", ")}`,
+    );
   }
 
   return new MemoryStorage();

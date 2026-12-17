@@ -96,6 +96,10 @@ export class TwilioWhatsAppSender implements MessageSender {
  * shared sandbox sender, the same default the web client used. TWILIO_TEMPLATE_SID
  * (an approved Authentication template) is required for production delivery; when
  * unset the sender only works for the sandbox / opted-in testers (see error 63016).
+ *
+ * With NODE_ENV=production a missing credential throws instead: the dev logger
+ * would answer every sign-in request as sent and print the code to the logs, so
+ * the server refuses to start rather than run on it.
  */
 export function senderFromEnv(env: NodeJS.ProcessEnv = process.env): MessageSender {
   const sid = env.TWILIO_ACCOUNT_SID;
@@ -104,6 +108,10 @@ export function senderFromEnv(env: NodeJS.ProcessEnv = process.env): MessageSend
     const from = env.TWILIO_WHATSAPP_FROM ?? "whatsapp:+14155238886";
     const templateSid = env.TWILIO_TEMPLATE_SID;
     return new TwilioWhatsAppSender(sid, token, from, templateSid);
+  }
+  if (env.NODE_ENV === "production") {
+    const missing = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"].filter((name) => !env[name]);
+    throw new Error(`Production needs WhatsApp delivery; not set: ${missing.join(", ")}`);
   }
   return new DevLogSender();
 }
