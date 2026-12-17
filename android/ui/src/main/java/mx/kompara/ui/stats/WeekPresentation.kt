@@ -37,8 +37,12 @@ fun statementDifferences(money: PeriodMoney, statements: List<IncomeRecord>): Li
         StatementDifference(app, captured.fold(BigDecimal.ZERO) { sum, it -> sum + it.record.payment!! }, statement.payment!!)
     }
 
-/** One bar of the week (L4, L5): its height relative to the best day; a day without trips is a hairline. Only the best carries its amount. */
-data class WeekBar(val date: LocalDate, val letter: String, val fraction: Float, val best: Boolean, val value: String?, val elapsed: Boolean) {
+/**
+ * One bar of the week (L4, L5): its height relative to the best day; a day without trips is a hairline. Only the best carries
+ * its amount. [unread]: M2's missing-fare words for a day whose taken trips had no fare read, said instead of its $0.
+ */
+data class WeekBar(val date: LocalDate, val letter: String, val fraction: Float, val best: Boolean, val value: String?, val elapsed: Boolean,
+    val unread: String? = null) {
     val label: String? get() = value?.takeIf { best }
 }
 
@@ -78,9 +82,11 @@ data class WeekPresentation(val snapshot: WeekMoneySnapshot) {
         val bestIndex = best?.let { values.indexOf(it) }
         return values.mapIndexed { i, value ->
             val date = start.plusDays(i.toLong())
+            val unread = snapshot.unreadFareDays.count { it == date }
             WeekBar(date, listOf("L", "M", "M", "J", "V", "S", "D")[i],
                 if (value == null || best == null) 0f else value.divide(best, 6, RoundingMode.HALF_UP).toFloat(),
-                i == bestIndex, snapshot.car.days[i]?.let(Formatters::formatMxnWhole), date <= today)
+                i == bestIndex, snapshot.car.days[i]?.let(Formatters::formatMxnWhole), date <= today,
+                missingFares(unread).takeIf { unread > 0 && snapshot.days[i]?.trips == 0 })
         }
     }
     val car: WeekCar? get() {

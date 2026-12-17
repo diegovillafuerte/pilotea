@@ -423,4 +423,38 @@ class GananciasScreenTest {
         compose.onNodeWithText("Quitar de mi día").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("$9.49 por km neto · arriba de tu meta de $8.00").assertExists()
     }
+
+    /**
+     * M2: Monday's only trip, a DiDi offer taken before its fare was read, is in no day's money. Semana's headings say
+     * one trip and the missing fare; its bar must not tell TalkBack "$0", which is what a day without trips says.
+     */
+    @Test fun `a day whose only trip has no read fare is announced with its missing fare, not $0`() {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(),
+            mx.kompara.data.db.KomparaDatabase::class.java).build()
+        try {
+            val monday = LocalDate.parse("2026-10-19")
+            val zone = java.time.ZoneId.of("America/Mexico_City")
+            fun at(h: Int) = monday.atTime(h, 0).atZone(zone).toInstant().toEpochMilli()
+            val week = kotlinx.coroutines.runBlocking {
+                val running = mx.kompara.data.settings.CostProfileRepository(db.costProfileDao())
+                running.saveRunningCosts(mx.kompara.data.accounting.RunningCostInputs.TYPICAL, at(0), at(0))
+                val offer = db.offerDao().insert(mx.kompara.data.db.entity.OfferEntity(seenAt = at(14), platform = "DIDI", fareMxn = null,
+                    distanceKm = 3.3, durationMin = 22.0, pickupKm = 1.2, tripKm = 2.1, pickupMin = 8.0, tripMin = 14.0,
+                    sessionId = "bid", paymentBasis = "UNCONFIRMED"))
+                db.tripDao().accept(mx.kompara.data.db.entity.TripEntity(offerId = offer, startedAt = at(14) + 5_000, platform = "DIDI",
+                    grossMxn = null, distanceKm = null, durationMin = null))
+                val repo = mx.kompara.metrics.PeriodMoneyRepository(db, running, mx.kompara.data.settings.CarCostRepository(db.carCostDao()))
+                mx.kompara.ui.stats.WeekPresentation(repo.weekSnapshot(mx.kompara.data.accounting.PeriodWindow(monday, monday.plusDays(6),
+                    java.time.Instant.ofEpochMilli(at(15)), zone)))
+            }
+            assertEquals("1 viaje\nFalta la tarifa de 1 viaje", week.quietLine)
+            val f = fixture
+            compose.setContent { KomparaTheme {
+                GananciasContent(f.ganancias("L1"), 1, DayDetailUiState.Loaded(f.dayPresentation("L1")),
+                    mx.kompara.ui.stats.WeekUiState(monday, loading = false, week = week), GananciasActions())
+            } }
+            compose.onNodeWithContentDescription("Lunes 19 oct: Falta la tarifa de 1 viaje").assertExists()
+            compose.onAllNodesWithContentDescription("Lunes 19 oct: $0").assertCountEquals(0)
+        } finally { db.close() }
+    }
 }
