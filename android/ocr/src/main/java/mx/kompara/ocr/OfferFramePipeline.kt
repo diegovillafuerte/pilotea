@@ -556,8 +556,8 @@ class OfferFramePipeline(
 
     /**
      * End visibility, not the offer. Departure/lock/capture interruption hides immediately and
-     * breaks consecutive agreement. A return to either host resumes its own durable session;
-     * only observed absence or corroborated replacement retires it.
+     * breaks consecutive agreement. A return to either host within the parse ceiling resumes its own
+     * durable session; observed absence, corroborated replacement or the ceiling (A-09) retires it.
      */
     fun onCaptureEnd(nowWallMs: Long) {
         currentHost?.let { host ->

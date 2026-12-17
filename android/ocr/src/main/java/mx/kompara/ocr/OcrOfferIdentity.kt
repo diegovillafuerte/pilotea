@@ -161,6 +161,13 @@ internal class OcrOfferSessionTracker {
             reset()
             return update(card, atMs, nowMs, guardAccepted)
         }
+        // A-09: past the parse ceiling since its last complete parse the held card is gone, however long
+        // nobody looked (another app, a capture gap, a frozen process): this frame is a first frame, never a
+        // return. Frames that do come in meet the ceiling through miss() and the pipeline's ceiling check.
+        if (route != null && presence.expired(nowMs)) {
+            reset()
+            return update(card, atMs, nowMs, guardAccepted)
+        }
         if (route != null) presence.onParsed(nowMs)
         val oldTrip = OcrOfferIdentity.from(old)?.tripKey
         if (trip != null && oldTrip != null && trip != oldTrip) {

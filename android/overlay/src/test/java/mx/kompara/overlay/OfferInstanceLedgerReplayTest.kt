@@ -273,6 +273,24 @@ class OfferInstanceLedgerReplayTest {
         assertNull(result.trips.all().first().endedAt)
     }
 
+    // A-09: offer A, then minutes in another app; back on Uber a different offer has the same trip leg.
+    // Nobody looked in between, so it is a new offer with its own row, fare and time.
+    @Test fun `a card after a long unobserved interval is a new offer even with the same trip leg`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            pipeline.onCaptureEnd(System.currentTimeMillis()); yield()
+            frame(revised(fixture()), 180_000)
+            assertEquals(99.45, parsed.last().card.fare!!, 0.001)
+        }
+        val (a, b) = result.offers.all()
+        assertNotEquals(a.sessionId, b.sessionId)
+        assertEquals(79.45, a.fareMxn!!, 0.001)
+        assertEquals("UNKNOWN", a.outcome)
+        assertEquals(99.45, b.fareMxn!!, 0.001)
+        assertEquals(a.seenAt + 180_000, b.seenAt)
+        assertEquals("PENDING", b.outcome)
+    }
+
     // These four to-pickup anchors are transcribed from the device capture in B-084, 2026-06-15.
     private fun didiOffer() = listOf(
         OcrBlock("DiDi", OcrBounds(96, 650, 400, 740)),
@@ -764,14 +782,15 @@ class OfferInstanceLedgerReplayTest {
             frame(candidate, 3000)
             assertEquals(79.45, parsed.last().card.fare!!, 0.001)
             assertEquals(79.45, offers.all().single().fareMxn!!, 0.001)
-            frame(unread, 60_000)
+            // A-09: the gap stays inside the 15 s parse ceiling (it was 57 s, which no card survives).
+            frame(unread, 12_000)
             assertEquals(79.45, parsed.last().card.fare!!, 0.001)
             assertEquals(79.45, offers.all().single().fareMxn!!, 0.001)
             assertEquals(1, signals.filterIsInstance<LifecycleSignal.OfferSeen>().size)
-            frame(candidate, 60_300)
+            frame(candidate, 12_300)
             assertEquals(79.45, parsed.last().card.fare!!, 0.001)
             assertEquals(79.45, offers.all().single().fareMxn!!, 0.001)
-            frame(candidate, 60_600)
+            frame(candidate, 12_600)
             assertEquals(99.45, parsed.last().card.fare!!, 0.001)
             assertEquals(99.45, offers.all().single().fareMxn!!, 0.001)
         }
