@@ -87,9 +87,15 @@ class PeriodMoneyRepository @Inject constructor(
         val records = capturedIncomeRecords(trips, offers, window.asOf.toEpochMilli(), window.zone)
         val shifts = database.shiftDao().overlapping(from, until)
         val costs = CostSchedule(runningCosts.runningVersions(), carCosts.get())
+        // B-08: an offer seen at 23:59:50 and taken at 00:00:02 keeps its trip's status and cancel control on
+        // the day it is listed; its money stays with the day its trip started.
+        val counted = trips.mapNotNull { it.offerId }.toSet()
+        val offerTrips = trips + visibleOffers.filter { it.outcome == "ACCEPTED" && it.id !in counted }
+            .mapNotNull { database.tripDao().forOffer(it.id) }
         DayMoneySnapshot(PeriodAccounting.calculate(window, records, costs,
             shifts.map { TimeInterval(it.startedAt, it.endAsOf(window.asOf.toEpochMilli())) }), visibleOffers, trips, shifts,
-            database.offerPresentationDao().seenBetween(from, until), costs.runningAt(window.asOf.toEpochMilli()), costs.running)
+            database.offerPresentationDao().seenBetween(from, until), costs.runningAt(window.asOf.toEpochMilli()), costs.running,
+            offerTrips)
     }
 
     /** Comparar · Tú: the ledger's taken trips of the 28 days before [asOf]'s day, by app, weekday and hour block. */
@@ -132,6 +138,8 @@ data class DayMoneySnapshot(
     val presentations: List<mx.kompara.data.db.entity.OfferPresentationEntity>,
     val activeCost: RunningCostVersion?,
     val runningCosts: List<RunningCostVersion> = listOfNotNull(activeCost),
+    /** [trips], plus the trip of a listed offer taken after the window (B-08): status and cancellation, never money. */
+    val offerTrips: List<mx.kompara.data.db.entity.TripEntity> = trips,
 )
 data class TodayMoneySnapshot(val today: DayMoneySnapshot, val yesterday: DayMoneySnapshot, val hasHistory: Boolean)
 

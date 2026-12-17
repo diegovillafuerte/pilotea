@@ -47,7 +47,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val date: LocalDate = money.window.start
     val today: LocalDate = money.window.asOf.atZone(money.window.zone).toLocalDate()
     val isToday = date == today
-    val rows = DayDetailBuilder.build(date.toString(), PeriodStats.EMPTY, snapshot.shifts, snapshot.trips, snapshot.offers, emptyList()).offers.rows
+    val rows = DayDetailBuilder.build(date.toString(), PeriodStats.EMPTY, snapshot.shifts, snapshot.offerTrips, snapshot.offers, emptyList()).offers.rows
     val title = date.dayTitle(today)
     val label = if (isToday) "Hoy llevas" else "Ganaste"
     val amount: String? = money.tripContribution?.let(Formatters::formatMxnWhole)
@@ -118,7 +118,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
                 CalculationRow("Por hora, ${basisWord(basis)}", Formatters.formatMxnWhole(value), "${BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()} min")
             } else km?.let { CalculationRow("Por km, ${basisWord(basis)}", Formatters.formatMxn(value), Formatters.formatKm(it)) }
         }
-        val trip = snapshot.trips.firstOrNull { it.offerId == id }
+        val trip = snapshot.offerTrips.firstOrNull { it.offerId == id }
         return OfferDetailModel(id, row.mark, "${clock(row)} · ${appName(raw.platform)} · ${row.outcomeLabel.replaceFirstChar { it.lowercase(spanish) }}",
             row.contributionLabel, evaluation?.contribution?.toBigDecimalOrNull()?.takeIf { row.contributionLabel != null }?.let(Formatters::formatMxnWhole),
             rate?.takeIf { why.startsWith(it) }, why,
