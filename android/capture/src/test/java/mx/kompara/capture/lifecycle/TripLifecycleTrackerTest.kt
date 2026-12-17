@@ -245,6 +245,30 @@ class TripLifecycleTrackerTest {
         assertTrue(offers.all().all { it.outcome == OfferOutcome.ACCEPTED.name })
     }
 
+    // A-02: the card taken was of unresolved identity (maybe the next offer's first frame). The trip
+    // links no offer and the held offer is not booked as taken, with or without an older trip open.
+    @Test fun `an acceptance while the card identity is unresolved links no offer`() = runTest {
+        for (tripOpen in listOf(false, true)) {
+            val offers = FakeOfferDao(); val trips = FakeTripDao(offers)
+            val t = tracker(offers, trips, FakeShiftDao(), CountingRollupTrigger())
+            val t0 = 11_000_000L
+            if (tripOpen) {
+                t.handle(LifecycleSignal.OfferSeen(uber, t0 - 10 * minute, card(fare = 60.0)))
+                t.handle(LifecycleSignal.TripStateEntered(uber, t0 - 10 * minute + 3_000))
+            }
+            t.handle(LifecycleSignal.OfferSeen(uber, t0, card(fare = 79.45, tripKm = 2.4, tripMin = 24.0)))
+            t.handle(LifecycleSignal.TripStateEntered(uber, t0 + 2_700, offerIdentityUnresolved = true))
+            val trip = trips.all().last()
+            assertNull(trip.offerId); assertNull(trip.grossMxn)
+            assertEquals(TripLifecycle.UNKNOWN.name, trip.lifecycle)
+            val held = offers.all().last()
+            assertEquals(OfferOutcome.UNKNOWN.name, held.outcome)
+            assertFalse(held.accepted)
+            assertEquals(if (tripOpen) 2 else 1, trips.all().size)
+            if (tripOpen) assertEquals(60.0, trips.all().first().grossMxn!!, 0.0)
+        }
+    }
+
     // Rows already stuck on phones: an open trip from an earlier day (linked, or a bare UNKNOWN one)
     // stops swallowing acceptances after the update, with no repair step and no invented end.
     @Test fun `a trip left open on an earlier day no longer swallows a new acceptance`() = runTest {

@@ -205,6 +205,25 @@ class OcrLifecycleClassifierTest {
         assertTrue(frame(card = uberCard, t = 3) is LifecycleSignal.OfferSeen)
     }
 
+    // A-02: the last card before the trip screen was of unresolved identity (the next offer's first frame,
+    // still under the held session): the acceptance carries that doubt. A card that re-establishes the
+    // held identity clears it.
+    @Test fun `a trip screen after a card of unresolved identity carries the doubt until identity returns`() {
+        val held = uberCard.copy(sessionId = "a", paymentBasis = "DRIVER_PAYMENT")
+        val next = held.copy(fare = null, paymentBasis = "UNCONFIRMED", tripDistanceKm = 6.3, tripDurationMin = 49.0)
+        assertTrue(classifier.onFrame("", held, true, "com.ubercab.driver", 1) is LifecycleSignal.OfferSeen)
+        assertNull(classifier.onFrame("", next, true, "com.ubercab.driver", 2, identityUnresolved = true))
+        val doubtful = frame(text = "Agenda de viajes", t = 3) as LifecycleSignal.TripStateEntered
+        assertTrue(doubtful.offerIdentityUnresolved)
+
+        val fresh = OcrLifecycleClassifier()
+        fresh.onFrame("", held, true, "com.ubercab.driver", 1)
+        fresh.onFrame("", next, true, "com.ubercab.driver", 2, identityUnresolved = true)
+        fresh.onFrame("", held, true, "com.ubercab.driver", 3)
+        val clear = fresh.onFrame("Agenda de viajes", null, false, "com.ubercab.driver", 4) as LifecycleSignal.TripStateEntered
+        assertEquals(false, clear.offerIdentityUnresolved)
+    }
+
     @Test fun `observed underway phase is distinct from accepted estimate`() {
         val accepted = frame(text = "Agenda de viajes", t = 1) as LifecycleSignal.TripStateEntered
         assertEquals(false, accepted.inProgress)

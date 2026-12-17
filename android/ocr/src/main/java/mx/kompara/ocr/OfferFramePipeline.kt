@@ -433,7 +433,8 @@ class OfferFramePipeline(
             // so the offer session doesn't split on a single OCR dropout — same policy as the chip.
             // Both consumers receive the same stabilized card and immutable session identity.
             lifecycleClassifier.onFrame("", shownCard, signature || sessions.isPresent(), hostPackage, capturedAtMs,
-                observedIdle = observedAbsent, transition = transition)
+                observedIdle = observedAbsent, transition = transition,
+                identityUnresolved = decision?.identityUnresolved == true || contradicts)
                 ?.let { OcrLifecycleBus.tryEmit(it) }
         }
 

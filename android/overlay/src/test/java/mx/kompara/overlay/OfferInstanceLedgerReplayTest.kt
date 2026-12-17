@@ -223,6 +223,36 @@ class OfferInstanceLedgerReplayTest {
     @Test fun `S25 above-card acceptance then identical-leg offer leaves accepted row untouched`() =
         assertFreshOfferAfterS25Acceptance(changedLegs = false)
 
+    // A-02: offer A, then B's first frame (another trip leg), and the card is taken before B's second
+    // frame. Which card was taken is not known: the trip carries no offer, never A's fare or km.
+    @Test fun `accepting a replacement before its second frame books no offer`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            frame(nextOffer(changedLegs = true), 1800)
+            frame(s25AcceptedScreen(), 2700)
+            frame(s25AcceptedScreen(), 3600, chip = null)
+        }
+        val trip = result.trips.all().single()
+        assertNull(trip.offerId); assertNull(trip.grossMxn); assertNull(trip.distanceKm)
+        val a = result.offers.all().single()
+        assertEquals("UNKNOWN", a.outcome)
+        assertFalse(a.accepted)
+    }
+
+    // A-02, the other side: B's second frame confirmed it, so B is the card taken.
+    @Test fun `accepting a confirmed replacement books the replacement`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            frame(nextOffer(changedLegs = true), 1800); frame(nextOffer(changedLegs = true), 2700)
+            frame(s25AcceptedScreen(), 3600)
+            frame(s25AcceptedScreen(), 4500, chip = null)
+        }
+        assertEquals(listOf("UNKNOWN", "ACCEPTED"), result.offers.all().map { it.outcome })
+        val trip = result.trips.all().single()
+        assertEquals(result.offers.all().last().id, trip.offerId)
+        assertEquals(147.46, trip.grossMxn!!, 0.001)
+    }
+
     // A-04: Uber's next request while a trip runs. Taken, it is its own trip, booked once however often
     // the trip screen comes back; the first trip keeps its money and gets no end time.
     @Test fun `an offer taken during a running trip is its own trip, booked once`() {
