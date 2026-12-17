@@ -14,10 +14,12 @@ data class PeriodCalculation(val title: String, val rows: List<CalculationRow>, 
 const val ESTIMATE_NOTE = "Es un estimado. El pago final lo confirma tu app de viajes."
 
 internal fun tripsLabel(trips: Int) = if (trips == 1) "1 viaje" else "$trips viajes"
+/** M2: taken trips whose fare was never read; their money is in no figure. */
+internal fun missingFares(trips: Int) = if (trips == 1) "Falta la tarifa de 1 viaje" else "Faltan las tarifas de $trips viajes"
 internal fun PeriodMoney.electric() = contributions.any { it.runningCostVersion?.inputs?.mode == RunningCostMode.ELECTRIC }
 internal fun PeriodMoney.runningLabel() = if (electric()) "Energía y desgaste" else "Gasolina y desgaste"
 
-fun periodCalculation(money: PeriodMoney, period: String, total: String): PeriodCalculation {
+fun periodCalculation(money: PeriodMoney, period: String, total: String, unreadFares: Int = 0): PeriodCalculation {
     val kms = money.contributions.map { it.record.km }
     val km = if (kms.any { it == null }) null else kms.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add)
     // One cost in force over the period shows its multiplier; a period that spans more than one shows only the km.
@@ -39,6 +41,7 @@ fun periodCalculation(money: PeriodMoney, period: String, total: String): Period
         "El total se calcula antes de redondear cada cifra.".takeIf { rounded },
         "No conservamos tus costos de ${if (money.window.start == money.window.endInclusive) "ese día" else "esos días"}"
             .takeIf { money.unknownHistoricalCost },
+        missingFares(unreadFares).takeIf { unreadFares > 0 },
         ESTIMATE_NOTE,
     ))
 }

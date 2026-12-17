@@ -142,6 +142,85 @@ class PeriodMoneyRepositoryTest {
         } finally { db.close() }
     }
 
+    /**
+     * M2: DiDi's `$41.58` card read with `Aceptar $1.58` starts its session without payment; taken before a clean frame,
+     * its trip has no fare. It counts as a trip, never as money, and Hoy, Semana and Comparar say so or leave it out.
+     */
+    @Test fun `an accepted trip whose fare was never read counts as a trip and never as money`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
+        try {
+            val day = LocalDate.parse("2026-10-19")
+            val zone = ZoneId.of("America/Mexico_City")
+            fun at(h: Int) = day.atTime(h, 0).atZone(zone).toInstant().toEpochMilli()
+            val now = java.time.Instant.ofEpochMilli(at(15))
+            val running = CostProfileRepository(db.costProfileDao())
+            running.saveRunningCosts(RunningCostInputs.TYPICAL, at(0), at(0))
+            val repo = PeriodMoneyRepository(db, running, CarCostRepository(db.carCostDao()))
+            val unread = db.offerDao().insert(OfferEntity(seenAt = at(14), platform = "DIDI", fareMxn = null, distanceKm = 3.3,
+                durationMin = 22.0, pickupKm = 1.2, tripKm = 2.1, pickupMin = 8.0, tripMin = 14.0, sessionId = "bid", paymentBasis = "UNCONFIRMED"))
+            db.tripDao().accept(TripEntity(offerId = unread, startedAt = at(14) + 5_000, platform = "DIDI", grossMxn = null,
+                distanceKm = null, durationMin = null))
+            val settings = mx.kompara.data.settings.Settings.DEFAULT
+            val week = PeriodWindow(day, day.plusDays(6), now, zone)
+            val alone = repo.daySnapshot(PeriodWindow(day, day, now, zone))
+            assertEquals("No fare is invented", 0, alone.money.trips); assertEquals(0, alone.money.payment!!.signum())
+            val hoy = DayPresentation(alone, settings)
+            assertEquals("En curso", hoy.rows.single().outcomeLabel)
+            assertNull("No $0 for a trip whose fare is missing", hoy.amount)
+            assertEquals("1 viaje\nFalta la tarifa de 1 viaje", hoy.quietLine)
+            assertFalse(hoy.calculable)
+            val semana = WeekPresentation(repo.weekSnapshot(week))
+            assertNull(semana.amount)
+            assertEquals("1 viaje\nFalta la tarifa de 1 viaje", semana.quietLine)
+            // With a trip whose fare was read, the money is that trip's alone and the line says one fare is missing.
+            val paid = db.offerDao().insert(OfferEntity(seenAt = at(10), platform = "UBER", fareMxn = 148.0, distanceKm = 12.0,
+                durationMin = 24.0, sessionId = "paid"))
+            db.tripDao().accept(TripEntity(offerId = paid, startedAt = at(10) + 5_000, platform = "UBER", grossMxn = 148.0,
+                distanceKm = 12.0, durationMin = 24.0, endedAt = at(11)))
+            val both = DayPresentation(repo.daySnapshot(PeriodWindow(day, day, now, zone)), settings)
+            assertEquals(1, both.money.trips)
+            assertEquals("$114", both.amount)
+            assertEquals("2 viajes\nFalta la tarifa de 1 viaje\nYa restamos gasolina y desgaste", both.quietLine)
+            assertTrue(both.calculation.notes.contains("Falta la tarifa de 1 viaje"))
+            val both7 = WeekPresentation(repo.weekSnapshot(week))
+            assertEquals("$114", both7.amount)
+            assertEquals("2 viajes · ya restamos gasolina y desgaste\nFalta la tarifa de 1 viaje", both7.quietLine)
+            // Comparar · Tú compares only trips with a fare: the next day's window holds one, at its own rate.
+            val slices = repo.observeSlices(day.plusDays(1).atTime(9, 0).atZone(zone).toInstant(), zone).first()
+            assertEquals(1, slices.trips)
+            assertEquals(113.9 / 12, slices.all.rate(mx.kompara.data.settings.PreferredMetric.IPK, mx.kompara.data.settings.RateBasis.NET)!!
+                .toDouble(), 1e-9)
+            // The next morning, Hoy's line about yesterday says the same.
+            val morning = day.plusDays(1).atTime(9, 0).atZone(zone).toInstant()
+            val reader = mx.kompara.data.service.ReaderReadiness(mx.kompara.data.service.ReaderPhase.WORKING, true, true, true, false,
+                emptyMap(), null, day.plusDays(1), 0)
+            assertEquals("Ayer, lunes 19 oct, ganaste $114. Falta la tarifa de 1 viaje.",
+                GananciasStats.of(repo.observeToday(morning, zone).first(), reader, settings).yesterday!!.text)
+        } finally { db.close() }
+    }
+
+    // M2: B-08's late trip without a read fare: the earlier day says where it counts and that its fare is missing.
+    @Test fun `a trip taken after midnight without a read fare says so on both days`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
+        try {
+            val day = LocalDate.parse("2026-10-31")
+            val zone = ZoneId.of("America/Mexico_City")
+            val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val repo = PeriodMoneyRepository(db, CostProfileRepository(db.costProfileDao()), CarCostRepository(db.carCostDao()))
+            val offer = db.offerDao().insert(OfferEntity(seenAt = midnight - 10_000, platform = "DIDI", fareMxn = null,
+                distanceKm = 3.3, durationMin = 22.0, sessionId = "late", paymentBasis = "UNCONFIRMED"))
+            db.tripDao().accept(TripEntity(offerId = offer, startedAt = midnight + 2_000, platform = "DIDI", grossMxn = null,
+                distanceKm = null, durationMin = null))
+            val asOf = java.time.Instant.ofEpochMilli(midnight + 60_000)
+            val settings = mx.kompara.data.settings.Settings.DEFAULT
+            val october = DayPresentation(repo.daySnapshot(PeriodWindow(day, day, asOf, zone)), settings)
+            assertEquals("Tu viaje cuenta para el día siguiente\nFalta su tarifa", october.quietLine)
+            val november = DayPresentation(repo.daySnapshot(PeriodWindow(day.plusDays(1), day.plusDays(1), asOf, zone)), settings)
+            assertEquals("1 viaje\nFalta la tarifa de 1 viaje", november.quietLine)
+            assertNull(november.amount)
+        } finally { db.close() }
+    }
+
     @Test fun `recompute clears empty captured buckets preserves imports and leaves older dates alone`() = runTest {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
         try {

@@ -2,6 +2,7 @@ package mx.kompara.ui.stats
 
 import mx.kompara.data.accounting.RunningCostMode
 import mx.kompara.data.db.entity.*
+import mx.kompara.data.rollup.unreadFareTrips
 import mx.kompara.data.settings.PreferredMetric
 import mx.kompara.data.settings.RateBasis
 import mx.kompara.data.settings.Settings
@@ -53,25 +54,36 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val isToday = date == today
     val rows = DayDetailBuilder.build(date.toString(), PeriodStats.EMPTY, snapshot.shifts, snapshot.offerTrips, snapshot.offers, emptyList()).offers.rows
     /** B-08: listed offers whose trip started after this day; it counts there, never in this day's money. */
-    private val countedLater = (snapshot.offerTrips - snapshot.trips.toSet()).mapNotNull { it.offerId }.toSet()
+    private val laterTrips = snapshot.offerTrips - snapshot.trips.toSet()
+    private val countedLater = laterTrips.mapNotNull { it.offerId }.toSet()
     private fun later(row: OfferRowModel) = row.counts && row.offerId in countedLater
+    /** M2: those of them whose fare was never read. */
+    private val laterUnread = unreadFareTrips(laterTrips, snapshot.offers, money.window.asOf.toEpochMilli()).mapNotNull { it.offerId }.toSet()
+    /** M2: the day's taken trips, a trip whose fare was never read included; the money has only the fares read. */
+    val trips = money.trips + snapshot.unreadFares
     val title = date.dayTitle(today)
     val label = if (isToday) "Hoy llevas" else "Ganaste"
-    val amount: String? = money.tripContribution?.let(Formatters::formatMxnWhole)
+    /** No figure when no taken trip's fare was read: $0 would invent the missing fares. */
+    val amount: String? = money.tripContribution?.takeIf { money.trips > 0 || snapshot.unreadFares == 0 }?.let(Formatters::formatMxnWhole)
     /** Only a day with taken trips opens Cómo se calculó. */
     val calculable = money.trips > 0
     val quietLine: String = when {
-        money.trips == 0 -> if (isToday) "Aún no hay viajes hoy" else if (rows.isEmpty()) "No registramos ofertas este día"
-            else if (rows.any(::later)) "Tu viaje cuenta para el día siguiente" else "No tomaste ofertas este día"
-        amount == null -> "${tripsLabel(money.trips)}\nFaltan datos para calcular lo que ${if (isToday) "llevas" else "ganaste"}"
-        else -> tripsLabel(money.trips) + (money.hoursOnline.takeIf { it.signum() > 0 }?.let {
+        trips == 0 -> if (isToday) "Aún no hay viajes hoy" else if (rows.isEmpty()) "No registramos ofertas este día"
+            else if (rows.any(::later)) "Tu viaje cuenta para el día siguiente" +
+                (if (rows.any { later(it) && it.offerId in laterUnread }) "\nFalta su tarifa" else "")
+            else "No tomaste ofertas este día"
+        amount == null -> "${tripsLabel(trips)}\n" +
+            if (money.trips == 0) missingFares(snapshot.unreadFares) else "Faltan datos para calcular lo que ${if (isToday) "llevas" else "ganaste"}"
+        else -> tripsLabel(trips) + (money.hoursOnline.takeIf { it.signum() > 0 }?.let {
             " · " + Formatters.formatDuration(it.multiply(BigDecimal(60)).setScale(0, RoundingMode.HALF_UP).toLong())
-        } ?: "") + "\nYa restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste"
+        } ?: "") + (if (snapshot.unreadFares > 0) "\n" + missingFares(snapshot.unreadFares) else "") +
+            "\nYa restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste"
     }
     val section = if (isToday) "Ofertas de hoy" else "Ofertas del día"
     val column = unitWords(settings.preferredMetric, settings.rateBasis)
     /** "Cómo se calculó · hoy", or the day's own title in lower case: "· lunes 19 oct". */
-    val calculation get() = periodCalculation(money, if (isToday) "hoy" else title.replaceFirstChar { it.lowercase(spanish) }, label)
+    val calculation get() = periodCalculation(money, if (isToday) "hoy" else title.replaceFirstChar { it.lowercase(spanish) }, label,
+        snapshot.unreadFares)
 
     fun clock(row: OfferRowModel) = Formatters.formatClock(row.seenAt, money.window.zone)
     fun detail(row: OfferRowModel) = "${clock(row)} · ${outcome(row)}"
