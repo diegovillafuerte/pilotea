@@ -10,13 +10,16 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import mx.kompara.billing.EntitlementRepository
+import mx.kompara.capture.KomparaAccessibilityService
 import mx.kompara.capture.OfferEventPipeline
 import mx.kompara.capture.lifecycle.OcrLifecycleBus
 import mx.kompara.capture.lifecycle.OfferEventLifecycleMapper
 import mx.kompara.capture.lifecycle.TripLifecycleTracker
+import mx.kompara.capture.telemetry.OcrReadOutcomeBus
 import mx.kompara.capture.telemetry.TelemetryCollector
 import mx.kompara.sync.rollup.RollupWorker
 import mx.kompara.sync.aggregate.AggregateSyncScheduler
@@ -37,8 +40,8 @@ import javax.inject.Inject
  * worker, B-034, and the OTA parser-config refresh worker, B-033).
  *
  * In [onCreate] it:
- *  - starts the privacy-safe parse-health telemetry collector observing the existing offer-event
- *    stream and schedules the periodic upload (B-034). The collector runs on an application-scoped
+ *  - starts the privacy-safe parse-health telemetry collectors (the OCR reader's per-offer outcomes and the
+ *    node path's offer events) and schedules the periodic upload (B-034). The collector runs on an application-scoped
  *    supervisor scope so a transient failure never crashes the app or stops capture;
  *  - fires a one-shot [SpecConfigRepository.refresh] so a fresh spec / kill switch is picked up this
  *    session, and enqueues the ~6h periodic [SpecConfigRefreshWorker] for the background cadence
@@ -106,10 +109,16 @@ class KomparaApplication : Application(), Configuration.Provider {
         super.onCreate()
         appScope.launch { runCatching { mx.kompara.ui.export.ExportCache.prune(this@KomparaApplication) } }
 
-        // Observe the offer-event flow and accumulate privacy-safe counters. No screen content
-        // enters telemetry — see TelemetryCollector (B-034).
+        // Accumulate privacy-safe parse-health counters. No screen content enters telemetry — see
+        // TelemetryCollector (B-034). Every supported host is OCR-owned: the node path cannot see their cards, so
+        // its NoCards there are not failed reads, and their reads arrive once per offer from the OCR pipeline
+        // (A-12/B-12). The node path keeps counting any future accessibility-readable host, as the trip ledger does.
         appScope.launch(CoroutineName("parse-telemetry")) {
-            telemetryCollector.collect(offerEventPipeline.offers)
+            telemetryCollector.collect(offerEventPipeline.offers.filterNot {
+                it.packageName in KomparaAccessibilityService.OCR_OWNED_PACKAGES })
+        }
+        appScope.launch(CoroutineName("ocr-telemetry")) {
+            telemetryCollector.collectOcr(OcrReadOutcomeBus.outcomes)
         }
         // A restart must not re-arm work the driver revoked in Tus datos.
         appScope.launch(CoroutineName("sync-scheduling")) {

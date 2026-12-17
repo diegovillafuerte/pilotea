@@ -106,6 +106,28 @@ class TelemetryCollectorTest {
         assertNull("A notice carries no variant to succeed or fail on", dao.get(uber, 500L, 7, "surge", day))
     }
 
+    // A-12/B-12: the OCR reader's outcomes, the reader every supported host runs on, reach the same counters.
+    @Test
+    fun `OCR read outcomes count a success per read offer and a failure per unread one`() = runTest {
+        val dao = FakeCounterDao()
+        val collector = collector(dao)
+
+        collector.collectOcr(kotlinx.coroutines.flow.flowOf(
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.READ, "surge"),
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.READ),
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.FAILED),
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.UNREAD),
+        ))
+
+        val total = dao.get(uber, 500L, 7, TelemetryCounterEntity.TOTAL, day)!!
+        assertEquals(4L, total.attempts)
+        assertEquals(2L, total.successes)
+        assertEquals(2L, total.failures)
+        val surge = dao.get(uber, 500L, 7, "surge", day)!!
+        assertEquals(1L, surge.attempts)
+        assertEquals(1L, surge.successes)
+    }
+
     @Test
     fun `NO_SPEC events are ignored - they are not parser breakages`() = runTest {
         val dao = FakeCounterDao()

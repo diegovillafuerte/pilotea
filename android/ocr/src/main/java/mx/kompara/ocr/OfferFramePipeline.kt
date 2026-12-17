@@ -59,6 +59,8 @@ class OfferFramePipeline(
     private var currentHost: String? = null
     /** WP-AD: the current host's grey unread notice; every host change passes through [onCaptureEnd]. */
     private val notice = UnreadCardNotice()
+    /** A-12/B-12: each offer's read outcome for parse-health telemetry, once per offer, counters only. */
+    private val readTally = OcrReadTally()
     private val active get() = hosts.getValue(requireNotNull(currentHost))
     private val fareStabilizer get() = active.fare
     private val frameOutlierGuard get() = active.outliers
@@ -279,6 +281,7 @@ class OfferFramePipeline(
             disappeared = expired
         }
         if (disappeared) {
+            readTally.ended(hostPackage)
             fareStabilizer.reset()
             frameOutlierGuard.reset()
             // Keep only the accepted offer's region for later in-region trip evidence. The offer
@@ -319,6 +322,7 @@ class OfferFramePipeline(
         if (shownCard != null) {
             if (shownCard.fare != null) readiness?.readOffer(shownCard.platform,
                 shownCard.sessionId ?: "${shownCard.platform}:$capturedAtMs", capturedAtMs, token)
+            shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard.fare != null, shownCard.variant) }
             // Re-assert on EVERY successful parse, not only on a new offer: a Parsed on the bus
             // cancels any in-flight hide, so a stray NoCard from any other source can blank the
             // chip for at most one OCR frame (~300 ms). Downstream distinctUntilChanged collapses
@@ -396,8 +400,10 @@ class OfferFramePipeline(
             val shownMs = notice.shownForMs(now)
             when (notice.onFrame(frame, now)) {
                 UnreadCardNotice.Action.SHOW -> {
-                    if (!wasShown) diagnostics.blocked("UNREAD_NOTICE_SHOWN",
-                        "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
+                    if (!wasShown) {
+                        diagnostics.blocked("UNREAD_NOTICE_SHOWN", "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
+                        readTally.noticeShown(hostPackage)
+                    }
                     OfferEventBus.tryEmit(OfferEvent.Unreadable(hostPackage, capturedAtMs, placementOnly(requireNotNull(parsed))))
                 }
                 UnreadCardNotice.Action.HEARTBEAT ->
