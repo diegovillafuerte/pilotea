@@ -54,6 +54,7 @@ import mx.kompara.parsers.model.HostRect
 import mx.kompara.parsers.model.HostTextBounds
 import mx.kompara.parsers.model.OfferCard
 import mx.kompara.ui.components.ReglaBand
+import mx.kompara.ui.components.ReglaModel
 import mx.kompara.ui.components.ReglaPosition
 import org.junit.Assert.*
 import org.junit.Test
@@ -705,6 +706,59 @@ class OverlayControllerPlacementTest {
         assertNotNull("The Parsed attached the chip", field("composeView").get(controller))
         assertEquals(false, field("softHidden").get(controller))
         return events
+    }
+
+    // A-05: the chip never depends on a ledger write. A full disk refuses the offer row: the driver still gets the
+    // verdict judged for it, and the overlay keeps serving the next offer.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun `a ledger that cannot be written still shows the verdict and keeps the overlay`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        ShadowLog.clear()
+        val full = object : OfferDao by BoundaryOfferDao() {
+            override suspend fun insert(offer: mx.kompara.data.db.entity.OfferEntity): Long =
+                throw android.database.sqlite.SQLiteFullException("database or disk is full")
+        }
+        val controller = controller(full, BoundaryCostProfileDao())
+        try {
+            val events = started(controller) // the chip attached with its verdict: nothing waited on the write
+            fun shown() = (field("chipState\$delegate").get(controller) as MutableState<*>).value as ReglaModel
+            assertTrue("The verdict, not a grey pill: ${shown()}", shown().band is ReglaBand.Rated)
+            events.emit(liveOffer(controller, geometry.packageName, System.currentTimeMillis()).let {
+                it.copy(card = it.card.copy(sessionId = "next", fare = 95.0)) })
+            testScheduler.runCurrent()
+            assertEquals("The next offer is shown too", "next", (field("event").get(controller) as OfferEvent.Parsed).card.sessionId)
+            assertNotNull(field("composeView").get(controller))
+            assertTrue(shown().band is ReglaBand.Rated)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNotNull("The overlay is still running", field("serviceScope").get(controller))
+            val lines = ShadowLog.getLogsForTag("OverlayController").map { it.msg }
+            assertFalse("Types only: $lines", lines.any { "disk" in it || "95" in it })
+        } finally { controller.stop(); Dispatchers.resetMain() }
+    }
+
+    // A-05: a failed presentation row costs that row, never the overlay (and its reader-down tab observer).
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun `a presentation row that cannot be written costs that row only`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        ShadowLog.clear()
+        val presentations = Proxy.newProxyInstance(OfferPresentationDao::class.java.classLoader,
+            arrayOf(OfferPresentationDao::class.java)) { _, method, _ ->
+            when (method.name) {
+                "forSession" -> null
+                "record" -> throw android.database.sqlite.SQLiteFullException("database or disk is full")
+                else -> error("Unexpected DAO call: ${method.name}")
+            }
+        } as OfferPresentationDao
+        val controller = controller(BoundaryOfferDao(), BoundaryCostProfileDao(), presentations)
+        try {
+            started(controller)
+            method("record", OverlayPlacement::class.java).invoke(controller, placement)
+            testScheduler.runCurrent()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNotNull("The overlay is still running", field("serviceScope").get(controller))
+            assertEquals(listOf("presentation row dropped after SQLiteFullException"),
+                ShadowLog.getLogsForTag("OverlayController").map { it.msg }.filter { "dropped" in it || "stopped" in it })
+        } finally { controller.stop(); Dispatchers.resetMain() }
     }
 
     // B5 (round 3): the event path's LayoutUncertain -> heartbeat(processed = processedFrame) wiring.
@@ -1468,7 +1522,8 @@ class OverlayControllerPlacementTest {
             OfferCard(platform = g.packageName, hostGeometry = g)))
     }
 
-    private fun controller(offers: OfferDao = dao(), costs: CostProfileDao = dao()): OverlayController {
+    private fun controller(offers: OfferDao = dao(), costs: CostProfileDao = dao(),
+        presentations: OfferPresentationDao = dao()): OverlayController {
         val store = object : DataStore<Preferences> {
             override val data = flowOf(emptyPreferences())
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = error("No writes")
@@ -1481,7 +1536,7 @@ class OverlayControllerPlacementTest {
             supportedApps(setOf(geometry.packageName, didi.packageName)); bound(); captureRunning(true)
         }
         return OverlayController(OfferRecorder(offers, CostProfileRepository(costs), settings, NetProfitEngine()),
-            settings, OverlayPrefs(store), PresentationRecorder(dao<OfferPresentationDao>()), readiness).also {
+            settings, OverlayPrefs(store), PresentationRecorder(presentations), readiness).also {
             field("overlayContext").set(it, context)
         }
     }

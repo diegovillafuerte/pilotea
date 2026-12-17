@@ -1,5 +1,6 @@
 package mx.kompara.metrics
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,12 +26,16 @@ class OfferRecorder @Inject constructor(
 ) {
     private val mutex = Mutex()
 
+    /**
+     * Judges the offer and books it. When the booking fails (a full disk), the judgement does not: it arrives
+     * unsaved in [UnsavedJudgement], so the chip never depends on a ledger write while the ledger still sees the failure.
+     */
     suspend fun record(sessionId: String, seenAt: Long, offer: TripOffer, source: String, surge: Boolean, observedAt: Long = seenAt): OfferEntity = mutex.withLock {
         offers.forSession(sessionId)?.let { existing ->
             val saved = existing.evaluation
             val enriched = existing.enrichMissingInputs(offer, observedAt,
                 allowOcrRevision = source == "OCR" && saved?.source == "OCR")
-            val updated = if (saved != null && enriched != existing) {
+            val judged = if (saved != null && enriched != existing) {
                 val unit = PreferredMetric.valueOf(saved.unit)
                 val goal = saved.goal.toDouble()
                 val minimum = saved.minimum.toDouble()
@@ -44,10 +49,13 @@ class OfferRecorder @Inject constructor(
                         paymentBasis = enriched.paymentBasis, contribution = result.contributionDecimal,
                         perKm = result.perKmDecimal, perHour = result.perHourDecimal,
                         unavailableReason = result.verdict.unavailableReason))
-                    .let { offers.enrichPending(existing, it) }
-            } else existing
-            offers.touch(existing.id, observedAt)
-            return@withLock updated.copy(lastSeenAt = maxOf(updated.lastSeenAt, observedAt))
+            } else null
+            val unsaved = (judged ?: existing).let { it.copy(lastSeenAt = maxOf(it.lastSeenAt, observedAt)) }
+            return@withLock booked(unsaved) {
+                val updated = judged?.let { offers.enrichPending(existing, it) } ?: existing
+                offers.touch(existing.id, observedAt)
+                updated.copy(lastSeenAt = maxOf(updated.lastSeenAt, observedAt))
+            }
         }
         val saved = settings.settings.first()
         val version = CostSchedule(costs.runningVersions()).runningAt(seenAt)
@@ -63,10 +71,23 @@ class OfferRecorder @Inject constructor(
                 (if (km) threshold.redPerKmMxn else threshold.redPerHourMxn).toBigDecimal().toPlainString(),
                 version?.id, source, offer.paymentBasis, result.contributionDecimal, result.perKmDecimal,
                 result.perHourDecimal, result.verdict.unavailableReason, saved.rateBasis.name))
-        val id = offers.insert(row)
-        if (id == -1L) requireNotNull(offers.forSession(sessionId)) else row.copy(id = id)
+        booked(row) {
+            val id = offers.insert(row)
+            if (id == -1L) requireNotNull(offers.forSession(sessionId)) else row.copy(id = id)
+        }
+    }
+
+    private inline fun booked(judged: OfferEntity, write: () -> OfferEntity): OfferEntity = try {
+        write()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Exception) {
+        throw UnsavedJudgement(judged, error)
     }
 }
+
+/** The ledger refused the write; [row] is what was judged, saved nowhere (a new offer's id is 0). */
+class UnsavedJudgement(val row: OfferEntity, cause: Exception) : Exception(cause)
 
 /** Rehydrate the frozen evaluation; never run old offers through today's limits or costs. */
 fun OfferEntity.recordedMetrics(): OfferMetrics {

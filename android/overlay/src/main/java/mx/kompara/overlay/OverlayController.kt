@@ -739,7 +739,20 @@ class OverlayController @Inject constructor(
         if (lastRecord == key) return
         lastRecord = key
         val at = System.currentTimeMillis()
-        serviceScope?.launch { presentations.record(key.first, decision, rated, at) }
+        persist("presentation row") { presentations.record(key.first, decision, rated, at) }
+    }
+
+    /** A-05: a failed write (a full disk) costs that write, never the overlay and its reader-down tab. Types only. */
+    private fun persist(what: String, write: suspend () -> Unit) {
+        serviceScope?.launch {
+            try {
+                write()
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                Log.e(TAG, "$what dropped after ${error.javaClass.simpleName}")
+            }
+        }
     }
 
     private fun hideUntilSettled(reason: String = "LAYOUT_PENDING", details: String = "") {
@@ -803,7 +816,7 @@ class OverlayController @Inject constructor(
         val key = OverlayPositionKey(g.packageName, v.orientation)
         savedPositions[key] = resolved; savedPosition = resolved
         applyPlacement(current.copy(position = resolved))
-        serviceScope?.launch { prefs.savePosition(key, resolved) }
+        persist("chip position") { prefs.savePosition(key, resolved) }
     }
 
     private fun readViewport(applied: WindowInsets? = composeView?.rootWindowInsets): OverlayViewport {

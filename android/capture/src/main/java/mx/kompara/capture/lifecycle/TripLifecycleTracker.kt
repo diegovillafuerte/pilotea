@@ -38,7 +38,9 @@ class TripLifecycleTracker @Inject constructor(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                Log.e("KomparaCapture", "trip-ledger dropped one ${signal.javaClass.simpleName} after ${error.javaClass.simpleName}")
+                // The cause first: a refused offer row arrives as the recorder's UnsavedJudgement.
+                Log.e("KomparaCapture", "trip-ledger dropped one ${signal.javaClass.simpleName} after " +
+                    (error.cause ?: error).javaClass.simpleName)
             }
         }
     }
