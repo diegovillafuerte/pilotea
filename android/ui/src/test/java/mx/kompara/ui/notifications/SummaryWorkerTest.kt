@@ -109,6 +109,24 @@ class SummaryWorkerTest {
         val text = shadowOf(manager).allNotifications.single().extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
         assertTrue(text, text.startsWith("1 viaje ·"))
     }
+    /** M2: a taken trip whose fare was never read: no money, but a trip of its day and week, as Hoy and Semana count it. */
+    private suspend fun seedUnread(day: String) {
+        val start = LocalDate.parse(day).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val offer = db.offerDao().insert(OfferEntity(seenAt = start, platform = "DIDI", fareMxn = null, distanceKm = 3.3,
+            durationMin = 22.0, outcome = "ACCEPTED", paymentBasis = "UNCONFIRMED"))
+        db.tripDao().insert(TripEntity(offerId = offer, startedAt = start, endedAt = start + 1_320_000, platform = "DIDI",
+            grossMxn = null, distanceKm = 3.3, durationMin = 22.0, lifecycle = "FINISHED", paymentBasis = "UNCONFIRMED"))
+    }
+    private fun text() = shadowOf(manager).allNotifications.single().extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
+    @Test fun `the week and day summaries count a taken trip whose fare was never read`() = runTest {
+        settings.setOnboardingCompleted(true); seed("2026-10-12"); seedUnread("2026-10-13")
+        assertEquals(ListenableWorker.Result.success(), worker(NoticeKind.WEEK, delivery()).doWork())
+        assertTrue(text(), text().startsWith("2 viajes ·"))
+        manager.cancelAll()
+        seed(); seedUnread("2026-10-19")
+        assertEquals(ListenableWorker.Result.success(), worker(NoticeKind.DAY, delivery()).doWork())
+        assertTrue(text(), text().startsWith("2 viajes"))
+    }
     @Test fun `month worker is factual without regulatory gate and defers until safe`() = runTest {
         settings.setOnboardingCompleted(true); seed("2026-09-20")
         DrivingActivity.foreground("com.didiglobal.driver")
