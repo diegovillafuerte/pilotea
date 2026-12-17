@@ -1059,6 +1059,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** 0.3.1 product check. `TusDatosViewModel` erases through `uploads.revoke(deleting = true)`, and `UploadPrivacy.revoke` then calls `telemetry(false)`: `telemetryEnabled` is saved false and the upload is cancelled. The dialog and the result line say "Tu cuenta, tus costos y tus límites se conservan" and do not name the switch, which shows off after "Continuar" until the driver turns it back on. The same deleting path serves account deletion and is tested (`PrivacyViewModelsTest`, "deletion cancels telemetry too").
 - **Why deferred:** it errs toward privacy, the copy is the founder's, and the product check left it for later.
 - **When to fix:** with the next Tus datos wording pass: either keep the driver's choice on a local erase (erasing the counters already clears local data), or name it in the dialog and the result line ("… y se apaga Enviar conteos de lectura").
+- **Update (2026-12-17, `wip/v5-recover`):** FIXED by the first option. "Borrar datos del teléfono" keeps "Enviar conteos de lectura" and its periodic upload as the driver left them; the counts and reports waiting to go are erased with the history. "Eliminar mi cuenta" still turns the switch off before the account goes. No wording changed.
 
 ## TD-V4-34: the debug recorder lists and sorts every frame file after each recorded frame
 
