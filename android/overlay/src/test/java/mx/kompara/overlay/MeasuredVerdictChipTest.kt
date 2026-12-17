@@ -81,6 +81,42 @@ class MeasuredVerdictChipTest {
         assertEquals(PlateFormat.FULL,shown().format)
     }
 
+    /**
+     * A-10: at 2× text the ordinary pill is 337 dp wide, and a 320 or 360 dp phone holds at most 296 or 336 dp between its
+     * 12 dp edges, so every slot failed and the offer showed nothing. The plate now falls back to the kit's 1.3× pill,
+     * then to the 1× pill: whichever is the largest that fits. The figure, the colour and the K stay.
+     */
+    @Test fun `at twice the text size a narrow phone still shows the chip with its figure, colour and K`() {
+        var width by mutableIntStateOf(320)
+        var value by mutableStateOf(model)
+        var decision: OverlayPlacement? = null
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f,2f)) { KomparaTheme {
+            val g=geometry(width=width)
+            MeasuredVerdictChip(value,g,OverlayViewport(g.displayBounds,1f,g.orientation),1000,null,true,true,false,
+                VerdictChipCallbacks(),Modifier.testTag("chip")) { decision=it }
+        } } }
+        fun rated(position: ReglaPosition, rate: String, unit: ReglaUnit=ReglaUnit.KM, basis: RateBasis=RateBasis.NET) =
+            ReglaModel(ReglaBand.Rated(position,BigDecimal(rate)),unit,basis)
+        val values=listOf(model, rated(ReglaPosition.ABOVE,"12.3333",basis=RateBasis.GROSS), rated(ReglaPosition.BELOW,"-12.34",basis=RateBasis.GROSS),
+            rated(ReglaPosition.ABOVE,"123.45",basis=RateBasis.GROSS), rated(ReglaPosition.ABOVE,"1234",ReglaUnit.HOUR,RateBasis.GROSS),
+            rated(ReglaPosition.BELOW,"-12345",ReglaUnit.HOUR,RateBasis.GROSS), bid,
+            model.copy(band=ReglaBand.Unavailable(ReglaUnavailable.FARE)), model.copy(band=ReglaBand.Unavailable(ReglaUnavailable.READING)),
+            model.copy(band=ReglaBand.Unavailable(ReglaUnavailable.UNCONFIRMED)))
+        for (w in listOf(320,360)) for (v in values) {
+            compose.runOnIdle { width=w; value=v }
+            compose.waitForIdle()
+            val shown=decision as? OverlayPlacement.Displayed
+            assertNotNull("$w dp, ${v.rateText ?: v.band}: shown",shown)
+            assertTrue("$w dp: ${shown!!.size.width} fits",shown.size.width<=w-24)
+            assertTrue("no smaller than the 1× pill",shown.size.height>=56)
+            // The drawn plate's words (the measuring plates keep none in the semantics tree).
+            compose.onNodeWithText("K").assertExists()
+            compose.onNodeWithText(v.rateText ?: (v.band as ReglaBand.Unavailable).input.headline).assertExists()
+            assertEquals("the drawn plate is the placed one",ChipSize(shown.size.width,shown.size.height),
+                compose.onNodeWithTag("chip").fetchSemanticsNode().size.let { ChipSize(it.width,it.height) })
+        }
+    }
+
     @Test fun `an offer without counter-offers measures the plain pill twice`() {
         var g by mutableStateOf(geometry())
         var decision: OverlayPlacement? = null
@@ -212,6 +248,9 @@ class MeasuredVerdictChipTest {
             Case("placement","S10",value=rated(ReglaPosition.ABOVE,"12.3333",RateBasis.GROSS)),
             Case("placement","S7",geometry(469),1.3f),
             Case("placement","S1",geometry(width=320),1.3f), Case("placement","S1",geometry(),2f),
+            // A-10: at 2× on a 320 or 360 dp phone the plate falls back to the kit's 1.3× pill.
+            Case("placement","S1",geometry(width=320),2f),
+            Case("placement","S10",geometry(width=360),2f,value=rated(ReglaPosition.ABOVE,"12.3333",RateBasis.GROSS)),
             Case("placement-markers","S1",geometry(316,markers=listOf(marker(MapMarkerKind.PICKUP,210,276,227,293),marker(MapMarkerKind.DESTINATION,321,147,339,165)))),
             Case("placement-ring","S1",geometry(342,markers=listOf(marker(MapMarkerKind.DRIVER,159,153,233,227)))),
             Case("placement-ring","S1",geometry(342,markers=listOf(marker(MapMarkerKind.DRIVER,159,153,233,227))),1.3f))

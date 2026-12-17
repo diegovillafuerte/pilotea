@@ -5,7 +5,6 @@ import mx.kompara.data.db.entity.OfferEntity
 import mx.kompara.data.settings.PreferredMetric
 import mx.kompara.metrics.OfferRecorder
 import mx.kompara.metrics.UnsavedJudgement
-import mx.kompara.metrics.counterOffers
 import mx.kompara.metrics.recordedMetrics
 
 /**
@@ -32,7 +31,7 @@ internal class RowBackedVerdict(val row: OfferEntity, val state: VerdictChipStat
                 return RowBackedVerdict(row, VerdictChipState.unread(PreferredMetric.valueOf(evaluation.unit)), paymentShown = false)
             }
             // Pon Tu Precio (plan 4.4): the amounts that reach the row's frozen limits, in its frozen unit and basis.
-            val counters = if (event.card.variant == BID) row.counterOffers() else null
+            val counters = if (event.card.variant == BID) recorder.counterOffers(row) else null
             return RowBackedVerdict(row, VerdictChipState.from(row.recordedMetrics(), counters), paymentShown = true)
         }
 

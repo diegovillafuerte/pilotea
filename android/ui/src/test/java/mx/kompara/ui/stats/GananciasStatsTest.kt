@@ -64,6 +64,9 @@ class GananciasStatsTest {
         // Read offers today: the cause still leads, with what today has kept.
         assertEquals("Hoy llevas $762.", stopped.today!!.text); assertFalse(stopped.todayUnread)
         assertTrue(off.off!!.secondary); assertTrue(stopped.off!!.secondary)
+        // C-09: with history the recovery offers the earnings; a reader never on has none.
+        assertTrue(off.earnings); assertTrue(stopped.earnings); assertFalse(first.earnings)
+        assertTrue(f.ganancias("stopped").earnings)
     }
 
     @Test fun `a stored pause is a stopped reader with one button that turns it back on and no mañana`() {
@@ -99,6 +102,34 @@ class GananciasStatsTest {
         // One offer ever read ends the first day, even if none was read today.
         val read = GananciasStats.of(f.today("L2"), f.readiness("L2").copy(apps = f.readiness("L1").apps), Settings.DEFAULT)
         assertEquals(HoyMode.DAY, read.mode)
+    }
+
+    /**
+     * TD-V4-17: after "Ahora no" on the battery step the reader is prepared with the battery still restricted, and no read
+     * has come to raise the warning (on a Samsung the freezer can stop the reader before one). Ganancias said "Semáforo
+     * preparado · permiso listo" and "Listo. Abre tu app de viajes."; the status line now says the risk and opens the
+     * Semáforo screen, whose button lifts the restriction, and the first day drops its "Listo".
+     */
+    @Test fun `a restricted battery before any read is said on the status line and the first day claims nothing ready`() {
+        val f = fixture
+        val restricted = GananciasStats.of(f.today("L2"), f.readiness("L2").copy(batteryRestricted = true), Settings.DEFAULT)
+        assertEquals(HoyMode.FIRST_DAY, restricted.mode)
+        assertEquals(GananciasStatus("Batería con restricciones", "puede apagar el semáforo", StatusGlyph.ATTENTION, true), restricted.status)
+        assertEquals("Abre tu app de viajes.", restricted.firstDay!!.headline)
+        // With history but no read today, the same line; unrestricted, L2 as drawn.
+        val day = GananciasStats.of(f.today("empty"), f.readiness("empty").copy(batteryRestricted = true), Settings.DEFAULT)
+        assertEquals(HoyMode.DAY, day.mode); assertEquals(restricted.status, day.status)
+        assertEquals("Listo. Abre tu app de viajes.", f.ganancias("L2").firstDay!!.headline)
+        assertEquals(GananciasStatus("Semáforo preparado", "permiso listo", StatusGlyph.WAITING, true), f.ganancias("L2").status)
+    }
+
+    /** C-08: a first offer that got "Sin lectura" changes the first day's promise; the notice is not a read, so L2 stays. */
+    @Test fun `after a card went unread the first day says so`() {
+        val f = fixture
+        val unread = GananciasStats.of(f.today("L2"), f.readiness("L2").copy(lastUnreadAt = f.at(f.date, "13:05").toEpochMilli()), Settings.DEFAULT)
+        assertEquals(HoyMode.FIRST_DAY, unread.mode)
+        assertEquals("Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.", unread.firstDay!!.line)
+        assertEquals("En tu primera oferta verás el semáforo.", f.ganancias("L2").firstDay!!.line)
     }
 
     @Test fun `an empty Hoy with history offers yesterday's line`() {

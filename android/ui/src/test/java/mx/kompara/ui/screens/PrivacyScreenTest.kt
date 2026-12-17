@@ -78,6 +78,8 @@ class PrivacyScreenTest {
         compose.onNodeWithText("La batería lo apagó: quita la restricción.").assertDoesNotExist()
         compose.runOnIdle { entry = "colores" }
         compose.onNodeWithText("Amarillo: entre tu mínimo y tu meta.").assertExists()
+        // C-08: "Sin lectura" also covers a card whose numbers contradict each other, not only a missing one.
+        compose.onNodeWithText("Sin lectura: no pudimos leer esta oferta con seguridad. No mostramos una cifra.").assertExists()
         compose.onNodeWithText("La batería lo apagó: quita la restricción.").assertDoesNotExist()
         compose.onNodeWithText("¿Qué significan los colores?").performClick()
         compose.onNodeWithText("Amarillo: entre tu mínimo y tu meta.").assertDoesNotExist()

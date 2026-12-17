@@ -34,7 +34,7 @@ data class VerdictChipState(val regla: ReglaModel, val grossPerKm: String) {
                 VerdictLevel.RED -> ReglaPosition.BELOW
                 VerdictLevel.UNKNOWN -> null
             }
-            val band = if (position != null && rate != null) ReglaBand.Rated(position, rate)
+            val band = if (position != null && rate != null) ReglaBand.Rated(position, rate, metrics.verdict.under)
                 else ReglaBand.Unavailable(when (metrics.verdict.unavailableReason) {
                     "FARE" -> ReglaUnavailable.FARE
                     "TIME" -> ReglaUnavailable.TIME

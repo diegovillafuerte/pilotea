@@ -18,6 +18,7 @@ import mx.kompara.parsers.model.HostRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -165,6 +166,18 @@ class OfferFramePipelineUnreadNoticeTest {
             val held = result.parsed(i).single().card
             assertTrue("f$i: the session's own unread pill: $held", held.sessionId == sid && held.fare == null)
         }
+    }
+
+    /** C-08: the notice is remembered by the reader (once, with the frame that showed it), so Ganancias can say a card went unread. */
+    @Test fun `a shown notice is remembered by the reader, and nothing before it is`() {
+        val readiness = reader()
+        val result = run(frames(contradictory, 2), readiness = readiness)
+        assertTrue(result.allNotices().isEmpty())
+        assertNull("no notice yet", readiness.state.value.lastUnreadAt)
+        val shown = run(frames(contradictory, 4), readiness = readiness)
+        val first = shown.events.flatten().filterIsInstance<OfferEvent.Unreadable>().first().timestampMs
+        assertEquals(first, readiness.state.value.lastUnreadAt)
+        assertNull("a notice is not a read", readiness.state.value.apps.getValue(uber).lastReadAt)
     }
 
     @Test fun `with the reader not allowed to read the host it never shows`() {

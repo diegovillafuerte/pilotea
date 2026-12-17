@@ -24,6 +24,16 @@ internal fun basisWord(basis: RateBasis) = if (basis == RateBasis.GROSS) "bruto"
 internal fun unitWords(metric: PreferredMetric, basis: RateBasis) = "${if (metric == PreferredMetric.IPH) "por hora" else "por km"}, ${basisWord(basis)}"
 internal fun formatRate(value: BigDecimal, metric: PreferredMetric) =
     if (metric == PreferredMetric.IPH) Formatters.formatPerHourWhole(value) else Formatters.formatPerKm(value)
+/** B-11: the limit a row's frozen mark puts its judged rate under (its minimum when red, its goal when yellow). */
+private val OfferRowModel.under: BigDecimal? get() = when (mark) {
+    OfferMarkState.BELOW -> evaluation?.minimum
+    OfferMarkState.MEETS -> evaluation?.goal
+    else -> null
+}?.toBigDecimalOrNull()
+/** A row's rate in the unit and basis it was judged in, printed under the limit its mark puts it under. */
+private fun OfferRowModel.judgedRate(raw: OfferEntity): BigDecimal? = rate(raw, judgedMetric, judgedBasis)?.let {
+    Formatters.rateUnder(it, if (judgedMetric == PreferredMetric.IPH) 0 else 2, under)
+}
 /** "Lunes 19 oct", the title of a past day (L6). */
 internal fun LocalDate.dayTitle(today: LocalDate): String = format(spanishDate(
     if (year == today.year) "EEEE d MMM" else "EEEE d MMM yyyy")).replaceFirstChar { it.titlecase(spanish) }
@@ -65,7 +75,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
      * beside its frozen mark. The unit is in the suffix ("/h"); a basis other than the current one
      * follows the rate ("$12.33/km bruto"). None for an unread offer.
      */
-    fun rate(row: OfferRowModel): String? = row.rate(raw(row), row.judgedMetric, row.judgedBasis)?.let {
+    fun rate(row: OfferRowModel): String? = row.judgedRate(raw(row))?.let {
         formatRate(it, row.judgedMetric) + if (row.judgedBasis != settings.rateBasis) " ${basisWord(row.judgedBasis)}" else ""
     }
     private fun suppressed(row: OfferRowModel): OfferPresentationEntity? {
@@ -82,7 +92,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
         val basis = row.judgedBasis
         val legacy = raw.inputProvenance == "LEGACY_UNSPECIFIED"
         val cost = snapshot.runningCosts.firstOrNull { it.id == evaluation?.costVersionId }
-        val rate = row.rate(raw, metric, basis)?.let {
+        val rate = row.judgedRate(raw)?.let {
             (if (metric == PreferredMetric.IPH) Formatters.formatMxnWhole(it) + " por hora" else Formatters.formatMxn(it) + " por km") + " " + basisWord(basis)
         }
         val suffix = row.historicalLimitSuffix(settings.effectiveThreshold, settings.preferredMetric, settings.rateBasis)

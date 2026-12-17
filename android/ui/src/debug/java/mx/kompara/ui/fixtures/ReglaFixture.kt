@@ -36,7 +36,7 @@ fun reglaFrame(frame: String): ReglaModel {
         VerdictLevel.RED -> ReglaPosition.BELOW
         VerdictLevel.UNKNOWN -> null
     }
-    val band = position?.let { ReglaBand.Rated(it, requireNotNull(metrics.rate(PreferredMetric.IPK, basis))) }
+    val band = position?.let { ReglaBand.Rated(it, requireNotNull(metrics.rate(PreferredMetric.IPK, basis)), metrics.verdict.under) }
         ?: ReglaBand.Unavailable(ReglaUnavailable.FARE)
     val counters = if (offer.platform == "DIDI") CounterOffers.of(metrics, limits.minPerKmMxn.toBigDecimal(),
         limits.redPerKmMxn.toBigDecimal(), PreferredMetric.IPK, basis) else null

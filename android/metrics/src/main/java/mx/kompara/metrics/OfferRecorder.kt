@@ -43,7 +43,7 @@ class OfferRecorder @Inject constructor(
                 val version = costs.runningVersions().firstOrNull { it.id == saved.costVersionId }
                 val result = engine.evaluate(TripOffer(offer.platform, enriched.fareMxn, enriched.pickupKm,
                     enriched.pickupMin, enriched.tripKm, enriched.tripMin, enriched.paymentBasis),
-                    version?.inputs?.costPerKm, threshold, unit, RateBasis.fromName(saved.rateBasis))
+                    version?.inputs?.costPerKm, threshold, unit, RateBasis.fromName(saved.rateBasis), version?.inputs?.exactCostPerKm)
                 enriched.copy(distanceKm = result.totalKm, durationMin = result.totalMin,
                     verdict = result.verdict.level.name, evaluation = saved.copy(
                         paymentBasis = enriched.paymentBasis, contribution = result.contributionDecimal,
@@ -59,7 +59,8 @@ class OfferRecorder @Inject constructor(
         }
         val saved = settings.settings.first()
         val version = CostSchedule(costs.runningVersions()).runningAt(seenAt)
-        val result = engine.evaluate(offer, version?.inputs?.costPerKm, saved.effectiveThreshold, saved.preferredMetric, saved.rateBasis)
+        val result = engine.evaluate(offer, version?.inputs?.costPerKm, saved.effectiveThreshold, saved.preferredMetric, saved.rateBasis,
+            version?.inputs?.exactCostPerKm)
         val threshold = saved.effectiveThreshold
         val km = saved.preferredMetric == PreferredMetric.IPK
         val row = OfferEntity(seenAt = seenAt, platform = offer.platform.uppercase(), fareMxn = offer.fareMxn,
@@ -84,6 +85,10 @@ class OfferRecorder @Inject constructor(
     } catch (error: Exception) {
         throw UnsavedJudgement(judged, error)
     }
+
+    /** Pon Tu Precio for [row]: its frozen limits, unit and basis, with the exact running cost it was judged with. */
+    suspend fun counterOffers(row: OfferEntity): CounterOffers? =
+        row.counterOffers(costs.runningVersions().firstOrNull { it.id == row.evaluation?.costVersionId }?.inputs?.exactCostPerKm)
 }
 
 /** The ledger refused the write; [row] is what was judged, saved nowhere (a new offer's id is 0). */
@@ -102,7 +107,7 @@ fun OfferEntity.recordedMetrics(): OfferMetrics {
         if (tripKm == null) "tripKm" else null, if (pickupMin == null) "pickupMin" else null, if (tripMin == null) "tripMin" else null)
     val verdict = Verdict(VerdictLevel.valueOf(requireNotNull(verdict)), km, hour, net, grossKm,
         missing, preferredMetric = PreferredMetric.valueOf(saved.unit), unavailableReason = saved.unavailableReason,
-        rateBasis = RateBasis.fromName(saved.rateBasis))
+        rateBasis = RateBasis.fromName(saved.rateBasis), goal = saved.goal.toBigDecimalOrNull(), minimum = saved.minimum.toBigDecimalOrNull())
     // The legs' decimal sum, as the engine added them; the Double total only for rows without both legs.
     fun legs(a: Double?, b: Double?, total: Double?) = (a?.toBigDecimal()?.let { b?.toBigDecimal()?.add(it) } ?: total?.toBigDecimal())?.toPlainString()
     return OfferMetrics(fareMxn, net, distanceKm, durationMin, grossKm, grossMin, km, hour?.div(60), hour, verdict,

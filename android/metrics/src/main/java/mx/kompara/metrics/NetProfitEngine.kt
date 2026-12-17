@@ -1,5 +1,6 @@
 package mx.kompara.metrics
 
+import mx.kompara.data.accounting.ExactCostPerKm
 import mx.kompara.data.accounting.MONEY_CONTEXT
 import mx.kompara.data.settings.PlatformThreshold
 import mx.kompara.data.settings.PreferredMetric
@@ -20,8 +21,13 @@ class NetProfitEngine @Inject constructor() {
         return evaluate(offer, fuel?.let { wear?.add(it) }, threshold, preferredMetric, rateBasis)
     }
 
+    /**
+     * [exactCost] is [costPerKm] before rounding ([mx.kompara.data.accounting.RunningCostInputs.exactCostPerKm]); the
+     * verdict compares limits with it (B-02). A decimal cost is its own exact value.
+     */
     fun evaluate(offer: TripOffer, costPerKm: BigDecimal?, threshold: PlatformThreshold,
-        preferredMetric: PreferredMetric = PreferredMetric.DEFAULT, rateBasis: RateBasis = RateBasis.DEFAULT): OfferMetrics {
+        preferredMetric: PreferredMetric = PreferredMetric.DEFAULT, rateBasis: RateBasis = RateBasis.DEFAULT,
+        exactCost: ExactCostPerKm? = costPerKm?.let { ExactCostPerKm(it, BigDecimal.ONE) }): OfferMetrics {
         fun valid(value: Double?) = value?.takeIf { it.isFinite() && it >= 0 }?.toBigDecimal()
         val fields = linkedMapOf("fareMxn" to valid(offer.fareMxn), "pickupKm" to valid(offer.pickupKm),
             "pickupMin" to valid(offer.pickupMin), "tripKm" to valid(offer.tripKm), "tripMin" to valid(offer.tripMin))
@@ -46,8 +52,12 @@ class NetProfitEngine @Inject constructor() {
         val judgeNet = rateBasis == RateBasis.NET
         val judgedKm = if (judgeNet) perKm else grossPerKm?.takeIf { driverPayment }
         val judgedHour = if (judgeNet) perHour else grossPerHour?.takeIf { driverPayment }
-        val kmLevel = classify(judgedKm, threshold.minPerKmMxn, threshold.redPerKmMxn)
-        val hourLevel = classify(judgedHour, threshold.minPerHourMxn, threshold.redPerHourMxn)
+        // B-02: the judged amount over the cost's denominator, exactly: the net (fare × d − n × km) or the fare (over one).
+        val exact = exactCost?.takeIf { cost != null }
+        val scaled = if (!judgeNet) gross?.let { ScaledAmount(it, BigDecimal.ONE) }
+            else exact?.let { e -> km?.let { k -> net?.let { ScaledAmount(requireNotNull(gross).multiply(e.denominator).subtract(e.numerator.multiply(k)), e.denominator) } } }
+        val kmLevel = judgedKm?.let { classify(scaled, km, PreferredMetric.IPK, threshold.minPerKmMxn, threshold.redPerKmMxn) }
+        val hourLevel = judgedHour?.let { classify(scaled, minutes, PreferredMetric.IPH, threshold.minPerHourMxn, threshold.redPerHourMxn) }
         val chosen = if (preferredMetric == PreferredMetric.IPK) kmLevel else hourLevel
         val reason = when {
             gross == null -> "FARE"
@@ -62,26 +72,38 @@ class NetProfitEngine @Inject constructor() {
         val verdict = Verdict(level = chosen ?: VerdictLevel.UNKNOWN, unavailableReason = reason,
             netPerKm = perKm?.toDouble(), netPerHourEquivalent = perHour?.toDouble(), netProfitMxn = net?.toDouble(),
             grossPerKm = grossPerKm?.toDouble(), missingInputs = missing, netPerKmLevel = kmLevel,
-            netPerHourLevel = hourLevel, preferredMetric = preferredMetric, rateBasis = rateBasis)
+            netPerHourLevel = hourLevel, preferredMetric = preferredMetric, rateBasis = rateBasis,
+            goal = (if (preferredMetric == PreferredMetric.IPK) threshold.minPerKmMxn else threshold.minPerHourMxn).takeIf { it.isFinite() }?.toBigDecimal(),
+            minimum = (if (preferredMetric == PreferredMetric.IPK) threshold.redPerKmMxn else threshold.redPerHourMxn).takeIf { it.isFinite() }?.toBigDecimal())
         return OfferMetrics(gross?.toDouble(), net?.toDouble(), km?.toDouble(), minutes?.toDouble(),
             grossPerKm?.toDouble(), rate(gross, minutes)?.toDouble(), perKm?.toDouble(), perMin?.toDouble(),
             perHour?.toDouble(), verdict, net?.toPlainString(), perKm?.toPlainString(), perHour?.toPlainString(),
             grossPerHour?.toDouble(), km?.toPlainString(), minutes?.toPlainString())
     }
 
-    private fun classify(value: BigDecimal?, goal: Double, minimum: Double): VerdictLevel? {
-        if (value == null || !goal.isFinite() || !minimum.isFinite() || minimum < 0 || minimum >= goal) return null
+    private fun classify(amount: ScaledAmount?, denominator: BigDecimal?, unit: PreferredMetric, goal: Double, minimum: Double): VerdictLevel? {
+        if (amount == null || denominator == null || !goal.isFinite() || !minimum.isFinite() || minimum < 0 || minimum >= goal) return null
         return when {
-            value >= goal.toBigDecimal() -> VerdictLevel.GREEN
-            value >= minimum.toBigDecimal() -> VerdictLevel.YELLOW
+            amount.reaches(goal.toBigDecimal(), denominator, unit) -> VerdictLevel.GREEN
+            amount.reaches(minimum.toBigDecimal(), denominator, unit) -> VerdictLevel.YELLOW
             else -> VerdictLevel.RED
         }
     }
 }
 
 /**
- * The rate the engine judges: [amount] (the net or the fare) per km of a positive [denominator], or
- * per hour of [denominator] minutes. [CounterOffers] checks its fares through this same calculation.
+ * B-02: a judged amount as [amount] ÷ [scale] ([scale] > 0), so a limit is compared without dividing: the rate per km
+ * of a positive [denominator], or per hour of [denominator] minutes, is at least [limit] when
+ * [amount] (× 60 per hour) ≥ [limit] × [denominator] × [scale]. [CounterOffers] checks its fares through this too.
+ */
+internal class ScaledAmount(val amount: BigDecimal, val scale: BigDecimal) {
+    fun reaches(limit: BigDecimal, denominator: BigDecimal, unit: PreferredMetric): Boolean =
+        (if (unit == PreferredMetric.IPK) amount else amount.multiply(BigDecimal(60))) >= limit.multiply(denominator).multiply(scale)
+}
+
+/**
+ * The rate the engine reports: [amount] (the net or the fare) per km of a positive [denominator], or
+ * per hour of [denominator] minutes. Limits are compared with [ScaledAmount], without this division.
  */
 internal fun judgedRate(amount: BigDecimal, denominator: BigDecimal, unit: PreferredMetric): BigDecimal =
     (if (unit == PreferredMetric.IPK) amount else amount.multiply(BigDecimal(60))).divide(denominator, MONEY_CONTEXT)

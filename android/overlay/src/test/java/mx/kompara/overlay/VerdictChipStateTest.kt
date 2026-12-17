@@ -55,6 +55,26 @@ class VerdictChipStateTest {
         assertFalse(VerdictChipState.from(s5).regla.hasTray)
     }
 
+    /**
+     * B-11: a rate the verdict puts under a limit never prints that limit. At a direct $2.84 per km, $88.39 over 10 km
+     * leaves $5.999 per km: red under a $6 minimum, once printed $6.00. In bruto per hour, $33.30 in 10 min is $199.80:
+     * yellow under a $200 goal, once printed $200. Everything else rounds as before.
+     */
+    @Test fun `a rate under a limit prints under it, never the limit itself`() {
+        val red = VerdictChipState.from(engine.evaluate(TripOffer("uber", 88.39, 0.0, 0.0, 10.0, 20.0), BigDecimal("2.84"), limits))
+        assertEquals(VerdictLevel.RED, red.level)
+        assertEquals("$5.99/km", red.heroRate)
+        assertEquals("Abajo de tu mínimo: 5.99 pesos por kilómetro, neto", red.regla.spokenBand)
+        val hour = VerdictChipState.from(engine.evaluate(TripOffer("uber", 33.30, 0.0, 0.0, 4.0, 10.0), BigDecimal.ZERO,
+            PlatformThreshold(11.0, 200.0, 9.0, 150.0), PreferredMetric.IPH, mx.kompara.data.settings.RateBasis.GROSS))
+        assertEquals(VerdictLevel.YELLOW, hour.level)
+        assertEquals("$199/h", hour.heroRate)
+        // At or above a limit, and away from one, the figure rounds half up as before.
+        assertEquals("$6.00/km", VerdictChipState.from(engine.evaluate(TripOffer("uber", 88.40, 0.0, 0.0, 10.0, 20.0), BigDecimal("2.84"), limits)).heroRate)
+        assertEquals("$6.39/km", VerdictChipState.from(engine.evaluate(TripOffer("didi", 96.0, 1.2, 4.0, 9.2, 19.0), kitCost, limits)).heroRate)
+        assertEquals("$2.20/km", VerdictChipState.from(engine.evaluate(TripOffer("uber", 62.0, 5.2, 12.0, 7.1, 18.0), kitCost, limits)).heroRate)
+    }
+
     @Test fun `complete offer has one net rate and both evaluated limits`() {
         val state = state()
         assertEquals("$10.00/km", state.heroRate)
@@ -108,13 +128,18 @@ class VerdictChipStateTest {
         assertEquals("Arriba de tu meta: 300 pesos por hora, neto", state.regla.spokenBand)
     }
 
-    @Test fun `same rounded rate can have different cue phrase and marker before rounding`() {
+    /**
+     * The colour comes from the unrounded rate; the figure never contradicts it (B-11). This test used to assert that a
+     * yellow rate a hair under the $8 goal printed "$8.00", the goal itself; it now prints $7.99.
+     */
+    @Test fun `a rate a hair under a limit takes the lower colour and prints under the limit`() {
         val atGoal = state(full.copy(fareMxn = 80.0))
         val justBelow = state(full.copy(fareMxn = 80.0), cost = BigDecimal("0.00001"))
-        assertEquals(atGoal.heroRate, justBelow.heroRate)
+        assertEquals("$8.00/km", atGoal.heroRate)
+        assertEquals("$7.99/km", justBelow.heroRate)
         assertEquals(VerdictLevel.GREEN, atGoal.level)
         assertEquals(VerdictLevel.YELLOW, justBelow.level)
-        assertEquals("Entre tu mínimo y tu meta: 8.00 pesos por kilómetro, neto", justBelow.regla.spokenBand)
+        assertEquals("Entre tu mínimo y tu meta: 7.99 pesos por kilómetro, neto", justBelow.regla.spokenBand)
         assertEquals(VerdictLevel.YELLOW, state(full.copy(fareMxn = 60.0)).level)
         assertEquals(VerdictLevel.RED, state(full.copy(fareMxn = 60.0), cost = BigDecimal("0.00001")).level)
     }

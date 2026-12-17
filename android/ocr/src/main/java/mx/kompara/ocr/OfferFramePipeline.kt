@@ -403,6 +403,8 @@ class OfferFramePipeline(
                     if (!wasShown) {
                         diagnostics.blocked("UNREAD_NOTICE_SHOWN", "frames=${notice.shownAfterFrames} spanMs=${notice.shownAfterMs}")
                         readTally.noticeShown(hostPackage)
+                        // C-08: Ganancias' first day says a card went unread; never a read, a failure or a ledger row.
+                        readiness?.unreadOffer(hostPackage, capturedAtMs, token)
                     }
                     OfferEventBus.tryEmit(OfferEvent.Unreadable(hostPackage, capturedAtMs, placementOnly(requireNotNull(parsed))))
                 }

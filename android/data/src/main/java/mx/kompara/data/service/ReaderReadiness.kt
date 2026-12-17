@@ -16,6 +16,8 @@ data class ReaderMemory(
     val incident: ReaderIncident? = null,
     val suppressionDate: LocalDate? = null,
     val suppressionCount: Int = 0,
+    /** C-08: when the reader last showed "Sin lectura" for a card it could not read; never a financial record. */
+    val lastUnread: Long? = null,
 )
 data class ReaderSignals(
     val permission: Boolean? = null,
@@ -36,6 +38,8 @@ data class ReaderReadiness(
     val incident: ReaderIncident?,
     val date: LocalDate,
     val noRoomCount: Int,
+    /** C-08: see [ReaderMemory.lastUnread]. */
+    val lastUnreadAt: Long? = null,
 ) {
     val paused get() = phase == ReaderPhase.PAUSED
     val canRead get() = !paused && permission == true && bound
@@ -72,6 +76,6 @@ object ReaderReadinessReducer {
         }
         return ReaderReadiness(phase, signals.permission, signals.binding != null,
             signals.captureRunning == true, signals.batteryRestricted, appStates, memory.incident,
-            date, if (!paused && memory.suppressionDate == date) memory.suppressionCount.coerceAtLeast(0) else 0)
+            date, if (!paused && memory.suppressionDate == date) memory.suppressionCount.coerceAtLeast(0) else 0, memory.lastUnread)
     }
 }

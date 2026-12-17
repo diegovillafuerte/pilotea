@@ -37,8 +37,9 @@ data class DayLine(val prefix: String, val amount: String, val suffix: String, v
     val text get() = prefix + amount + suffix
 }
 
-/** L2: the two defaults, one tap from being changed, and the example chip. */
-data class FirstDay(val limits: String, val limitsDetail: String, val cost: String?, val costDetail: String?, val example: ReglaModel)
+/** L2: its headline and line, the two defaults, one tap from being changed, and the example chip. */
+data class FirstDay(val limits: String, val limitsDetail: String, val cost: String?, val costDetail: String?, val example: ReglaModel,
+    val headline: String = "Listo. Abre tu app de viajes.", val line: String = "En tu primera oferta verás el semáforo.")
 
 data class GananciasUiState(
     val mode: HoyMode = HoyMode.LOADING,
@@ -50,6 +51,8 @@ data class GananciasUiState(
     val today: DayLine? = null,
     val todayUnread: Boolean = false,
     val firstDay: FirstDay? = null,
+    /** C-09: L3 offers "Ver mis ganancias": the driver has trips or reads to look back on. */
+    val earnings: Boolean = false,
 )
 
 /** Projection only: the reader's state, the shared day snapshot and the settings (plan 4.5). */
@@ -67,7 +70,9 @@ object GananciasStats {
                 ?: "falta el permiso".takeIf { reader.permission == false }, StatusGlyph.OFF, opens = false)
             ReaderPhase.WORKING -> GananciasStatus("Semáforo funcionando", null, StatusGlyph.HEALTHY, true)
             ReaderPhase.ATTENTION -> GananciasStatus(reader.statusLabel(), null, StatusGlyph.ATTENTION, true)
-            ReaderPhase.PREPARED -> GananciasStatus("Semáforo preparado", "permiso listo", StatusGlyph.WAITING, true)
+            // TD-V4-17: before a read can raise ATTENTION, a restricted battery is said here too; the Semáforo screen lifts it.
+            ReaderPhase.PREPARED -> if (reader.batteryRestricted) GananciasStatus("Batería con restricciones", "puede apagar el semáforo", StatusGlyph.ATTENTION, true)
+                else GananciasStatus("Semáforo preparado", "permiso listo", StatusGlyph.WAITING, true)
             // A 0.2.x pause is cleared at startup; the screen-capture fallback's own stop can still store one (below Android 11).
             ReaderPhase.PAUSED -> GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, opens = false)
         }
@@ -86,9 +91,13 @@ object GananciasStats {
             }
             val unread = snapshot.today.offers.isEmpty()
             return GananciasUiState(HoyMode.OFF, status, off, yesterday,
-                money.tripContribution?.takeUnless { unread }?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), ".", date) }, unread)
+                money.tripContribution?.takeUnless { unread }?.let { DayLine("Hoy llevas ", Formatters.formatMxnWhole(it), ".", date) }, unread,
+                earnings = hasHistory)
         }
-        if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings))
+        if (!hasHistory) return GananciasUiState(HoyMode.FIRST_DAY, status, yesterday = yesterday, firstDay = firstDay(snapshot, settings)
+            .let { if (reader.batteryRestricted) it.copy(headline = "Abre tu app de viajes.") else it }
+            // C-08: a card the reader showed "Sin lectura" on is not a read, so the first day stays; its promise changes.
+            .let { if (reader.lastUnreadAt != null) it.copy(line = "Vimos una oferta, pero no pudimos leerla. Probaremos con la siguiente.") else it })
         return GananciasUiState(HoyMode.DAY, status, yesterday = yesterday)
     }
 
@@ -110,7 +119,7 @@ object GananciasStats {
         }
         val rate = sample.rate(settings.preferredMetric, settings.rateBasis)
         val unit = if (hour) ReglaUnit.HOUR else ReglaUnit.KM
-        val example = if (rate != null && position != null) ReglaModel.rated(position, rate, unit, settings.rateBasis)
+        val example = if (rate != null && position != null) ReglaModel.rated(position, rate, unit, settings.rateBasis, sample.verdict.under)
             else ReglaModel(ReglaBand.Unavailable(ReglaUnavailable.UNCONFIRMED), unit, settings.rateBasis)
         val words = unitWords(settings.preferredMetric, settings.rateBasis).replaceFirstChar { it.uppercase() }
         return FirstDay("Tu meta ${limit(goal)} · tu mínimo ${limit(minimum)}",

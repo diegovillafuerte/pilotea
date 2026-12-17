@@ -18,6 +18,7 @@ import mx.kompara.ui.contract.v4.V4Snapshot
 import mx.kompara.ui.fixtures.GananciasFixture
 import mx.kompara.ui.fixtures.GananciasFixtureHost
 import mx.kompara.ui.stats.DayDetailUiState
+import mx.kompara.ui.stats.GananciasStats
 import mx.kompara.ui.theme.KomparaTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -60,6 +61,74 @@ class GananciasScreenTest {
         }
     }
     private data class Case(val frame: String, val dark: Boolean, val font: Float, val width: Int)
+
+    /**
+     * C-11: Semana's ordinary bars carry the comparison, so they are drawn at least 3:1 against the page (the divider
+     * colour was 1.24:1 by day, 1.34:1 at night); a day still to come stays a hairline. An offer not taken stays dimmer
+     * than a taken one but readable: its app and rate at least 4.5:1.
+     */
+    @Test fun `Semana's bars and the offers not taken are readable against the page`() {
+        val f = fixture
+        var dark by mutableStateOf(false)
+        var period by mutableIntStateOf(1)
+        compose.setContent { KomparaTheme(darkTheme = dark) {
+            GananciasContent(f.ganancias("L1"), period, DayDetailUiState.Loaded(f.dayPresentation("L1")), f.weekState("L4"), GananciasActions())
+        } }
+        for (night in listOf(false, true)) {
+            compose.runOnIdle { dark = night; period = 1 }
+            compose.waitForIdle()
+            val colors = if (night) mx.kompara.ui.theme.NightColors else mx.kompara.ui.theme.DayColors
+            val bars = compose.onNodeWithTag("week-bars").fetchSemanticsNode().boundsInRoot
+            val bitmap = compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) }
+            val columns = f.weekState("L4").week!!.bars
+            columns.forEachIndexed { i, bar ->
+                val x = (bars.left + (i + 0.5f) * bars.width / columns.size).toInt()
+                val drawn = mx.kompara.ui.theme.Contrast.pixel(bitmap.getPixel(x, bars.bottom.toInt() - 1))
+                val contrast = mx.kompara.ui.theme.Contrast.ratio(drawn, colors.paper)
+                assertTrue("night=$night bar $i ${bar.value} contrast $contrast", bar.value == null || contrast >= 3.0)
+            }
+            compose.runOnIdle { period = 0 }
+            compose.waitForIdle()
+            // 12:25 DiDi, not taken: its app name and its rate.
+            for (text in listOf("DiDi", "$6.39/km")) {
+                val color = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().first().let { node ->
+                    mutableListOf<androidx.compose.ui.text.TextLayoutResult>().also { node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(it) }
+                        .single().layoutInput.style.color
+                }
+                val contrast = mx.kompara.ui.theme.Contrast.ratio(color, colors.paper)
+                assertTrue("night=$night $text contrast $contrast", contrast >= 4.5)
+                assertNotEquals("night=$night $text stays dimmer than a taken offer", colors.ink, color)
+            }
+        }
+    }
+
+    /**
+     * C-09: with the reader off, the recovery no longer hides the driver's money: "Ver mis ganancias" opens Hoy and Semana
+     * without the permission, under the same status line, which then opens the Semáforo screen (the cause and its button).
+     * A reader that was never on has nothing to look back on and offers nothing.
+     */
+    @Test fun `with the reader off the driver can still open Hoy and Semana`() {
+        val f = fixture
+        var state by mutableStateOf(f.ganancias("L3"))
+        var earnings by mutableStateOf(false)
+        val opened = mutableListOf<String>()
+        compose.setContent { KomparaTheme { GananciasContent(state, 1, DayDetailUiState.Loaded(f.dayPresentation("L1")), f.weekState("L4"),
+            GananciasActions(semaforo = { opened += "semaforo" }, earnings = { earnings = true }), earnings = earnings) } }
+        compose.onNodeWithText("Falta el permiso de Accesibilidad").assertExists()
+        compose.onNode(isSelectable() and hasText("Semana")).assertDoesNotExist()
+        compose.onNodeWithText("Semáforo apagado", substring = true).performClick()
+        assertTrue("the tab shows the cause, so the line opens nothing", opened.isEmpty())
+        compose.onNodeWithText("Ver mis ganancias").performScrollTo().performClick()
+        compose.onNode(isSelectable() and hasText("Semana")).assertExists()
+        compose.onNodeWithText("$6,480").assertExists()
+        compose.onNodeWithText("Falta el permiso de Accesibilidad").assertDoesNotExist()
+        compose.onNodeWithText("Semáforo apagado", substring = true).performClick()
+        assertEquals(listOf("semaforo"), opened)
+        compose.runOnIdle { earnings = false; state = GananciasStats.of(f.today("L2"), f.readiness("L3").copy(apps = f.readiness("L2").apps),
+            mx.kompara.data.settings.Settings.DEFAULT) }
+        compose.onNodeWithText("Activa el semáforo").assertExists()
+        compose.onNodeWithText("Ver mis ganancias").assertDoesNotExist()
+    }
 
     @Test fun `Hoy and Semana open the Semáforo screen the offer sheet the calculation and the days`() {
         val f = fixture
@@ -170,6 +239,27 @@ class GananciasScreenTest {
         val name = V4Snapshot.name("ganancias", "stopped", false, 393, 1f)
         V4Snapshot.assertNothingClipped(compose, name)
         V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, 393) })
+    }
+
+    /** TD-V4-17: the first day after "Ahora no" on the battery step (no kit frame): the status line says the risk. */
+    @Test fun `a restricted battery before any read matches its reviewed baselines`() {
+        var dark by mutableStateOf(false)
+        var font by mutableFloatStateOf(1f)
+        var width by mutableIntStateOf(393)
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, font)) { KomparaTheme(darkTheme = dark) {
+            Box(Modifier.width(width.dp).height(852.dp)) { GananciasFixtureHost("battery", Modifier.fillMaxSize()) }
+        } } }
+        for (case in listOf(Case("battery", false, 1f, 393), Case("battery", true, 2f, 320))) {
+            compose.runOnIdle { dark = case.dark; font = case.font; width = case.width }
+            compose.waitForIdle()
+            val name = V4Snapshot.name("ganancias", case.frame, case.dark, case.width, case.font)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+            compose.onNodeWithText("Batería con restricciones", substring = true).assertExists()
+            compose.onNodeWithText("puede apagar el semáforo", substring = true).assertExists()
+            compose.onNodeWithText("Abre tu app de viajes.").assertExists()
+            V4Snapshot.assertNothingClipped(compose, name)
+            V4Snapshot.assertMatchesBaseline(name, compose.runOnIdle { V4Snapshot.capture(compose.activity, case.width) })
+        }
     }
 
     @Test fun `a report shows its text before sharing and removing a trip asks first`() {

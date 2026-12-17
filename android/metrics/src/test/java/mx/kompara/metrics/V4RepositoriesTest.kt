@@ -96,6 +96,22 @@ class V4RepositoriesTest {
         assertEquals(CounterOffers(null, 113), next.counterOffers())
     }
 
+    /**
+     * B-02: with the typical cost, 341/120 per km, $217 for 40 km in 62 min leaves exactly 103⅓, $100 an hour. Exactly on a
+     * $100 minimum is yellow, and Pon Tu Precio's minimum is that $217. The rounded cost (2.841…667) used to rate it
+     * 99.99…/h: red, and $218.
+     */
+    @Test fun `an offer exactly on the minimum is judged at it, not under it by the cost's rounding`() = runBlocking {
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine())
+        settings.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 100.0), PreferredMetric.IPH, RateBasis.NET)
+        val row = recorder.record("exact", at("2026-10-19T14:32"), TripOffer("DIDI", 217.0, 0.0, 0.0, 40.0, 62.0), "OCR", false)
+        assertEquals("YELLOW", row.verdict)
+        assertEquals(CounterOffers(null, 321), recorder.counterOffers(row)) // goal: 200 × 62 ÷ 60 + 113.67 = 320.33 → 321
+        val below = recorder.record("below", at("2026-10-19T14:40"), TripOffer("DIDI", 216.0, 0.0, 0.0, 40.0, 62.0), "OCR", false)
+        assertEquals("RED", below.verdict)
+        assertEquals(CounterOffers(217, 321), recorder.counterOffers(below))
+    }
+
     @Test fun `the IMSS month counts the month's taken trips by app plus the typed incentives`() = runBlocking {
         taken("UBER", "2026-10-02T09:00", 12_000.0, 900.0)
         taken("UBER", "2026-10-19T08:00", 487.0, 30.0) // today, before now

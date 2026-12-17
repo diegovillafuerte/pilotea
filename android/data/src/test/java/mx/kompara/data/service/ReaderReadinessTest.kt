@@ -22,6 +22,26 @@ class ReaderReadinessTest {
     private fun bind() { repo.supportedApps(setOf(uber, didi)); repo.bound(); repo.captureRunning(true) }
     private fun read(app: String = uber, session: String = "offer") = repo.readOffer(app, session, clock.millis(), repo.captureToken())
 
+    /** C-08: a "Sin lectura" notice is remembered (not as a read, and not for a host or token the reader may not read). */
+    @Test fun `an unread notice is remembered apart from reads and erased with the history`() {
+        bind()
+        repo.unreadOffer(uber, clock.millis(), repo.captureToken())
+        assertEquals(clock.millis(), repo.state.value.lastUnreadAt)
+        assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)
+        assertNull(repo.state.value.apps.getValue(uber).lastReadAt)
+        assertEquals(clock.millis(), store.memory.lastUnread)
+        val first = clock.millis()
+        clock.time = clock.time.plusSeconds(60)
+        repo.unreadOffer(uber, first - 1, repo.captureToken())
+        assertEquals("never moves back", first, repo.state.value.lastUnreadAt)
+        repo.unreadOffer(uber, clock.millis(), repo.captureToken() - 1)
+        assertEquals("a stale token is ignored", first, repo.state.value.lastUnreadAt)
+        repo.unreadOffer(ReaderReadinessReducer.INDRIVE, clock.millis(), repo.captureToken())
+        assertEquals("a host it may not read is ignored", first, repo.state.value.lastUnreadAt)
+        repo.forgetHistory()
+        assertNull(repo.state.value.lastUnreadAt)
+    }
+
     @Test fun `grant without binding and binding without proof are prepared`() {
         repo.observeEnvironment(true, false)
         assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)

@@ -134,11 +134,14 @@ internal fun VerdictShape(state: OfferMarkState, modifier: Modifier = Modifier, 
     }
 }
 
-/** One offer (`.orow`): its mark, the app's name over "14:32 · La tomaste", and the rate. Offers not taken are dimmed. */
+/**
+ * One offer (`.orow`): its mark, the app's name over "14:32 · La tomaste", and the rate. Offers not taken are dimmed to the
+ * secondary ink, still readable (C-11); the outcome says which.
+ */
 @Composable
 internal fun OfferLine(mark: OfferMarkState, app: String, detail: String, rate: String?, dim: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = KomparaTheme.colors
-    val strong = if (dim) c.inkTertiary else c.ink
+    val strong = if (dim) c.inkSecondary else c.ink
     val stacked = LocalDensity.current.fontScale > 1.3f
     Column(modifier.padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
