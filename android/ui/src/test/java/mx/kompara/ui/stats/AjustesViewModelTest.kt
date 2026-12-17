@@ -74,6 +74,42 @@ class AjustesViewModelTest {
         } finally { collecting?.cancelAndJoin(); store.clear(); vmJob?.join(); http.close(); db.close() }
     }
 
+    /**
+     * S7: on a phone that reads only while it shares the screen (below Android 11, or after the silent lane failed), with
+     * Accessibility granted and nothing sharing it, Ganancias says "Semáforo apagado · falta otro permiso". Ajustes says
+     * the same, not "Preparado · permiso listo".
+     */
+    @Test fun `with screen sharing needed and missing the reader row says off like Ganancias`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
+        val http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { throw java.io.IOException("offline") })
+        val store = ViewModelStore()
+        var collecting: Job? = null
+        var vmJob: Job? = null
+        ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false); ScreenReaderState.setSilentLaneFailed(true)
+        try {
+            val zone = ZoneId.of("America/Mexico_City")
+            val now = LocalDate.parse("2026-10-19").atTime(7, 30).atZone(zone).toInstant()
+            val auth = AuthRepository(Memory(), ApiClient(http, "https://test.invalid", { null }, { "test" }), kotlinx.serialization.json.Json, devBypassEnabled = false)
+            val reader = ReaderReadinessRepository(object : ReaderMemoryStore {
+                override fun load() = ReaderMemory()
+                override fun save(memory: ReaderMemory) {}
+            }, Clock.fixed(now, zone))
+            reader.observeEnvironment(true, false); reader.bound(); reader.disclosure(true)
+            val vm = AjustesViewModel(SettingsRepository(Memory()), CostProfileRepository(db.costProfileDao()), CarCostRepository(db.carCostDao()),
+                reader, auth, AppClock { now.toEpochMilli() }, zone)
+            store.put("vm", vm); vmJob = vm.viewModelScope.coroutineContext[Job]
+            collecting = launch { vm.state.collect() }
+            val row = withTimeout(10000) { vm.state.filterNotNull().first() }
+            assertEquals("Apagado · falta otro permiso", row.reader)
+            assertEquals(mx.kompara.ui.components.StatusGlyph.OFF, row.glyph)
+            ScreenReaderState.setRunning(true)
+            assertEquals("Preparado · permiso listo", withTimeout(10000) { vm.state.filterNotNull().first { it.reader.startsWith("Preparado") } }.reader)
+        } finally {
+            collecting?.cancelAndJoin(); store.clear(); vmJob?.join(); http.close(); db.close()
+            ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneFailed(false)
+        }
+    }
+
     @Test fun `the limits row says its unit and basis in every combination`() {
         val km = PlatformThreshold(8.0, 200.0, 6.0, 150.0)
         assertEquals("$8.00 · $6.00 por km, neto", ThresholdEditor.summary(LimitDraft.from(km, PreferredMetric.IPK, RateBasis.NET)))

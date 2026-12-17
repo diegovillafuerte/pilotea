@@ -12,6 +12,7 @@ import mx.kompara.metrics.VerdictLevel
 import mx.kompara.metrics.rate
 import mx.kompara.ui.components.*
 import mx.kompara.ui.format.Formatters
+import mx.kompara.ui.service.captureMissing
 import mx.kompara.ui.service.statusLabel
 import java.math.BigDecimal
 import java.time.Instant
@@ -73,7 +74,7 @@ object GananciasStats {
         val zone = money.window.zone
         val hasHistory = snapshot.hasHistory || reader.apps.values.any { it.lastReadAt != null }
         // S7: "Ahora no" on the screen-sharing step leaves nothing to read with; the semáforo is off, not prepared.
-        val capture = needsCaptureConsent && reader.permission == true && !reader.paused
+        val capture = reader.captureMissing(needsCaptureConsent)
         val status = if (capture && reader.phase != ReaderPhase.OFF) {
             GananciasStatus("Semáforo apagado", "falta otro permiso", StatusGlyph.OFF, opens = false)
         } else when (reader.phase) {
