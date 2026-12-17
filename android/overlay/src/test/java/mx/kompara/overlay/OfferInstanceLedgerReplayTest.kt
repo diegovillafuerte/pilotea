@@ -141,6 +141,29 @@ class OfferInstanceLedgerReplayTest {
         OcrBlock("Hoja de ruta", OcrBounds(120, 1400, 960, 1480)),
     )
 
+    /** The S25 home screen with its sheet collapsed and no idle label read: generic strings at the saved June frames' rounded positions. */
+    private fun s25Home(): List<OcrBlock> = listOf(
+        OcrBlock("Ver tiempo de conducción", OcrBounds(120, 1710, 960, 1750)),
+        OcrBlock("Hoja de ruta", OcrBounds(120, 1900, 960, 1945)),
+    )
+
+    /**
+     * Uber's idle home sheet, which shares the accepted screen's header (17 saved June frames, 8 clusters: all with home
+     * chrome, none listing a trip). [scrolling]: the one frame, mid-scroll, with none of the three home-only strings.
+     */
+    private fun s25HomeSheet(scrolling: Boolean = false): List<OcrBlock> = if (scrolling) listOf(
+        OcrBlock("Agenda de viajes", OcrBounds(120, 263, 960, 330)),
+        OcrBlock("Ver próximas promociones", OcrBounds(120, 934, 960, 973)),
+        OcrBlock("Ver tiempo de conducción", OcrBounds(120, 1162, 960, 1205)),
+        OcrBlock("Hoja de ruta", OcrBounds(120, 1464, 960, 1511)),
+    ) else listOf(
+        OcrBlock("Agenda de viajes", OcrBounds(120, 195, 960, 262)),
+        OcrBlock("Ver próximas promociones", OcrBounds(120, 860, 960, 899)),
+        OcrBlock("Ver tiempo de conducción", OcrBounds(120, 1092, 960, 1131)),
+        OcrBlock("Hoja de ruta", OcrBounds(120, 1387, 960, 1436)),
+        OcrBlock("DESCONECTARSE", OcrBounds(120, 2076, 960, 2113)),
+    )
+
     /** 0.2.15: another offer carries its own consistent TOTAL row ($147.46 over 7.0 km or 2.6 km). */
     private fun nextOffer(changedLegs: Boolean): List<OcrBlock> = fixture().map {
         it.copy(text = when (it.text) {
@@ -452,6 +475,51 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(79.45, a.grossMxn!!, 0.001)
         assertEquals("ACCEPTED_ESTIMATE", a.lifecycle)
         assertNull(a.endedAt)
+    }
+
+    // The card leaves onto the home screen (its idle label unread) and the driver opens the home sheet, whose header
+    // is the accepted screen's. The offer is not taken: no trip, the offer stays unconfirmed. The real accepted screen
+    // after the same frames (the header over its itinerary) still books it.
+    @Test fun `an offer that leaves before the driver opens the home sheet is not booked`() {
+        for (sheet in listOf(s25HomeSheet(), s25HomeSheet(scrolling = true))) {
+            val result = replay {
+                frame(fixture(), 0)
+                frame(s25Home(), 850, chip = null)
+                frame(sheet, 1_700, chip = null)
+                frame(sheet, 2_550, chip = null)
+            }
+            assertTrue(result.trips.all().isEmpty())
+            assertEquals(listOf("PENDING"), result.offers.all().map { it.outcome })
+            assertTrue(result.signals.none { it is LifecycleSignal.TripStateEntered })
+        }
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25Home(), 850, chip = null)
+            frame(s25AcceptedScreen(), 1_700, chip = null)
+            frame(s25AcceptedScreen(), 2_550, chip = null)
+        }
+        assertEquals(listOf("ACCEPTED"), result.offers.all().map { it.outcome })
+        val trip = result.trips.all().single()
+        assertEquals(result.offers.all().single().id, trip.offerId)
+        assertEquals(79.45, trip.grossMxn!!, 0.001)
+    }
+
+    // Nor does the home sheet end or alter an open trip. Trip A's end went unseen; the home screen is watched more than
+    // 5 s, card B leaves onto it and the driver opens the sheet: B is not booked and A is untouched.
+    @Test fun `the home sheet neither books a card nor ends the open trip`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            val a = trips.all().single()
+            repeat(8) { frame(s25Home(), 53_000 + it * 850L, chip = null) }
+            repeat(3) { frame(nextOffer(changedLegs = true), 60_000 + it * 850L) }
+            frame(s25Home(), 62_550, chip = null)
+            frame(s25HomeSheet(), 63_400, chip = null)
+            frame(s25HomeSheet(), 64_250, chip = null)
+            assertEquals(a, trips.all().single())
+        }
+        assertEquals(listOf("ACCEPTED", "PENDING"), result.offers.all().map { it.outcome })
     }
 
     @Test fun `documented cancellation above card retires pending without a phantom trip or inherited offer`() {

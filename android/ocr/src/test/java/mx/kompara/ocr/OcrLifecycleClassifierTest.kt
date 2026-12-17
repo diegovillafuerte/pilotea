@@ -24,6 +24,9 @@ class OcrLifecycleClassifierTest {
         tripDurationMin = 32.0,
     )
 
+    /** Uber's accepted screen (B-084): the header over its itinerary; the header alone is also the home sheet's. */
+    private val acceptedScreen = "Agenda de viajes | Inicio UberX"
+
     // offerPresent mirrors CardPresenceTracker.isPresent() — debounced "card on screen". Defaults to
     // card-parsed; pass it explicitly to simulate a held garble frame (true) or a real exit (false).
     // host is the authoritative foreground target app (the service only calls when one is foreground).
@@ -213,14 +216,14 @@ class OcrLifecycleClassifierTest {
         val next = held.copy(fare = null, paymentBasis = "UNCONFIRMED", tripDistanceKm = 6.3, tripDurationMin = 49.0)
         assertTrue(classifier.onFrame("", held, true, "com.ubercab.driver", 1) is LifecycleSignal.OfferSeen)
         assertNull(classifier.onFrame("", next, true, "com.ubercab.driver", 2, identityUnresolved = true))
-        val doubtful = frame(text = "Agenda de viajes", t = 3) as LifecycleSignal.TripStateEntered
+        val doubtful = frame(text = acceptedScreen, t = 3) as LifecycleSignal.TripStateEntered
         assertTrue(doubtful.offerIdentityUnresolved)
 
         val fresh = OcrLifecycleClassifier()
         fresh.onFrame("", held, true, "com.ubercab.driver", 1)
         fresh.onFrame("", next, true, "com.ubercab.driver", 2, identityUnresolved = true)
         fresh.onFrame("", held, true, "com.ubercab.driver", 3)
-        val clear = fresh.onFrame("Agenda de viajes", null, false, "com.ubercab.driver", 4) as LifecycleSignal.TripStateEntered
+        val clear = fresh.onFrame(acceptedScreen, null, false, "com.ubercab.driver", 4) as LifecycleSignal.TripStateEntered
         assertEquals(false, clear.offerIdentityUnresolved)
     }
 
@@ -235,26 +238,26 @@ class OcrLifecycleClassifierTest {
             val c = OcrLifecycleClassifier()
             before.forEachIndexed { i, text -> c.onFrame(text, null, false, host, i.toLong()) }
             cards.forEachIndexed { i, card -> c.onFrame("", card, true, host, 10L + i) }
-            return (c.onFrame("Agenda de viajes", null, false, host, 20) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
+            return (c.onFrame(acceptedScreen, null, false, host, 20) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
         }
-        assertEquals(true, after("Agenda de viajes"))
+        assertEquals(true, after(acceptedScreen))
         assertEquals(true, after("Viaje en curso | Finalizar viaje"))
-        assertEquals(true, after("Agenda de viajes", cards = listOf(uberCard, uberCard.copy(fare = 50.0))))
-        assertEquals(true, after("Agenda de viajes", "mapa ilegible"))
+        assertEquals(true, after(acceptedScreen, cards = listOf(uberCard, uberCard.copy(fare = 50.0))))
+        assertEquals(true, after(acceptedScreen, "mapa ilegible"))
         assertEquals(false, after("Buscando viajes"))
         assertNull(after())
 
         // Several cards over the trip screen, each back to it.
-        frame(text = "Agenda de viajes", t = 1)
+        frame(text = acceptedScreen, t = 1)
         frame(card = uberCard, t = 2)
-        assertEquals(true, (frame(text = "Agenda de viajes", t = 3) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        assertEquals(true, (frame(text = acceptedScreen, t = 3) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
         frame(card = uberCard.copy(fare = 50.0), t = 4)
-        assertEquals(true, (frame(text = "Agenda de viajes", t = 5) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        assertEquals(true, (frame(text = acceptedScreen, t = 5) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
         // The pipeline's capture end (it calls onObservationLost, never onCaptureEnd) keeps the screen last read:
         // the time away is not watched. Another host knows nothing of the screen before its first card.
         classifier.onObservationLost(6)
         frame(card = uberCard, t = 7)
-        assertEquals(true, (frame(text = "Agenda de viajes", t = 8) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
+        assertEquals(true, (frame(text = acceptedScreen, t = 8) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
         val didi = "com.didiglobal.driver"
         frame(card = uberCard.copy(platform = didi), host = didi, t = 9)
         assertNull((frame(text = "Viaje aceptado", host = didi, t = 10) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
@@ -278,25 +281,25 @@ class OcrLifecycleClassifierTest {
                 }
             }
             val end = events.last().first + 850
-            return (c.onFrame("Agenda de viajes", null, false, host, end) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
+            return (c.onFrame(acceptedScreen, null, false, host, end) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer
         }
         fun unread(from: Long, until: Long) = (from..until step 850).map { it to "mapa ilegible" }.toTypedArray()
         val next = uberCard.copy(fare = 50.0)
         fun card(card: OfferCard, from: Long, until: Long) = (from..until step 850).map { it to card }.toTypedArray()
 
-        assertEquals(true, before(0L to "Agenda de viajes", *unread(850, 1_700), 2_550L to uberCard))
-        assertEquals(false, before(0L to "Agenda de viajes", *unread(850, 6_800), 7_650L to uberCard))
+        assertEquals(true, before(0L to acceptedScreen, *unread(850, 1_700), 2_550L to uberCard))
+        assertEquals(false, before(0L to acceptedScreen, *unread(850, 6_800), 7_650L to uberCard))
         assertEquals(false, before(0L to "Buscando viajes", 850L to "mapa ilegible", 1_700L to uberCard))
         assertNull(before(0L to "mapa ilegible", 850L to "mapa ilegible", 1_700L to uberCard))
         // The reader froze, or the pipeline ended capture: the card is the first frame back.
-        assertEquals(true, before(0L to "Agenda de viajes", 850L to "mapa ilegible", 60_000L to uberCard))
-        assertEquals(true, before(0L to "Agenda de viajes", 850L to "mapa ilegible", 1_000L to lost, 120_000L to uberCard))
-        assertEquals(true, before(0L to "Agenda de viajes", 850L to lost, 120_000L to "mapa ilegible", 120_850L to uberCard))
-        assertEquals(false, before(0L to "Agenda de viajes", *unread(850, 6_800), 7_000L to lost, 120_000L to uberCard))
+        assertEquals(true, before(0L to acceptedScreen, 850L to "mapa ilegible", 60_000L to uberCard))
+        assertEquals(true, before(0L to acceptedScreen, 850L to "mapa ilegible", 1_000L to lost, 120_000L to uberCard))
+        assertEquals(true, before(0L to acceptedScreen, 850L to lost, 120_000L to "mapa ilegible", 120_850L to uberCard))
+        assertEquals(false, before(0L to acceptedScreen, *unread(850, 6_800), 7_000L to lost, 120_000L to uberCard))
         // Back on a screen no marker reads, watched a while after the gap (A-04).
-        assertEquals(false, before(0L to "Agenda de viajes", *unread(60_000, 66_800), 67_650L to uberCard))
+        assertEquals(false, before(0L to acceptedScreen, *unread(60_000, 66_800), 67_650L to uberCard))
         // Back-to-back cards keep what was under the first.
-        assertEquals(true, before(0L to "Agenda de viajes", *card(uberCard, 850, 15_300), 16_150L to "mapa ilegible",
+        assertEquals(true, before(0L to acceptedScreen, *card(uberCard, 850, 15_300), 16_150L to "mapa ilegible",
             17_000L to next))
         assertNull(before(*card(uberCard, 0, 14_450), 15_300L to "mapa ilegible", 16_150L to next))
         assertEquals(false, before(0L to "Buscando viajes", *card(uberCard, 850, 15_300), 16_150L to "mapa ilegible",
@@ -310,22 +313,22 @@ class OcrLifecycleClassifierTest {
         val host = "com.ubercab.driver"
         (0L..5_950L step 850).forEach { classifier.onFrame("mapa ilegible", null, false, host, it) }
         classifier.onFrame("", uberCard, true, host, 6_800)
-        val trip = classifier.onFrame("Agenda de viajes", null, false, host, 7_650) as LifecycleSignal.TripStateEntered
+        val trip = classifier.onFrame(acceptedScreen, null, false, host, 7_650) as LifecycleSignal.TripStateEntered
         assertNull(trip.tripScreenBeforeOffer)
     }
 
     // A wall clock that steps back is no watched time, never negative: it cannot stretch a trip screen read past 5 s.
     @Test fun `a wall clock stepping back adds no watched time`() {
         val host = "com.ubercab.driver"
-        classifier.onFrame("Agenda de viajes", null, false, host, 600_000)
+        classifier.onFrame(acceptedScreen, null, false, host, 600_000)
         (0L..5_950L step 850).forEach { classifier.onFrame("mapa ilegible", null, false, host, it) }
         classifier.onFrame("", uberCard, true, host, 6_800)
-        val trip = classifier.onFrame("Agenda de viajes", null, false, host, 7_650) as LifecycleSignal.TripStateEntered
+        val trip = classifier.onFrame(acceptedScreen, null, false, host, 7_650) as LifecycleSignal.TripStateEntered
         assertEquals(false, trip.tripScreenBeforeOffer)
     }
 
     @Test fun `observed underway phase is distinct from accepted estimate`() {
-        val accepted = frame(text = "Agenda de viajes", t = 1) as LifecycleSignal.TripStateEntered
+        val accepted = frame(text = acceptedScreen, t = 1) as LifecycleSignal.TripStateEntered
         assertEquals(false, accepted.inProgress)
         val underway = frame(text = "Viaje en curso | Finalizar viaje", t = 2) as LifecycleSignal.TripStateEntered
         assertTrue(underway.inProgress)
@@ -372,6 +375,26 @@ class OcrLifecycleClassifierTest {
         val toPickup = "Agenda de viajes | Inicio UberX | [PASSENGER] | Destino UberX | [PASSENGER] | " +
             "Hoja de ruta"
         assertTrue(OcrTripMarkers.DEFAULT.isTripLike(toPickup))
+    }
+
+    // "Agenda de viajes" also heads Uber's idle home sheet: its 17 saved S25 frames (8 June clusters) show home chrome
+    // and list no trip, and one of them, mid-scroll, shows none of DESCONECTARSE / Más tarde hoy / Ver tendencias de
+    // ganancias. The header is the accepted screen only over its itinerary (one OCR block "Inicio Uber…" or "Destino
+    // Uber…": the word "Inicio" is also a separate map/tab label) and never with home chrome.
+    @Test fun `the Uber home sheet header is not an accepted screen`() {
+        val markers = OcrTripMarkers.DEFAULT
+        val sheets = listOf(
+            "Agenda de viajes | Ver próximas promociones | Ver tiempo de conducción | Hoja de ruta | DESCONECTARSE",
+            "Agenda de viajes | Ver próximas promociones | Ver tiempo de conducción | Hoja de ruta",
+            "Agenda de viajes | Más tarde hoy | Ver tendencias de ganancias | Inicio UberX | Destino UberX",
+            "Agenda de viajes | Inicio | UberX | Hoja de ruta",
+        )
+        for (sheet in sheets) {
+            assertEquals(sheet, false, markers.isTripLike(sheet))
+            assertEquals(sheet, OcrLifecycleTransition.UNKNOWN, markers.scopedTransition(sheet, sheet))
+        }
+        val accepted = "Agenda de viajes | Inicio UberX | [PASSENGER] | Destino UberX | [PASSENGER] | Hoja de ruta"
+        assertEquals(OcrLifecycleTransition.ACCEPTED, markers.scopedTransition(accepted, ""))
     }
 
     @Test
