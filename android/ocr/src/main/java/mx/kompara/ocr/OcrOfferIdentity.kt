@@ -309,9 +309,21 @@ internal class OcrOfferSessionTracker {
         val missingLabels = (priorLabels.isNotEmpty() && newLabels.isEmpty() || (a?.labels.orEmpty() - b?.labels.orEmpty()).isNotEmpty()) &&
             !(ownMask != null && obscuredBy(ownMask))
         previous = card // Follow animation continuously; never compare displacement to a frozen origin.
-        val uncertainButLabels = route == null || changes.isNotEmpty() || movement || missingTokens ||
+        val uncertainButMovement = route == null || changes.isNotEmpty() || missingTokens ||
             maskedCriticalEvidence && ownMask == null || !extractionCertain
+        val uncertainButLabels = uncertainButMovement || movement
         val uncertain = uncertainButLabels || missingLabels
+        // Codex 4, finding A: a swipe to another card and back. The other card's trip part vetoed the held offer's
+        // acceptance on its own (no contradiction, no replacement vote). A frame that reads the held fare shown, both
+        // legs and tokens, with its blocks where the held card's are, re-establishes the held link when its only doubt
+        // is its movement against the other card's frame. It stays uncertain for revisions.
+        if (acceptanceVetoLatched && !contradictionLatched && !replacementPending && movement &&
+            !uncertainButMovement && !missingLabels && trip == oldTrip && card.fare != null && card.fare == shownFare &&
+            sameEconomics(old, card) && a?.action == b?.action && a?.product == b?.product &&
+            !moved(a?.headingBounds, b?.headingBounds) && !moved(a?.actionBounds, b?.actionBounds) &&
+            card.validation?.let { it.identityValidated && it.selectionCertain } != false) {
+            acceptanceVetoLatched = false
+        }
         // Codex 3, finding 4: a frame that reads the held trip leg and the payment shown, and whose own arithmetic proves
         // it, re-establishes the held identity when its only doubt is an optional label it lost (an "Exclusivo" OCR
         // dropped from the heading) and it shows no label the held card never had. It stays uncertain for revisions.
