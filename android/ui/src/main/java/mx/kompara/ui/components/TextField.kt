@@ -49,6 +49,9 @@ import mx.kompara.ui.theme.KomparaTheme
  * At least 56 dp tall for an easy tap with the phone on a mount. Shows [error] (ink) over [hint] when both
  * are set.
  *
+ * Its fill and resting edge are Kompara's paper tokens, the same as the Material scheme's by day; inside a night sheet
+ * they take the page colour ([mx.kompara.ui.theme.SheetColors]), so the field keeps an edge on the raised sheet.
+ *
  * [readOnly] makes the field non-editable while keeping it fully visible (e.g. the WhatsApp number
  * on Tu cuenta, which the backend never updates). [enabled] = false additionally dims the field to
  * 0.45 alpha and stops it responding (e.g. inputs disabled while a save is in flight).
@@ -87,7 +90,7 @@ fun KomparaTextField(
     } else if (focused) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        KomparaTheme.colors.rule
     }
     val ink = MaterialTheme.colorScheme.onSurface
     val inputStyle = if (underlined) KomparaType.carSuffix.copy(fontWeight = FontWeight.SemiBold) else MaterialTheme.typography.bodyLarge
@@ -124,7 +127,7 @@ fun KomparaTextField(
                     val stroke = (if (focused) 2.dp else 1.dp).toPx()
                     drawLine(ink, Offset(0f, size.height - stroke / 2), Offset(size.width, size.height - stroke / 2), stroke)
                 } else Modifier.clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .background(KomparaTheme.colors.paperSecondary)
                     .border(1.5.dp, borderColor, RoundedCornerShape(8.dp))),
             decorationBox = { innerTextField ->
                 Row(

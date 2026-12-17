@@ -70,6 +70,32 @@ class SheetNightTest {
     private fun bounds(node: SemanticsNode): Rect = node.boundsInWindow.translate(node.positionOnScreen - node.positionInWindow)
     private fun Bitmap.at(x: Float, y: Float) = Contrast.pixel(getPixel(x.toInt(), y.toInt()))
 
+    /**
+     * TD-V4-36: "Tu nombre" took its fill and resting edge from the Material scheme, which the night sheet does not raise:
+     * the field was the sheet's own colour (1.00:1) under a rule-coloured border (1.04:1) until focused. It now takes the
+     * page colour inside the sheet, as the incentives field does. By day its colours do not change.
+     */
+    @Test fun `by night the name field stands off its sheet, by day it keeps its colours`() {
+        compose.setContent { KomparaTheme(darkTheme = night) {
+            mx.kompara.ui.screens.AccountContent(mx.kompara.ui.stats.AccountUiState(loaded = true, phone = "5500000000", name = "Ana", sheet = "name"))
+        } }
+        for (case in listOf(false, true)) {
+            compose.runOnIdle { night = case }
+            val image = render()
+            val title = compose.onAllNodesWithText("Tu nombre", useUnmergedTree = true).fetchSemanticsNodes().map(::bounds).maxBy { it.top }
+            val surface = image.at(title.left - 8, title.center.y)
+            val box = bounds(compose.onNode(hasContentDescription("Opcional"), useUnmergedTree = true).fetchSemanticsNode())
+            val field = image.at(box.left + 8, box.center.y)
+            if (!night) {
+                assertEquals("day sheet", Color.White, surface)
+                assertEquals("day field", mx.kompara.ui.theme.DayColors.paperSecondary, field)
+            } else {
+                val contrast = Contrast.ratio(field, surface)
+                assertTrue("night field against its sheet $contrast", contrast >= 1.2)
+            }
+        }
+    }
+
     @Test fun `by night the sheet stands off the dimmed page and its field and text stay readable, by day nothing changes`() {
         val sheet = imssFixtureSheet(ImssFixture(ApplicationProvider.getApplicationContext()).m1(), "UBER", "1800")
         compose.setContent { KomparaTheme(darkTheme = night) {
