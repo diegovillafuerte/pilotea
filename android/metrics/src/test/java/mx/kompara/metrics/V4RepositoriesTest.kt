@@ -112,6 +112,30 @@ class V4RepositoriesTest {
         assertEquals(CounterOffers(217, 321), recorder.counterOffers(below))
     }
 
+    /**
+     * A-05 with Pon Tu Precio: once the ledger refused a frame's write, the chip still asks for its counter-offers, which
+     * read the cost versions (in a write transaction that inserts only into an empty table). A full disk refuses row
+     * writes, here every insert or update of an offer or a cost version; the counter-offers still come, the same.
+     */
+    @Test fun `a bid judged on a full disk still gets its counter-offers`() = runBlocking {
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine())
+        settings.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 100.0), PreferredMetric.IPH, RateBasis.NET)
+        suspend fun chip(session: String, observed: Long, offer: TripOffer) = try {
+            recorder.record(session, at("2026-10-19T14:32"), offer, "OCR", false, observed)
+        } catch (unsaved: UnsavedJudgement) { unsaved.row }.let { it to recorder.counterOffers(it) }
+        val bid = TripOffer("DIDI", 216.0, 0.0, 0.0, 40.0, 62.0)
+        val (saved, counters) = chip("bid", at("2026-10-19T14:32"), bid)
+        assertEquals(CounterOffers(217, 321), counters)
+        val sql = db.openHelper.writableDatabase
+        for (table in listOf("offers", "running_cost_versions")) for (write in listOf("INSERT", "UPDATE"))
+            sql.execSQL("CREATE TRIGGER full_${table}_$write BEFORE $write ON $table BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+        val (held, heldCounters) = chip("bid", at("2026-10-19T14:33"), bid)
+        assertEquals("The row's next frame could not be saved", saved.lastSeenAt, db.offerDao().forSession("bid")!!.lastSeenAt)
+        assertEquals(saved.id, held.id); assertEquals(counters, heldCounters)
+        val (fresh, freshCounters) = chip("next", at("2026-10-19T14:34"), bid)
+        assertEquals("Saved nowhere", 0L, fresh.id); assertEquals(counters, freshCounters)
+    }
+
     @Test fun `the IMSS month counts the month's taken trips by app plus the typed incentives`() = runBlocking {
         taken("UBER", "2026-10-02T09:00", 12_000.0, 900.0)
         taken("UBER", "2026-10-19T08:00", 487.0, 30.0) // today, before now

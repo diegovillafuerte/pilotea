@@ -101,6 +101,14 @@ class SummaryWorkerTest {
         assertEquals(ListenableWorker.Result.success(), worker(NoticeKind.WEEK, delivery()).doWork())
         assertEquals(NoticeTarget(NoticeKind.WEEK, "2026-10-12"), target())
     }
+    // B-07: a 0.2.x statement chosen for its trips may not replace the reader's count in the Monday summary.
+    @Test fun `the week summary counts the reader's trips even with a dormant statement chosen`() = runTest {
+        settings.setOnboardingCompleted(true); seed("2026-10-12"); imported(trips = 5)
+        db.importDao().putSelection(mx.kompara.data.imports.ImportSelectionEntity("UBER", "2026-10-12", "UBER", "PAYMENT,TRIPS"))
+        assertEquals(ListenableWorker.Result.success(), worker(NoticeKind.WEEK, delivery()).doWork())
+        val text = shadowOf(manager).allNotifications.single().extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
+        assertTrue(text, text.startsWith("1 viaje ·"))
+    }
     @Test fun `month worker is factual without regulatory gate and defers until safe`() = runTest {
         settings.setOnboardingCompleted(true); seed("2026-09-20")
         DrivingActivity.foreground("com.didiglobal.driver")
@@ -147,10 +155,10 @@ class SummaryWorkerTest {
         assertTrue(SummarySafety(db.offerDao(), db.tripDao()).busy())
     }
 
-    private suspend fun imported(platform: String = "UBER", end: String = "2026-10-18") {
+    private suspend fun imported(platform: String = "UBER", end: String = "2026-10-18", trips: Int = 1) {
         db.importDao().putStatement(mx.kompara.data.imports.ImportStatementEntity(
             id = platform, platform = platform, start = "2026-10-12", endInclusive = end,
-            payment = "100", trips = 1, km = null, hours = null, source = "PARSED_STATEMENT",
+            payment = "100", trips = trips, km = null, hours = null, source = "PARSED_STATEMENT",
             uploadType = "pdf", savedAt = now))
     }
     @Test fun `import worker uses Monday morning boundary then opens consent once with no amounts`() = runTest {

@@ -34,7 +34,7 @@ class DidiOcrParser {
     fun parse(blocks: List<OcrBlock>): OfferCard? {
         if (!hasCardSignature(blocks)) return null
         val legs = extractLegs(blocks)
-        val fareHit = extractFare(blocks, legs.firstOrNull()?.bounds?.top)
+        val fareHit = extractFare(blocks, legs.firstOrNull()?.bounds)
         val pickup = legs.getOrNull(0)
         val trip = legs.getOrNull(1)
 
@@ -76,7 +76,7 @@ class DidiOcrParser {
                 .containsMatchIn(text)) return false
         // Any amount where a fare stands, agreed or withheld and above the legs or not: presence never
         // depends on which reading of the price wins.
-        val fare = extractFare(blocks, firstLegTop = null)
+        val fare = extractFare(blocks, firstLeg = null)
         val legs = extractLegs(blocks)
         val action = Regex("""\bAceptar\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
         // The wallet is independent of an offer's price; retain C4 when the action/route identify it.
@@ -108,24 +108,27 @@ class DidiOcrParser {
      * The amount on the "Aceptar $X" button and the headline, the fare rendered far taller than any other
      * currency text, are two readings of one price. Both read: they agree, or this frame's fare is withheld
      * (review A-03: one dropped digit on either would otherwise paint at once, and a first reveal is one
-     * frame). One read: that one. The headline stands above the first leg ([firstLegTop]) or, with no leg
-     * read, above the button: below them sit the higher counter-offer prices of "Pon Tu Precio". Neither
-     * anchor: the tallest amount anywhere.
+     * frame). One read: that one. The headline stands above the first leg ([firstLeg]) or, with no leg
+     * read, above the button: below them sit the higher counter-offer prices of "Pon Tu Precio". It also
+     * stands in the card's own column, over the first leg or the button: a sliding "Pon Tu Precio" carousel
+     * shows the next card's headline beside this one. Neither anchor: the tallest amount anywhere.
      * A non-positive fare is never a real offer — it's the "$0.00" wallet/earnings pill (or Kompara's own
      * "$0.00/km" chip text self-captured). Reject ≤0 in BOTH readings so the frame reads as "no card"
      * instead of emitting a $0 verdict (the cross-app $0.00 chip bug).
      */
-    private fun extractFare(blocks: List<OcrBlock>, firstLegTop: Int?): FareHit? {
+    private fun extractFare(blocks: List<OcrBlock>, firstLeg: OcrBounds?): FareHit? {
         val paymentBlocks = blocks.filterNot { isRate(it, blocks) }
         fun amount(m: MatchResult) = m.groupValues[1].replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 }
         val button = paymentBlocks.firstNotNullOfOrNull { b ->
             acceptRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) }
         }
-        val above = firstLegTop ?: button?.bounds?.top
+        val above = firstLeg?.top ?: button?.bounds?.top
+        val column = listOfNotNull(firstLeg, button?.bounds)
         val headline = paymentBlocks
             .filterNot { acceptRegex.containsMatchIn(it.text) || it.text.contains("tarifa base", ignoreCase = true) ||
                 it.text.contains("bono", ignoreCase = true) || it.text.trimStart().startsWith("+") }
             .filter { above == null || it.bounds.bottom <= above }
+            .filter { b -> column.isEmpty() || column.any { it.left < b.bounds.right && b.bounds.left < it.right } }
             .mapNotNull { b -> fareRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) } }
             .maxByOrNull { it.bounds.bottom - it.bounds.top }
         return when {
@@ -137,8 +140,8 @@ class DidiOcrParser {
 
     /**
      * Where the fare is DRAWN, for placement only: the tallest standalone amount above the first
-     * leg. Never the "Aceptar $X" button below the legs, which [extractFare] prefers for the value
-     * (techdebt 2026-06-15, DiDi Aceptar bounds). This never changes the parsed payment.
+     * leg. Never the "Aceptar $X" button below the legs, whose amount [extractFare] cross-checks
+     * against the headline (techdebt 2026-06-15, DiDi Aceptar bounds). This never changes the parsed payment.
      */
     private fun visibleFareBounds(blocks: List<OcrBlock>, firstLegTop: Int?): OfferContentBounds? {
         if (firstLegTop == null) return null

@@ -116,8 +116,17 @@ class OfferFramePipelineUnreadNoticeTest {
         assertEquals("No offer reaches the lifecycle", emptyList<LifecycleSignal>(), result.signals)
         assertEquals(1, result.logs.count { it.startsWith("offer visibility: UNREAD_NOTICE_SHOWN") })
         assertTrue(result.logs.toString(), result.logs.any { it == "offer visibility: UNREAD_NOTICE_SHOWN; frames=3 spanMs=1800" })
-        for (line in result.logs) assertFalse("an amount or text logged: $line",
-            "109" in line || "9.99" in line || "Colonia" in line || "Calle" in line)
+        for (line in result.logs) assertFalse("an amount or text logged: $line", loggedAmountOrText(line))
+    }
+
+    /** The card's amounts as numbers of their own (never digits of a longer one) or its address words, in a log line. */
+    private fun loggedAmountOrText(line: String) =
+        Regex("""(?<![\d.])(109|9\.99)(?!\d)""").containsMatchIn(line) || "Colonia" in line || "Calle" in line
+
+    // A diagnostic line carries the frame's wall-clock time: "109" inside it is no amount.
+    @Test fun `the logged-amount check reads amounts, never digits inside a timestamp`() {
+        assertFalse(loggedAmountOrText("frame at=1781109234567 gapMs=900 sid=1093"))
+        assertTrue(listOf("fare=109.0", "\$109", "\$9.99/km", "Colonia").all(::loggedAmountOrText))
     }
 
     @Test fun `at the S25's 850 ms cadence the fourth frame shows it`() {

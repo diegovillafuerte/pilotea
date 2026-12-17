@@ -21,6 +21,7 @@ import mx.kompara.capture.lifecycle.OfferEventLifecycleMapper
 import mx.kompara.capture.lifecycle.TripLifecycleTracker
 import mx.kompara.capture.telemetry.OcrReadOutcomeBus
 import mx.kompara.capture.telemetry.TelemetryCollector
+import mx.kompara.data.service.DebugRecordings
 import mx.kompara.sync.rollup.RollupWorker
 import mx.kompara.sync.aggregate.AggregateSyncScheduler
 import mx.kompara.sync.config.PaywallConfigRepository
@@ -108,6 +109,8 @@ class KomparaApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         appScope.launch { runCatching { mx.kompara.ui.export.ExportCache.prune(this@KomparaApplication) } }
+        // A-11: card recordings an earlier debug install left (real addresses) do not outlive a release build.
+        if (!BuildConfig.DEBUG) appScope.launch { runCatching { DebugRecordings.erase(getExternalFilesDir(null)) } }
 
         // Accumulate privacy-safe parse-health counters. No screen content enters telemetry — see
         // TelemetryCollector (B-034). Every supported host is OCR-owned: the node path cannot see their cards, so

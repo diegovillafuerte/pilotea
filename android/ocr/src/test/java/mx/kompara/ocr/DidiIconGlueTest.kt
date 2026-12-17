@@ -86,7 +86,7 @@ class DidiIconGlueTest {
      * A real June row: at 1.4 km it would be questioned, at the printed 14 km it is not. Neither 14 km (3.5 km/h)
      * nor 1.4 km is plausible over 243 minutes, so the distance is withheld (v5 A-01); the true row was 11.4 km.
      */
-    @Test fun `a long leg with no decimal is judged at its printed distance`() {
+    @Test fun `a long leg with no decimal keeps its minutes, judged at the printed distance, and withholds its km`() {
         val read = card(leg("243min (14km)", 156), address(152))
         assertEquals(243.0, read.pickupEtaMin!!, 0.001)
         assertNull(read.pickupDistanceKm)

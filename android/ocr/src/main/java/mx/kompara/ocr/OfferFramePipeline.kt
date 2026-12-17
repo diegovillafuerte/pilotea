@@ -4,6 +4,7 @@ import android.os.SystemClock
 import mx.kompara.capture.OfferEvent
 import mx.kompara.capture.OfferEventBus
 import mx.kompara.capture.lifecycle.OcrLifecycleBus
+import mx.kompara.data.service.DebugRecordings
 import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.data.service.ScreenRect
 import mx.kompara.parsers.model.ConsistencyGrade
@@ -462,9 +463,11 @@ class OfferFramePipeline(
         if (recordFixtures && fixtureDir != null && !ownUi && (sessionFrame || lookalike)) {
             if (lookalike) lastLookalikeRecordAtMs = now
             runCatching {
-                val dir = File(fixtureDir, "ocr-fixtures").apply { mkdirs() }
+                val dir = File(fixtureDir, DebugRecordings.OCR_FRAMES).apply { mkdirs() }
                 File(dir, "ocr_$capturedAtMs.json").writeText(fixtureJson(capturedAtMs, hostPackage, chipRect,
                     requireNotNull(windowOwnership), rawBlocks, ownedBlocks, parsed, signature, decision, shownCard))
+                // A-11: a shift can run for hours after its lane started; every frame keeps the cap.
+                pruneFixtures(fixtureDir)
             }
         }
     }
@@ -604,14 +607,14 @@ class OfferFramePipeline(
             (text.contains("km", true) || text.contains("min", true))
 
     companion object {
-        /** TEMP DIAG: newest fixture files kept when a capture lane starts (debug builds only). */
+        /** TEMP DIAG: newest fixture files kept, when a capture lane starts and as frames are recorded (debug builds only). */
         const val MAX_FIXTURE_FILES = 1_500
         private const val LOOKALIKE_RECORD_INTERVAL_MS = 5_000L
 
         /** TEMP DIAG: prune [fixtureDir]/ocr-fixtures to the newest [keep] frames; never throws. */
         fun pruneFixtures(fixtureDir: File, keep: Int = MAX_FIXTURE_FILES) {
             runCatching {
-                File(fixtureDir, "ocr-fixtures").listFiles { f -> f.isFile && f.name.startsWith("ocr_") }
+                File(fixtureDir, DebugRecordings.OCR_FRAMES).listFiles { f -> f.isFile && f.name.startsWith("ocr_") }
                     ?.sortedByDescending { it.name.removePrefix("ocr_").substringBefore('.').toLongOrNull() ?: 0L }
                     ?.drop(keep)?.forEach { runCatching { it.delete() } }
             }

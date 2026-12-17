@@ -40,9 +40,13 @@ fun interface TelemetryConsent {
  *     dropped without upload.
  *
  * Failure handling: each item is deleted only AFTER its POST returns 2xx
- * (delete-on-ack), and a counter is deleted only if its values are unchanged
- * since upload (so increments that arrived mid-flight aren't lost). A transport
- * failure leaves the queue intact for the next run; the worker reports retry.
+ * (delete-on-ack), and a counter loses only the counts it was sent with, so
+ * increments that arrived mid-flight are sent once, on the next run (B-13). A
+ * transport failure leaves the queue intact for the next run; the worker reports retry.
+ *
+ * Only the `_total` counters are sent (B-13): the backend adds every body under host, version, spec and day, with no
+ * variant, so a variant row would count its attempts a second time. The variant rows, already counted in their
+ * totals, are acknowledged with the batch without leaving the phone.
  */
 @Singleton
 class TelemetryUploader @Inject constructor(
@@ -70,9 +74,9 @@ class TelemetryUploader @Inject constructor(
         var failed = false
 
         if (consent.isEnabled()) {
-            val rows = counterDao.all()
-            val acked = mutableListOf<TelemetryCounterEntity>()
-            for (row in rows) {
+            val (totals, variants) = counterDao.all().partition { it.variant == TelemetryCounterEntity.TOTAL }
+            val acked = variants.toMutableList()
+            for (row in totals) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!consent.isEnabled()) break
                 val sent = runCatching {

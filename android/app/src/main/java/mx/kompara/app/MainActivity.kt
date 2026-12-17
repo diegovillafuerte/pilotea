@@ -32,16 +32,18 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Only a notice target is read from a launch intent. MainActivity is exported (it is the launcher), so any app
-     * can start it: the 0.2.x share-card and share-target extras are no longer read, so no intent opens an
-     * after-launch surface (docs/v4-simple-launch-plan.md §3).
+     * can start it: the 0.2.x share-card and share-target extras are no longer read, and the activity keeps only
+     * [NoticeTarget.launchIntent] of an intent, so no intent opens an after-launch surface (docs/v4-simple-launch-plan.md
+     * §3; D-02: Navigation would open one named in the intent's own deep-link extras).
      */
     private fun readLaunch(source: android.content.Intent?) {
         notice = NoticeTarget.parse(source?.data)
     }
     override fun onNewIntent(intent: android.content.Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        readLaunch(intent)
+        val launch = NoticeTarget.launchIntent(intent)
+        super.onNewIntent(launch)
+        setIntent(launch)
+        readLaunch(launch)
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("pendingNotice", notice?.uri?.toString())
@@ -68,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setIntent(NoticeTarget.launchIntent(intent))
         enableEdgeToEdge()
         readLaunch(intent)
         if (savedInstanceState != null) notice = NoticeTarget.parse(savedInstanceState.getString("pendingNotice")?.let(android.net.Uri::parse))

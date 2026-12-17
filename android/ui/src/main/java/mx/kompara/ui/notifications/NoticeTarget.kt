@@ -1,5 +1,6 @@
 package mx.kompara.ui.notifications
 
+import android.content.Intent
 import android.net.Uri
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -10,6 +11,12 @@ import java.time.YearMonth
 data class NoticeTarget(val kind: NoticeKind, val period: String = "") {
     val uri: Uri get() = Uri.parse("kompara://notice/${kind.name.lowercase()}/$period")
     companion object {
+        /**
+         * What MainActivity keeps of an intent that starts it (D-02). It is exported (the launcher), and Navigation
+         * opens any destination another app names in the intent's deep-link extras: only the action and a notice's
+         * own address survive.
+         */
+        fun launchIntent(source: Intent): Intent = Intent(source.action).setData(parse(source.data)?.uri)
         fun parse(uri: Uri?): NoticeTarget? = runCatching {
             require(uri?.scheme == "kompara" && uri.host == "notice" && uri.query == null && uri.fragment == null)
             val parts = uri!!.pathSegments

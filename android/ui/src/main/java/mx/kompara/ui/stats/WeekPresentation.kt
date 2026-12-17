@@ -45,9 +45,16 @@ data class WeekBar(val date: LocalDate, val letter: String, val fraction: Float,
 /** The car as one bar under the week (plan 4.5): [hatched] is the car's share of the bar. */
 data class WeekCar(val hatched: Float, val covered: Boolean, val label: String, val amount: String, val restLabel: String, val rest: String)
 
+/**
+ * The week the launch set shows (Semana, the Monday summary): the reader's own (B-07). Statement import waits until after
+ * launch (plan §3), so a statement and its choice saved by 0.2.x stay in [WeekMoneySnapshot.money] for that
+ * reconciliation and change neither. A snapshot built without its captured week (a fixture) is captured only.
+ */
+val WeekMoneySnapshot.readerMoney: PeriodMoney get() = capturedMoney ?: money
+
 /** Semana (v4 L4, L5): Monday to Sunday, what the trips kept, seven bars and the week's car bill. */
 data class WeekPresentation(val snapshot: WeekMoneySnapshot) {
-    val money get() = snapshot.money
+    val money get() = snapshot.readerMoney
     val start: LocalDate get() = money.window.start
     val today: LocalDate get() = money.window.asOf.atZone(money.window.zone).toLocalDate()
     val open get() = start == today.monday()

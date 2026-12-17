@@ -28,8 +28,8 @@ class OfferFixtureRecorderTest {
         } }.filter { it.bounds.top >= 600 }
     }
 
-    private fun run(record: Boolean, frames: List<List<OcrBlock>>): java.io.File {
-        val dir = Files.createTempDirectory("fixtures").toFile()
+    private fun run(record: Boolean, frames: List<List<OcrBlock>>,
+        dir: java.io.File = Files.createTempDirectory("fixtures").toFile()): java.io.File {
         val pipeline = OfferFramePipeline(recordFixtures = record)
         frames.forEachIndexed { index, blocks ->
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(900))
@@ -86,6 +86,18 @@ class OfferFixtureRecorderTest {
         assertEquals(listOf("ocr_1000.json", "ocr_2000.json", "ocr_300.json"),
             fixtures.listFiles().orEmpty().map { it.name }.sorted())
         OfferFramePipeline.pruneFixtures(java.io.File(dir, "missing"), keep = 3)
+    }
+
+    // A-11: a lane prunes when it starts, and a shift can run for hours; each recorded frame keeps the cap.
+    @Test fun `recording keeps the newest fixture files within the cap`() {
+        val dir = Files.createTempDirectory("fixtures").toFile()
+        val fixtures = java.io.File(dir, "ocr-fixtures").apply { mkdirs() }
+        (1..OfferFramePipeline.MAX_FIXTURE_FILES).forEach { java.io.File(fixtures, "ocr_$it.json").writeText("{}") }
+        run(true, listOf(fixture(), fixture()), dir)
+        val names = fixtures.listFiles().orEmpty().map { it.name }.toSet()
+        assertEquals(OfferFramePipeline.MAX_FIXTURE_FILES, names.size)
+        assertTrue(names.containsAll(listOf("ocr_1000000.json", "ocr_1000900.json")))
+        assertFalse("The oldest two make room", "ocr_1.json" in names || "ocr_2.json" in names)
     }
 
     @Test fun `nothing is written when the debug flag is off`() {
