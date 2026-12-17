@@ -228,6 +228,44 @@ class ReaderReadinessTest {
         repo.resume(); assertEquals(2, repo.state.value.noRoomCount)
         clock.time = clock.time.plusSeconds(86400); repo.refresh(); assertEquals(0, repo.state.value.noRoomCount)
     }
+    /** A reboot or a killed process: memory reloads, live signals start over, and the bind finds no capture. */
+    private fun restartWithoutCapture(disclosure: Boolean = true) {
+        repo = ReaderReadinessRepository(store, clock).apply { disclosure(disclosure) }
+        repo.supportedApps(setOf(uber, didi)); repo.bound()
+        repo.captureRunning(false) // the bind's reaffirm with no owner records nothing on its own
+        repo.captureNotRestored()
+    }
+    /**
+     * Below Android 11 the screen sharing ends with the process. A driver who had it running and never stopped it
+     * gets the stopped capture recorded at the bind, so the outage notice and the stopped tab work; a new grant clears it.
+     */
+    @Test fun `screen sharing the process took with it is a stopped capture until a new grant`() {
+        bind(); read()
+        restartWithoutCapture()
+        assertEquals(ReaderIncidentCause.CAPTURE_STOPPED, repo.state.value.incident?.cause)
+        assertNotNull(repo.state.value.alertIncident)
+        assertTrue(repo.state.value.canShowStoppedTab)
+        repo.captureRunning(true) // "Continuar": Android's screen-sharing grant again
+        assertNull(repo.state.value.incident)
+        restartWithoutCapture()
+        assertEquals("still running when the process went", ReaderIncidentCause.CAPTURE_STOPPED, repo.state.value.incident?.cause)
+    }
+    @Test fun `no outage at a bind without capture for a driver who never shared the screen, stopped it, refused or paused`() {
+        restartWithoutCapture()
+        assertNull("never granted", repo.state.value.incident)
+        repo.captureRunning(true); repo.pauseUntilTomorrow(); repo.captureRunning(false, intentionalStop = true) // "Detener"
+        restartWithoutCapture()
+        assertNull("paused", repo.state.value.incident)
+        clock.time = clock.time.plusSeconds(2 * 86_400)
+        restartWithoutCapture()
+        assertNull("stopped on purpose, also once the pause is over", repo.state.value.incident)
+        repo.captureRunning(true)
+        restartWithoutCapture(disclosure = false)
+        assertNull("No acepto", repo.state.value.incident)
+        repo.captureRunning(true); repo.pauseUntilTomorrow()
+        restartWithoutCapture()
+        assertNull("a pause stored while sharing", repo.state.value.incident)
+    }
     @Test fun `pause follows local date across DST rather than elapsed duration`() {
         val ny = TestClock(Instant.parse("2026-11-01T04:30:00Z"), ZoneId.of("America/New_York"))
         val local = ReaderReadinessRepository(Store(), ny); local.pauseUntilTomorrow()
