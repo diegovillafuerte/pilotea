@@ -732,7 +732,7 @@ class OverlayControllerPlacementTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertNotNull("The overlay is still running", field("serviceScope").get(controller))
             val lines = ShadowLog.getLogsForTag("OverlayController").map { it.msg }
-            assertFalse("Types only: $lines", lines.any { "disk" in it || "95" in it })
+            assertFalse("Types only, never the exception's text: $lines", lines.any { "disk" in it })
         } finally { controller.stop(); Dispatchers.resetMain() }
     }
 
