@@ -317,7 +317,7 @@ describe("DELETE /v1/me (account deletion)", () => {
     expect(storage.keys()).toHaveLength(0);
   });
 
-  it("keeps the anonymous device (set-null) so the reader survives deletion", async () => {
+  it("removes the account's device and sign-in codes; the install can sign in again", async () => {
     const deviceId = "33333333-4444-4555-8666-777777777777"; // valid UUID v4
     await post("/v1/devices/register", { deviceId });
     await post("/v1/auth/otp/request", { phone: PHONE });
@@ -334,9 +334,19 @@ describe("DELETE /v1/me (account deletion)", () => {
     });
     expect(del.status).toBe(200);
 
+    expect(await db.select().from(devices).where(sql`device_id = ${deviceId}`)).toHaveLength(0);
+    expect(await db.select().from(otpCodes)).toHaveLength(0);
+
+    // The same install signs up again: a new account that claims the same device id.
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const again = await post("/v1/auth/otp/verify", {
+      phone: PHONE,
+      code: sender.lastCodeFor(PHONE)!,
+      deviceId,
+    });
+    expect(again.status).toBe(200);
     const [device] = await db.select().from(devices).where(sql`device_id = ${deviceId}`);
-    expect(device).toBeTruthy(); // device row survives
-    expect(device!.driverId).toBeNull(); // unlinked from the deleted driver
+    expect(device!.driverId).toBe((await json(again)).driver.id);
   });
 
   it("401s without a bearer token", async () => {
