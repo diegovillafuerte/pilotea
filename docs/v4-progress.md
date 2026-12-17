@@ -450,8 +450,10 @@ inside `GananciasScreen`. `docs/launch-runbook.md` still names another package f
 ## 0.3.1 (2026-12-17): the v5 quality round
 
 Version **0.3.1** (`versionCode` 31). Four review-and-fix rounds against the Codex Astra review of `ccb581c` and
-two later Codex reviews, merged on `feat/v5-quality`. Each rule below is stated as the code has it now. Every fix
-has a test that failed before it. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
+two later Codex reviews, merged on `feat/v5-quality`, then a fifth round on `wip/v5-trips` for the third Codex
+review's five findings. Each rule below is stated as the code has it now. Every fix has a test that failed before it.
+Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,433 unit tests, none
+failed or skipped. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
 never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-32.
 
 **Reading fares and distances**
@@ -474,13 +476,27 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   frames print a button amount (13 have both readings), so standard cards are rarely cross-checked; on 123
   offers the first fare shown matched the offer's most common fare every time.
 - *A card that contradicts itself.* Once a frame contradicts the held card, its payment and acceptance stay off
-  until a frame reads the held trip again, a replacement is confirmed, or the card goes. A route-incomplete frame
-  latches on its own when it reads both trip parts differently or, with no trip leg, another fare than the one
-  shown; when it reads only one trip part (minutes or km) differently, the same disagreement must repeat on the
-  next frame. This stops payment and links only after a contradiction: an incomplete next card that contradicts
+  until a frame reads the held trip again (proven by the card's arithmetic where it has one), a replacement is
+  confirmed, or the card goes. Two decisions, named apart. The payment (`identityUnresolved`): a route-incomplete
+  frame latches on its own when it reads both trip parts differently or, with no trip leg, another fare than the
+  one shown; when it reads only one trip part (minutes or km) differently, the same disagreement must repeat on the
+  next frame, so a correct chip does not flicker. The acceptance (`acceptanceVetoed`, the only one the lifecycle
+  reads): the first readable trip part that contradicts the held trip vetoes the held offer's link at once, and the
+  veto holds until the held identity is re-established. Why: on the recorded June carousel frames, accepting card
+  B right after its first capture (fare withheld, 12.7 km read against A's 8.4 km) booked the declined A at
+  $216.85. A frame that reads the held trip leg and the fare shown, and proves them by the card's arithmetic,
+  re-establishes the held card when its only doubt is an optional label it lost and it shows no new label or
+  replacement vote. Why: on the recorded $109 UberX Exclusivo card, one damaged capture latched the contradiction
+  and the clean captures after it, their heading read "UberX", never cleared it, so the $109 and the acceptance
+  were lost. This stops payment and links only after a contradiction: an incomplete next card that contradicts
   nothing still keeps the held payment. Cost: a misread first frame keeps its wrong chip for about 1.7 s and its
-  ledger row. Evidence: a replay of 33,319 saved frames through the real pipeline publishes 8,225 frames; 3
-  change, each from a held card's payment to none on another card's frame.
+  ledger row; a one-frame misread of the held card's own trip part right before a real acceptance, with no clean
+  frame after it, now links no offer. Evidence: a replay of 33,319 saved frames through the real pipeline and
+  ledger publishes 8,225 frames; the earlier round changed 3, each from a held card's payment to none on another
+  card's frame. This round changes no published frame, lifecycle signal or ledger row. Of 334 sessions, 3 end on a
+  published frame that disagrees in a trip part, all three another card already latched; one frame of one session
+  (a two-frame misread of the same card) is vetoed one capture earlier than its payment latch, and no session ends
+  vetoed that did not before.
 - *Parse ceiling.* A complete card seen after 15 s without a complete parse starts a new session, whatever
   happened in between. The longest real offer lasted 17.8 s (5 of 58 Uber sessions reached 15 s; 0 of 16 DiDi).
 - *Exact limits.* Limits are compared with the cost kept as a fraction (`exactCostPerKm`, cross-multiplied, no
@@ -499,14 +515,19 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
   trip and the older one becomes END_UNOBSERVED (its money, no end time, "La tomaste", cancellable by hand). A
   screen never read since the reader started stays unknown: unconfirmed with a trip open, linked without. Time
   with no frames does not count as watched. A card the reader recognises but never publishes still fixes what was
-  under it. Evidence: silent-lane frames every 850 ms (p99 924 ms, 22,482 frames); 90 of 93 June card entries came
+  under it. The screen travels with the time it was read: one read before the current shift began says nothing of
+  a card in it, which is judged as after a restart. Why: a reader that survived a break of 30 min or more still held
+  the old trip screen, the new shift had retired that trip, and the next card taken booked nothing. Evidence: silent-lane frames every 850 ms (p99 924 ms, 22,482 frames); 90 of 93 June card entries came
   within 5 watched seconds of a read marker. A stacked request the driver really took is not booked (TD-V4-18).
 - *Uber's accepted screen.* "Agenda de viajes" counts as accepted only with an "Inicio Uber…" or "Destino Uber…"
   line in the same OCR block and never with "DESCONECTARSE", "Más tarde hoy" or "Ver tendencias de ganancias".
   Why: all 17 saved frames with that header (8 clusters) are the idle home sheet, and a declined offer followed by
   it was booked as taken.
-- *Shifts.* A new shift starts after 30 min with no event, and every trip still open then becomes END_UNOBSERVED,
-  so yesterday's open trip takes neither today's acceptance nor its cancellation. A recognised trip screen or a
+- *Shifts.* A new shift starts after 30 min with no event. The first time a process meets a shift, new or begun
+  by an older build, every trip still open from before it becomes END_UNOBSERVED (its money, no end time): another
+  shift's, or a row with no shift that started before it. So yesterday's open trip takes neither today's
+  acceptance, nor its end, nor its cancellation, also right after an update: 0.2.x and 0.3.0 began a shift without
+  retiring other apps' trips, and the update could resume inside that shift. A recognised trip screen or a
   confirmed online screen touches the shift at most every 5 min, so a long wait on one screen stays in the shift.
   An open shift's shown hours stop at its last event once 30 min pass without one.
 - *Missing fares.* A trip taken before its fare was read counts as a trip and never as money: no figure instead of
@@ -535,7 +556,8 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
 **Consent and notices**
 - The reader reads nothing without a stored yes to the disclosure; while the answer loads the gate is closed. "No
   acepto" stops it even with Android's permission granted and drops frames on their way. A 0.1.x install counts as
-  accepted only if it accepted and never refused. After a refusal no outage notice is posted, and an outage
+  accepted only if it accepted and never refused. An outage notice needs a yes both stored and live, read again
+  right before posting; while the live answer loads (a cold start) nothing is posted or taken down. An outage
   recorded while refused is settled then, never announced when the driver later accepts. Ganancias and the
   Semáforo screen offer the disclosure again.
 - The notification ask is a tap: Ganancias shows "Activar avisos" with its reason and opens Android's dialog from
@@ -560,7 +582,8 @@ never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD
 **Not yet shown by any phone:** a fast whole-km DiDi trip; a Pon Tu Precio card whose button and headline
 disagree; any request during a running trip, taken or declined; a saved frame of Uber's accepted screen; the
 15-attempt stand-down; the chip at 2× text; the "Activar avisos" row and the Semáforo way back; a refusal while
-the reader is live; Android 10's screen-sharing page from Ganancias.
+the reader is live; Android 10's screen-sharing page from Ganancias; an offer taken after a break of 30 min or more
+with the reader alive; an update over 0.3.0 with another app's trip left open.
 
 ### Device checklist for 0.3.1 (S25)
 
