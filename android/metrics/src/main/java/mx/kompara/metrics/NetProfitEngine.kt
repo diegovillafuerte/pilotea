@@ -72,7 +72,9 @@ class NetProfitEngine @Inject constructor() {
         val verdict = Verdict(level = chosen ?: VerdictLevel.UNKNOWN, unavailableReason = reason,
             netPerKm = perKm?.toDouble(), netPerHourEquivalent = perHour?.toDouble(), netProfitMxn = net?.toDouble(),
             grossPerKm = grossPerKm?.toDouble(), missingInputs = missing, netPerKmLevel = kmLevel,
-            netPerHourLevel = hourLevel, preferredMetric = preferredMetric, rateBasis = rateBasis)
+            netPerHourLevel = hourLevel, preferredMetric = preferredMetric, rateBasis = rateBasis,
+            goal = (if (preferredMetric == PreferredMetric.IPK) threshold.minPerKmMxn else threshold.minPerHourMxn).takeIf { it.isFinite() }?.toBigDecimal(),
+            minimum = (if (preferredMetric == PreferredMetric.IPK) threshold.redPerKmMxn else threshold.redPerHourMxn).takeIf { it.isFinite() }?.toBigDecimal())
         return OfferMetrics(gross?.toDouble(), net?.toDouble(), km?.toDouble(), minutes?.toDouble(),
             grossPerKm?.toDouble(), rate(gross, minutes)?.toDouble(), perKm?.toDouble(), perMin?.toDouble(),
             perHour?.toDouble(), verdict, net?.toPlainString(), perKm?.toPlainString(), perHour?.toPlainString(),

@@ -63,6 +63,19 @@ class DayPresentationTest {
         assertEquals(day.amount, gross.amount); assertEquals(day.amount, grossHour.amount)
     }
 
+    /** B-11: beside its frozen mark, a rate under a limit never prints the limit; the sheet says the same figure. */
+    @Test fun `a row's rate under a limit prints under it`() {
+        val day = fixture.dayPresentation("L1")
+        val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
+        val red = raw.copy(verdict = "RED", evaluation = raw.evaluation!!.copy(perKm = "5.999", goal = "8", minimum = "6"))
+        val redDay = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map { if (it.id == raw.id) red else it }), day.settings)
+        assertEquals("$5.99/km", redDay.rate(redDay.row("14:32")))
+        assertEquals("$5.99 por km neto · abajo de tu mínimo de $6.00", redDay.offer(raw.id)!!.why)
+        val yellow = raw.copy(verdict = "YELLOW", evaluation = raw.evaluation!!.copy(unit = "IPH", perHour = "199.8", goal = "200", minimum = "150"))
+        val hourDay = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map { if (it.id == raw.id) yellow else it }), day.settings)
+        assertEquals("$199/h", hourDay.rate(hourDay.row("14:32")))
+    }
+
     @Test fun `no figure subtracts the car`() {
         val day = fixture.dayPresentation("L1")
         assertTrue(day.money.carConfigured)

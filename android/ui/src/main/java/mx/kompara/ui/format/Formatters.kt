@@ -30,6 +30,14 @@ object Formatters {
         return (if (rounded.signum() < 0) "−" else "") + "$" + number(rounded.abs(), digits)
     }
 
+    /**
+     * B-11: [rate] to print with [digits] decimals beside a verdict that puts it under [under] (the minimum for red, the
+     * goal for yellow): rounded half up, unless that would print the limit itself, then rounded down ($5.999 under $6
+     * prints $5.99; $199.80 under $200 prints $199). Limits sit on the printed grid, so no other figure changes.
+     */
+    fun rateUnder(rate: java.math.BigDecimal, digits: Int, under: java.math.BigDecimal?): java.math.BigDecimal =
+        if (under != null && rate.setScale(digits, java.math.RoundingMode.HALF_UP) >= under) rate.setScale(digits, java.math.RoundingMode.FLOOR) else rate
+
     fun formatMxn(amount: Double): String = formatMxn(java.math.BigDecimal.valueOf(amount))
     fun formatMxn(amount: java.math.BigDecimal): String = money(amount, 2)
     fun formatMxnWhole(amount: Double): String = formatMxnWhole(java.math.BigDecimal.valueOf(amount))
