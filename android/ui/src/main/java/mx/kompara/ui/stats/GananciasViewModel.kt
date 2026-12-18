@@ -46,7 +46,7 @@ class GananciasViewModel @Inject constructor(
     init { if (!savedStateHandle.contains(CHOSEN_AT)) savedStateHandle[CHOSEN_AT] = clock.nowMs() }
 
     /** S7: onboarding's screen-sharing condition, so Ganancias never calls a phone with nothing to read with prepared. */
-    val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings, captureConsentNeeded) { result, readiness, prefs, capture ->
+    val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings.retryDisplayReads(), captureConsentNeeded) { result, readiness, prefs, capture ->
         result.fold({ GananciasStats.of(it, readiness, prefs, capture) }, { GananciasUiState(HoyMode.ERROR) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GananciasUiState())
 
@@ -66,7 +66,7 @@ class GananciasViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeekUiState(initialWeek))
 
     /** The launch notices' permission: asked once per install, after a first run that left the reader on. */
-    val askNotifications: StateFlow<Boolean> = combine(settings.settings, settings.notificationsAsked, reader.state) { prefs, asked, readiness ->
+    val askNotifications: StateFlow<Boolean> = combine(settings.settings.retryDisplayReads(), settings.notificationsAsked.retryDisplayReads(), reader.state) { prefs, asked, readiness ->
         NotificationAsk.eligible(prefs.onboardingCompleted, asked, readiness)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     /** The system dialog was answered (granted or declined): it is not asked again. A save that fails (a full phone) leaves it to ask again. */

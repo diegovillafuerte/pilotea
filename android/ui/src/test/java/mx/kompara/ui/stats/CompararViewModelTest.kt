@@ -10,6 +10,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import mx.kompara.data.accounting.RunningCostInputs
@@ -40,13 +44,13 @@ class CompararViewModelTest {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
     }
-    private class Harness : AutoCloseable {
+    private class Harness(store: DataStore<Preferences> = PreferencesMemory()) : AutoCloseable {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val zone: ZoneId = ZoneId.of("America/Mexico_City")
         val db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
         val costs = CostProfileRepository(db.costProfileDao())
         val repo = PeriodMoneyRepository(db, costs, CarCostRepository(db.carCostDao()))
-        val settings = SettingsRepository(PreferencesMemory())
+        val settings = SettingsRepository(store)
         val clock = AppClock { at("2026-10-19T14:40") }
         val store = ViewModelStore()
         private var id = 1L
@@ -105,6 +109,27 @@ class CompararViewModelTest {
             assertEquals(CompararTab.CIUDAD, h.vm(handle).await { true }.tab)
             h.settings.setCity(City.MONTERREY)
             assertEquals("Monterrey", vm.await { it.city != null }.city)
+        }
+    }
+
+    /** TD-V4-98: Tu ciudad keeps the city it named through a failed write and a failed read, and comes back on its own. */
+    @Test fun `Tu ciudad keeps its city through a failed write and read and recovers`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        fun city(name: String) = androidx.datastore.preferences.core.preferencesOf(
+            androidx.datastore.preferences.core.stringPreferencesKey(mx.kompara.data.settings.SettingsSerialization.KEY_CITY) to name,
+            androidx.datastore.preferences.core.booleanPreferencesKey("city_chosen") to true)
+        val file = FailingReads(city("MONTERREY"))
+        Harness(file).use { h ->
+            val vm = h.vm()
+            backgroundScope.launch { vm.uiState.collect() }
+            runCurrent()
+            assertEquals("Monterrey", vm.uiState.value.city)
+            file.failWriteThenReads(h.settings)
+            advanceTimeBy(10_000)
+            assertEquals("keeps the city it named", "Monterrey", vm.uiState.value.city)
+            file.readsAgain(city("PUEBLA"))
+            advanceTimeBy(30_000)
+            assertEquals("Puebla", vm.uiState.value.city)
         }
     }
 }

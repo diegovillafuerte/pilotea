@@ -45,7 +45,7 @@ class CompararViewModel @Inject constructor(
             .catch<Result<TuPresentation>?> { emit(Result.failure(it)) }
             .onStart { emit(null) }
     }
-    private val city = settings.settings.map { if (it.cityChosen) CompareUiText.cityName(it.city) else null }.distinctUntilChanged()
+    private val city = settings.settings.retryDisplayReads().map { if (it.cityChosen) CompareUiText.cityName(it.city) else null }.distinctUntilChanged()
 
     val uiState: StateFlow<CompararUiState> = combine(tab, tu, city) { tab, tu, city ->
         CompararUiState(CompararTab.valueOf(tab), tu?.getOrNull(), tu?.isFailure == true, city)

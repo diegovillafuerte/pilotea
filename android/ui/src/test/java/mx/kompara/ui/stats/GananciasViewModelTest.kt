@@ -10,6 +10,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import mx.kompara.data.db.KomparaDatabase
@@ -45,7 +49,7 @@ class GananciasViewModelTest {
             return transform(data.value).also { data.value = it }
         }
     }
-    private class Harness : AutoCloseable {
+    private class Harness(store: DataStore<Preferences>? = null) : AutoCloseable {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fixture = GananciasFixture(context)
         val day = fixture.day()
@@ -55,7 +59,7 @@ class GananciasViewModelTest {
         val car = CarCostRepository(db.carCostDao())
         val repo = PeriodMoneyRepository(db, running, car)
         val memory = PreferencesMemory()
-        val prefs = SettingsRepository(memory)
+        val prefs = SettingsRepository(store ?: memory)
         val selected = SelectedPeriod(prefs)
         var now = fixture.afternoon.toEpochMilli()
         val clock = AppClock { now }
@@ -361,8 +365,8 @@ class GananciasViewModelTest {
      * The system dialog's answer is saved so "Activar avisos" is not offered again. A save that fails (a full phone)
      * leaves it offered: a fresh Ganancias offers it again, until an answer is saved.
      */
-    @Test fun `a notification answer that cannot be saved offers Activar avisos again`() = kotlinx.coroutines.test.runTest {
-        Dispatchers.setMain(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler))
+    @Test fun `a notification answer that cannot be saved offers Activar avisos again`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         Harness().use { h ->
             h.prefs.setOnboardingCompleted(true)
             h.reader.observeEnvironment(true, false); h.reader.bound()
@@ -377,6 +381,52 @@ class GananciasViewModelTest {
             assertTrue(h.prefs.notificationsAsked.first())
             assertFalse(mx.kompara.ui.notifications.NotificationAsk.eligible(h.prefs.settings.first().onboardingCompleted,
                 h.prefs.notificationsAsked.first(), h.reader.state.value))
+        }
+    }
+
+    /**
+     * TD-V4-98: Hoy keeps what it showed through a failed write and a failed read, and comes back on its own. On the
+     * first day, the one Hoy that shows settings (the example in the driver's unit).
+     */
+    @Test fun `Hoy keeps what it showed through a failed write and read and recovers`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            h.seed(offers = false)
+            h.reader.observeEnvironment(true, false); h.reader.supportedApps(setOf(ReaderReadinessReducer.UBER, ReaderReadinessReducer.DIDI))
+            h.reader.bound(); h.reader.captureRunning(true)
+            val vm = h.vm()
+            backgroundScope.launch { vm.uiState.collect() }
+            val shown = withContext(Dispatchers.Default) { withTimeout(15_000) { vm.uiState.first { it.mode == HoyMode.FIRST_DAY } } }
+            file.failWriteThenReads(h.prefs)
+            advanceTimeBy(10_000)
+            assertEquals("keeps what it showed", shown, vm.uiState.value)
+            file.readsAgain(androidx.datastore.preferences.core.preferencesOf(
+                androidx.datastore.preferences.core.stringPreferencesKey(SettingsSerialization.KEY_PREFERRED_METRIC) to PreferredMetric.IPH.name))
+            advanceTimeBy(30_000)
+            assertNotEquals("shows the settings read again", shown, vm.uiState.value)
+            assertEquals(HoyMode.FIRST_DAY, vm.uiState.value.mode)
+        }
+    }
+
+    /** TD-V4-98: "Activar avisos" keeps its place through a failed write and read, and follows the file once it reads. */
+    @Test fun `Activar avisos keeps its place through a failed write and read and recovers`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val onboarded = androidx.datastore.preferences.core.booleanPreferencesKey(SettingsSerialization.KEY_ONBOARDING_COMPLETED)
+        val file = FailingReads(androidx.datastore.preferences.core.preferencesOf(onboarded to true))
+        Harness(file).use { h ->
+            h.reader.observeEnvironment(true, false); h.reader.bound()
+            val vm = h.vm()
+            backgroundScope.launch { vm.askNotifications.collect() }
+            runCurrent()
+            assertTrue(vm.askNotifications.value)
+            file.failWriteThenReads(h.prefs)
+            advanceTimeBy(10_000)
+            assertTrue("keeps its place", vm.askNotifications.value)
+            file.readsAgain(androidx.datastore.preferences.core.preferencesOf(onboarded to true,
+                androidx.datastore.preferences.core.booleanPreferencesKey("notifications_asked") to true))
+            advanceTimeBy(30_000)
+            assertFalse("answered, read from the file again", vm.askNotifications.value)
         }
     }
 }

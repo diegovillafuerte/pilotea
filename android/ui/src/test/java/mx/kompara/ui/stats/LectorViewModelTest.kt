@@ -100,4 +100,48 @@ class LectorViewModelTest {
             assertEquals("Semáforo apagado", off.title); assertEquals(StatusGlyph.OFF, off.glyph)
         } finally { collect.cancelAndJoin(); val job = vm.viewModelScope.coroutineContext[Job]!!; store.clear(); job.join() }
     }
+
+    private fun lector(settings: mx.kompara.data.settings.SettingsRepository) = LectorViewModel(ReaderReadinessRepository(object : ReaderMemoryStore {
+        override fun load() = ReaderMemory()
+        override fun save(memory: ReaderMemory) {}
+    }, Clock.systemUTC()), WeekClock(ZoneId.of("America/Mexico_City")), settings)
+    private val alertsOff = androidx.datastore.preferences.core.preferencesOf(
+        androidx.datastore.preferences.core.booleanPreferencesKey("reader_alerts_enabled") to false)
+
+    /** TD-V4-98: the notices row keeps what it showed through a failed write and a failed read, and comes back on its own. */
+    @Test fun `the notices row keeps what it showed through a failed write and read and recovers`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads(alertsOff); val settings = mx.kompara.data.settings.SettingsRepository(file)
+        val vm = lector(settings)
+        try {
+            backgroundScope.launch { vm.noticesOff.collect() }
+            runCurrent()
+            assertTrue(vm.noticesOff.value)
+            file.failWriteThenReads(settings)
+            advanceTimeBy(10_000)
+            assertTrue("keeps what it showed", vm.noticesOff.value)
+            file.readsAgain(androidx.datastore.preferences.core.emptyPreferences())
+            advanceTimeBy(30_000)
+            assertFalse(vm.noticesOff.value)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    /** Passes before and after the retry: with a file that reads, the row's values arrive as before, from one read, at once. */
+    @Test fun `with a file that reads, the notices row shows the same values as before`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads(); val settings = mx.kompara.data.settings.SettingsRepository(file)
+        val vm = lector(settings)
+        try {
+            val seen = mutableListOf<Boolean>()
+            backgroundScope.launch { vm.noticesOff.collect { seen += it } }
+            runCurrent()
+            settings.setReaderAlertsEnabled(false); runCurrent()
+            settings.setShareWeeklyReminderEnabled(false); runCurrent()
+            settings.setReaderAlertsEnabled(true); runCurrent()
+            settings.setShareWeeklyReminderEnabled(true); runCurrent()
+            assertEquals(listOf(false, true, false), seen)
+            assertEquals(1, file.reads)
+            assertEquals(0L, currentTime)
+        } finally { vm.viewModelScope.cancel() }
+    }
 }

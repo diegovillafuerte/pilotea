@@ -9,6 +9,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import mx.kompara.data.db.KomparaDatabase
@@ -37,14 +41,14 @@ class DayDetailViewModelTest {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = transform(data.value).also { data.value = it }
     }
-    private class Harness : AutoCloseable {
+    private class Harness(store: DataStore<Preferences> = MemoryPreferences()) : AutoCloseable {
         val fixture = DayFixture(ApplicationProvider.getApplicationContext())
         val initial = fixture.day()
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
         val running = CostProfileRepository(db.costProfileDao())
         val car = CarCostRepository(db.carCostDao())
         val repository = PeriodMoneyRepository(db, running, car)
-        val preferences = SettingsRepository(MemoryPreferences())
+        val preferences = SettingsRepository(store)
         var now = initial.money.window.asOf.toEpochMilli()
         val clock = AppClock { now }
         val snapshots = TodaySnapshots(clock, repository, initial.money.window.zone)
@@ -164,6 +168,27 @@ class DayDetailViewModelTest {
                 val future = h.vm(SavedStateHandle(mapOf("day" to "2099-01-01")))
                 assertEquals(next.date, future.await().date)
             } finally { collecting.cancel() }
+        }
+    }
+
+    /** TD-V4-98: the day keeps what it showed through a failed write and a failed read, and comes back on its own. */
+    @Test fun `the day keeps what it showed through a failed write and read and recovers`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            h.seed()
+            val vm = h.vm()
+            backgroundScope.launch { vm.uiState.collect() }
+            val shown = withContext(Dispatchers.Default) { withTimeout(15_000) { vm.uiState.first { it is DayDetailUiState.Loaded } } }
+            file.failWriteThenReads(h.preferences)
+            advanceTimeBy(10_000)
+            assertEquals("keeps what it showed", shown, vm.uiState.value)
+            file.readsAgain(androidx.datastore.preferences.core.preferencesOf(
+                androidx.datastore.preferences.core.stringPreferencesKey(mx.kompara.data.settings.SettingsSerialization.KEY_PREFERRED_METRIC) to
+                    mx.kompara.data.settings.PreferredMetric.IPH.name))
+            advanceTimeBy(30_000)
+            val after = vm.uiState.value
+            assertTrue("$after", after is DayDetailUiState.Loaded && after.day.settings.preferredMetric == mx.kompara.data.settings.PreferredMetric.IPH)
         }
     }
 }
