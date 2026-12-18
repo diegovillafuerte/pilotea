@@ -33,10 +33,11 @@ class CarCostViewModel @Inject constructor(private val car: CarCostRepository,
             val selected = current ?: scheduled
             val old = costs.get(clock.nowMs())
             val legacy = if (versions.isEmpty()) old?.let { (it.insurancePerDayMxn + it.rentPerDayMxn).decimal().multiply(java.math.BigDecimal(7)) }?.takeIf { it.signum() > 0 } else null
+            // Saved before it is shown: a copy of the handle taken once the sheet reads open must restore it open.
+            handle["carOpen"] = true
             mutable.value = CarCostState(true, handle["carAmount"] ?: (selected?.weeklyMxn ?: legacy)?.stripTrailingZeros()?.toPlainString().orEmpty(),
                 handle.get<String>("carFrom")?.let(LocalDate::parse) ?: selected?.effectiveFrom ?: today,
                 today, selected != null, legacy != null)
-            handle["carOpen"] = true
         } catch (e: Exception) { if (e is CancellationException) throw e
             mutable.value = state.value.copy(open = true, error = "No pudimos cargar el coche. Inténtalo otra vez.") }
     } }
