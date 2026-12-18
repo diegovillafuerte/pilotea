@@ -94,11 +94,16 @@ object OverlayPositioning {
     fun place(g: HostGeometry?, host: String, viewport: OverlayViewport, nowMs: Long,
         full: ChipSize, compact: ChipSize, saved: OverlayPosition? = null,
         dock: Boolean = false, savedDocked: Boolean = false, dockFallback: Boolean = true,
-        keepClear: List<HostRect> = emptyList()): OverlayPlacement {
+        keepClear: List<HostRect> = emptyList(), limit: ChipSize? = null): OverlayPlacement {
         geometryProblem(g, host, viewport, nowMs)?.let { return OverlayPlacement.Unsupported(it) }
         g!!
         fun clear(p: OverlayPosition, size: ChipSize) = !nearKeepClear(p.bounds(size), keepClear, viewport)
+        // F1's [limit], the room the overlay's window gave a placed plate, rules out a format before any tier is tried
+        // (Codex final review, Part 2 finding 4: a tray too wide for it hid a plain pill that fit).
         val sizes = listOf(PlateFormat.FULL to full, PlateFormat.COMPACT to compact)
+            .filter { (_, size) -> limit == null || size.width <= limit.width && size.height <= limit.height }
+        if (sizes.isEmpty()) return OverlayPlacement.Unsupported(WINDOW_TOO_SMALL)
+        val compactFits = sizes.any { it.first == PlateFormat.COMPACT }
         for ((format, size) in sizes) {
             if (saved != null && valid(saved, size, g, viewport, docked = savedDocked, kept = savedDocked) && clear(saved, size))
                 return OverlayPlacement.Displayed(saved, size, format,
@@ -107,7 +112,7 @@ object OverlayPositioning {
                 return OverlayPlacement.Displayed(position, size, format, rule = rule)
             }
         }
-        if (!dock) {
+        if (!dock && compactFits) {
             // Controls always win. Only markers may be covered, and only by compact at the foot.
             footSlots(compact, g, viewport).firstOrNull { valid(it, compact, g, viewport, ignoreMarkers = true) && clear(it, compact) }?.let {
                 return OverlayPlacement.Displayed(it, compact, PlateFormat.COMPACT, overMarker = true,
@@ -123,13 +128,16 @@ object OverlayPositioning {
         if (dockFallback || dock) for ((format, size) in sizes) dockSlots(size, g, viewport).firstOrNull { clear(it, size) }?.let {
             return OverlayPlacement.Displayed(it, size, format, rule = PlacementRule.DOCK)
         }
-        if (keepClear.isNotEmpty() && place(g, host, viewport, nowMs, full, compact, saved, dock, savedDocked, dockFallback)
-                is OverlayPlacement.Displayed) return OverlayPlacement.Suppressed(CARD_KEEP_CLEAR)
+        if (keepClear.isNotEmpty() && place(g, host, viewport, nowMs, full, compact, saved, dock, savedDocked, dockFallback,
+                limit = limit) is OverlayPlacement.Displayed) return OverlayPlacement.Suppressed(CARD_KEEP_CLEAR)
         return OverlayPlacement.Suppressed(if (g.navigation) "NAVIGATION" else "NO_SAFE_SPACE")
     }
 
     /** WP-AD: every slot left for the unread notice is within the keep-clear distance of the card it announces. */
     const val CARD_KEEP_CLEAR = "CARD_KEEP_CLEAR"
+
+    /** F1: neither format fits the room the overlay's window gave the plate. */
+    const val WINDOW_TOO_SMALL = "WINDOW_TOO_SMALL"
 
     /**
      * WP-AD: whether [rect], expanded by the keep-clear distance, touches one of [keepClear]. The one test behind both

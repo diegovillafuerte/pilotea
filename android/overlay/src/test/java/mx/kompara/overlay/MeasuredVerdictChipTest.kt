@@ -157,6 +157,29 @@ class MeasuredVerdictChipTest {
         compose.onNodeWithTag("chip").assertHeightIsEqualTo(56.dp)
     }
 
+    /**
+     * Codex final review, Part 2 finding 4: the window's room applies to both formats before one is chosen. At normal text
+     * a 206 × 90 px window cannot hold the bid's 207 × 90 tray but holds its 205 × 56 plain pill. The placer chose the
+     * tray, no smaller scale was left, and the chip was withdrawn as WINDOW_TOO_SMALL; nothing at all fits only below that.
+     */
+    @Test fun `a window too small for the tray shows the plain pill that fits it`() {
+        var limit by mutableStateOf(ChipSize(206,90))
+        var decision: OverlayPlacement? = null
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f,1f)) { KomparaTheme {
+            val g=geometry()
+            MeasuredVerdictChip(bid,g,OverlayViewport(g.displayBounds,1f,g.orientation),1000,null,true,true,false,
+                VerdictChipCallbacks(),Modifier.testTag("chip"),limit=limit) { decision=it }
+        } } }
+        compose.waitForIdle()
+        val shown = decision as OverlayPlacement.Displayed
+        assertEquals(PlateFormat.COMPACT,shown.format)
+        assertEquals(ChipSize(205,56),shown.size)
+        compose.onNodeWithTag("chip").assertHeightIsEqualTo(56.dp)
+        compose.runOnIdle { limit=ChipSize(204,90) }
+        compose.waitForIdle()
+        assertEquals(OverlayPlacement.Unsupported("WINDOW_TOO_SMALL"),decision)
+    }
+
     @Test fun `an offer without counter-offers measures the plain pill twice`() {
         var g by mutableStateOf(geometry())
         var decision: OverlayPlacement? = null

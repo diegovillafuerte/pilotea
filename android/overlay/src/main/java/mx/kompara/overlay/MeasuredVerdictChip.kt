@@ -23,7 +23,8 @@ import kotlin.math.min
  * placed at the driver's font scale first. Only when neither format has a slot there, too wide or too tall, are they
  * measured and placed again as the kit's 1.3× pill, then the 1× pill, so large text draws a smaller chip instead of none
  * and never a smaller one where the driver's own size fits. The plate is drawn at the scale it was placed at. F1: a
- * [limit] is the room the overlay's window actually gave a placed plate; a plate larger than it falls back the same way.
+ * [limit] is the room the overlay's window actually gave a placed plate; a format larger than it is not placed (the other
+ * may be), and a scale with neither falls back the same way.
  */
 @Composable
 internal fun MeasuredVerdictChip(
@@ -58,18 +59,16 @@ internal fun MeasuredVerdictChip(
             val compact = measured("measure-compact", scale, compact = true)
             return OverlayPositioning.place(geometry, geometry.packageName, viewport, nowMs,
                 ChipSize(full.width, full.height), ChipSize(compact.width, compact.height), saved, dock, savedDocked,
-                keepClear = keepClear)
+                keepClear = keepClear, limit = limit)
         }
-        fun fits(d: OverlayPlacement) = limit == null || d !is OverlayPlacement.Displayed ||
-            d.size.width <= limit.width && d.size.height <= limit.height
+        val tooSmall = OverlayPlacement.Unsupported(OverlayPositioning.WINDOW_TOO_SMALL)
         var scale = scales.first()
         var decision = placed(scale)
         for (smaller in scales.drop(1)) {
-            if (decision !is OverlayPlacement.Suppressed && fits(decision)) break
+            if (decision !is OverlayPlacement.Suppressed && decision != tooSmall) break
             scale = smaller
             decision = placed(smaller)
         }
-        if (!fits(decision)) decision = OverlayPlacement.Unsupported("WINDOW_TOO_SMALL")
         val shown = decision as? OverlayPlacement.Displayed
         val plate = shown?.let {
             subcompose("display") {
