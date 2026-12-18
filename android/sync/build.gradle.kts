@@ -71,4 +71,8 @@ dependencies {
     testImplementation(libs.kotlinx.serialization.json)
     // Fake HTTP transport for ApiClient/AuthRepository tests.
     testImplementation(libs.ktor.client.mock)
+
+    // The Android Keystore cipher (TD-009) runs only on a device or emulator: there is no Keystore on the JVM.
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

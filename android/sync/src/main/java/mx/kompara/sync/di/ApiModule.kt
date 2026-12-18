@@ -15,13 +15,17 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
+import mx.kompara.data.di.IoDispatcher
 import mx.kompara.sync.BuildConfig
 import mx.kompara.sync.api.ApiClient
 import mx.kompara.sync.api.DeviceIdProvider
 import mx.kompara.sync.api.SessionInvalidator
 import mx.kompara.sync.api.TokenProvider
+import mx.kompara.sync.auth.AuthSecrets
+import mx.kompara.sync.auth.KeystoreSecretCipher
 import mx.kompara.sync.verification.VerificationDataStore
 import mx.kompara.sync.verification.VerificationStatusRepository
 import java.util.UUID
@@ -47,8 +51,8 @@ annotation class DevAuthBypass
  * DI wiring for the `:sync` HTTP + auth layer.
  *
  * Provides the Ktor [HttpClient] (OkHttp engine + JSON), the base URL, a lenient
- * [Json], the auth [DataStore], and the [TokenProvider]. The token provider
- * reads the persisted token directly from DataStore (rather than from
+ * [Json], the auth [DataStore], [AuthSecrets] and the [TokenProvider]. The token
+ * provider reads the persisted token through [AuthSecrets] (rather than from
  * AuthRepository) to keep the dependency graph acyclic — ApiClient depends on
  * the provider, and AuthRepository depends on ApiClient.
  */
@@ -57,11 +61,6 @@ annotation class DevAuthBypass
 object ApiModule {
 
     private const val AUTH_FILE = "kompara_auth"
-    private const val KEY_SESSION_TOKEN = "session_token"
-
-    // MUST match AuthRepository.KEY_DRIVER_JSON so clearing the expired session also drops the cached
-    // profile (both keys gate SessionState.Authenticated).
-    private const val KEY_DRIVER_JSON = "driver_profile_json"
 
     // MUST match AuthRepository.KEY_DEVICE_ID so the device-id provider and the
     // repository share the one stable anonymous install id.
@@ -98,36 +97,48 @@ object ApiModule {
     @DevAuthBypass
     fun provideDevAuthBypass(): Boolean = BuildConfig.DEBUG
 
+    /**
+     * The one reader and writer of the session token, sealed with an Android Keystore key (TD-009); its cipher
+     * work runs on the IO dispatcher. Shared by [mx.kompara.sync.auth.AuthRepository], the token provider and the
+     * session invalidator below, so a decryption by any of them reaches every session collector.
+     */
     @Provides
     @Singleton
-    fun provideTokenProvider(
+    fun provideAuthSecrets(
         @AuthDataStore dataStore: DataStore<Preferences>,
-    ): TokenProvider = TokenProvider {
-        dataStore.data.first()[stringPreferencesKey(KEY_SESSION_TOKEN)]
-    }
+        @IoDispatcher io: CoroutineDispatcher,
+    ): AuthSecrets = AuthSecrets(
+        dataStore,
+        io,
+        KeystoreSecretCipher(),
+        log = { message -> android.util.Log.w("KomparaAuth", message) },
+    )
+
+    @Provides
+    @Singleton
+    fun provideTokenProvider(secrets: AuthSecrets): TokenProvider = TokenProvider { secrets.token() }
 
     /**
      * Clears the persisted token + cached driver when a bearer call 401s (expired/revoked session,
-     * B-069). Writes the SAME DataStore keys as [mx.kompara.sync.auth.AuthRepository] directly (not via
-     * the repository) to keep the graph acyclic — ApiClient depends on this, and AuthRepository depends
-     * on ApiClient. Dropping both keys flips [mx.kompara.sync.auth.SessionState] to Anonymous, so the
-     * root gate routes to the signup flow. The device id is intentionally retained.
+     * B-069) — but only if the stored token is still the [rejected] one, compared inside the same edit
+     * that removes it (plaintext or sealed), so a stale 401 cannot end a session written meanwhile.
+     * Goes through [AuthSecrets] (not the repository) to keep the graph acyclic — ApiClient depends on
+     * this, and AuthRepository depends on ApiClient. Dropping both keys flips
+     * [mx.kompara.sync.auth.SessionState] to Anonymous, so the root gate routes to the signup flow. The
+     * device id is intentionally retained.
      */
     @Provides
     @Singleton
     fun provideSessionInvalidator(
-        @AuthDataStore dataStore: DataStore<Preferences>,
+        secrets: AuthSecrets,
         @VerificationDataStore verificationDataStore: DataStore<Preferences>,
-    ): SessionInvalidator = SessionInvalidator {
-        dataStore.edit { prefs ->
-            prefs.remove(stringPreferencesKey(KEY_SESSION_TOKEN))
-            prefs.remove(stringPreferencesKey(KEY_DRIVER_JSON))
-        }
+    ): SessionInvalidator = SessionInvalidator { rejected ->
+        if (!secrets.clearSession(rejected)) return@SessionInvalidator
         // PR-E: also drop cached import/data verification, so account A's verified=true can't leak into
         // account B after a 401-driven re-auth on the same device. Cleared DIRECTLY (not via the repo)
         // to keep the graph acyclic — ApiClient depends on this invalidator and the repo depends on
         // ApiClient. The shared helper bumps the same generation the repo's refresh checks, so an
-        // in-flight fetch racing this clear is discarded too.
+        // in-flight fetch racing this clear is discarded too. Only when the session above was removed.
         VerificationStatusRepository.clearVerification(verificationDataStore)
     }
 

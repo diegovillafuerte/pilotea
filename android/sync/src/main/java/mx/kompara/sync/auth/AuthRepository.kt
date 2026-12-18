@@ -4,9 +4,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import mx.kompara.sync.BuildConfig
 import mx.kompara.sync.api.ApiClient
@@ -33,8 +34,9 @@ import javax.inject.Singleton
  *  - [logout] revokes the server session and clears local auth (the device id
  *    is intentionally retained so the install identity is stable).
  *
- * The session token is persisted in plaintext DataStore for now — hardening to
- * the Android Keystore / EncryptedSharedPreferences is tracked in techdebt.
+ * The session token is read and written only through [AuthSecrets], which keeps it sealed with an
+ * Android Keystore key and owns the rule for every Keystore failure (TD-009). The device id and the
+ * cached profile stay plaintext: identifiers, not replayable credentials.
  *
  * Debug builds enable an offline login bypass ([devBypassEnabled]): entering the
  * fixed [DEV_OTP_CODE] mints a local-only session with no backend call, so the
@@ -50,19 +52,22 @@ class AuthRepository @Inject constructor(
     @DevAuthBypass private val devBypassEnabled: Boolean = BuildConfig.DEBUG,
     private val verification: VerificationSignals = VerificationSignals.NONE,
     private val uploads: mx.kompara.sync.privacy.AccountUploadControl = mx.kompara.sync.privacy.AccountUploadControl.NONE,
+    // Hilt injects the shared instance, whose cipher work runs on the IO dispatcher. A hand-built
+    // repository (tests: no Keystore there, every seal falls back to plaintext) runs it where it is called.
+    private val secrets: AuthSecrets = AuthSecrets(dataStore, Dispatchers.Unconfined),
 ) {
     private val deviceIdKey = stringPreferencesKey(KEY_DEVICE_ID)
-    private val tokenKey = stringPreferencesKey(KEY_SESSION_TOKEN)
-    private val driverKey = stringPreferencesKey(KEY_DRIVER_JSON)
+    private val driverKey = AuthSecrets.DRIVER_JSON
 
     /**
-     * Reactive auth state. Emits [SessionState.Authenticated] when a token and a
+     * Reactive auth state. Emits [SessionState.Authenticated] when a readable token and a
      * cached driver are present, otherwise [SessionState.Anonymous]. (The
      * [SessionState.Unknown] state is reserved for callers that want to model
-     * the pre-load moment explicitly; the flow itself resolves eagerly.)
+     * the pre-load moment explicitly; the flow itself resolves eagerly.) Also re-reads
+     * when any reader opens the token, so a moment the Keystore could not is not kept.
      */
-    val sessionState: Flow<SessionState> = dataStore.data.map { prefs ->
-        val token = prefs[tokenKey]
+    val sessionState: Flow<SessionState> = combine(dataStore.data, secrets.opened) { prefs, _ ->
+        val token = secrets.tokenIn(prefs)
         val driverJson = prefs[driverKey]
         if (token != null && driverJson != null) {
             SessionState.Authenticated(json.decodeFromString(DriverDto.serializer(), driverJson))
@@ -72,7 +77,7 @@ class AuthRepository @Inject constructor(
     }
 
     /** Current raw session token, or null when anonymous. Used by [ApiClient]. */
-    suspend fun currentToken(): String? = dataStore.data.first()[tokenKey]
+    suspend fun currentToken(): String? = secrets.token()
 
     /**
      * The fixed dev OTP code that completes signup offline, or null when the bypass is disabled
@@ -178,24 +183,21 @@ class AuthRepository @Inject constructor(
     }
 
     private suspend fun clearLocalAuth(expectedToken: String?) {
-        var removed = false
-        dataStore.edit { prefs ->
-            // An older request must not log out a different account opened while it was in flight.
-            if (prefs[tokenKey] == expectedToken) {
-                prefs.remove(tokenKey)
-                prefs.remove(driverKey)
-                removed = true
-            }
-        }
+        // Forgets the stored session even if the Keystore could not read it (or could not when [expectedToken]
+        // was read); an older request still must not log out a different account opened while it was in flight.
+        val removed = secrets.forgetSession(expectedToken)
         // Reset cached import/data verification so it can't survive into another account's session on
         // this device (a resale vector; account-onboarding design §0.5). Re-proven on the next import.
         if (removed) verification.reset()
     }
 
     private suspend fun persistSession(token: String, driver: DriverDto) {
-        dataStore.edit { prefs ->
-            prefs[tokenKey] = token
-            prefs[driverKey] = json.encodeToString(DriverDto.serializer(), driver)
+        val previous = dataStore.data.first()[driverKey]
+        secrets.writeSession(token, json.encodeToString(DriverDto.serializer(), driver))
+        // Another driver signing in over a session never cleared (its token unreadable, say): the cached
+        // verification is the other account's, so it goes before the refresh (PR-E resale guard).
+        if (previous != null && runCatching { json.decodeFromString(DriverDto.serializer(), previous).id }.getOrNull() != driver.id) {
+            verification.reset()
         }
     }
 
@@ -217,8 +219,6 @@ class AuthRepository @Inject constructor(
 
     private companion object {
         const val KEY_DEVICE_ID = "anonymous_device_id"
-        const val KEY_SESSION_TOKEN = "session_token"
-        const val KEY_DRIVER_JSON = "driver_profile_json"
 
         /** Fixed code that triggers the debug-only offline login bypass. See [verifyOtp]. */
         const val DEV_OTP_CODE = "000000"
