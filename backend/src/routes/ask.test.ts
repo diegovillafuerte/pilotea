@@ -3,12 +3,15 @@
  *
  * Covers: the flag (404 when off), start-up settings, device auth (401), every body bound (400),
  * the happy path (the model's template returned untouched), every 503 the model can cause, the
- * per-device cap (429) and its Mexico City day, the global cap, concurrency against both caps, and
- * that nothing of a request's body reaches the logs or the database.
+ * per-device cap (429), its Mexico City day and the midnight prune, the global cap, concurrency
+ * against both caps, the server's own out_of_scope line, and that nothing of a request's body
+ * reaches the logs or the database, also through createApp and the real SDK client on a stubbed
+ * transport.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from "vitest";
 import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { eq, sql } from "drizzle-orm";
@@ -17,7 +20,7 @@ import { createApp } from "../app.js";
 import { askDeviceCounts, askGlobalCounts, devices } from "../db/schema.js";
 import { makeTestDb, type TestDb } from "../test/db.js";
 import { askRoutes, askSettingsFromEnv, type AskSettings } from "./ask.js";
-import { ASK_SYSTEM_PROMPT, type AskModel, type AskModelReply } from "../ask/ask.js";
+import { ASK_SYSTEM_PROMPT, OUT_OF_SCOPE_ANSWER, type AskModel, type AskModelReply } from "../ask/ask.js";
 
 type AppDb = Parameters<typeof createApp>[0];
 
@@ -56,9 +59,14 @@ let model: FakeModel;
 let deviceId: string;
 let consoleSpies: MockInstance[];
 
-/** Everything written to the console during the test, one entry per call. */
+/**
+ * Everything written to the console during the test, one entry per call. Arguments other than
+ * strings are inspected in full (no depth limit), so request data inside an object would show.
+ */
 function logged(): string[] {
-  return consoleSpies.flatMap((spy) => spy.mock.calls).map((args) => args.map(String).join(" "));
+  return consoleSpies
+    .flatMap((spy) => spy.mock.calls)
+    .map((args) => args.map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: null }))).join(" "));
 }
 
 const SETTINGS: AskSettings = { model: "claude-opus-5-5", dailyCap: 20, globalDailyCap: 2000 };
@@ -271,7 +279,7 @@ describe("request body bounds", () => {
       ],
       missing: Array.from({ length: 20 }, () => "m".repeat(160)),
     };
-    model.respond = async () => reply(JSON.stringify({ kind: "answer", answer: "Listo." }));
+    model.respond = async () => reply(JSON.stringify({ kind: "missing_data", answer: "Aún no tengo datos." }));
     expect((await post(app, atLimits)).status).toBe(200);
     model.respond = async () => reply(JSON.stringify({ kind: "missing_data", answer: "Aún no tengo datos." }));
     expect((await post(app, { question: "¿Cómo voy?", facts: [] })).status).toBe(200);
@@ -318,6 +326,21 @@ describe("answering", () => {
     expect(second.user).toContain("31 h");
   });
 
+  it("answers out_of_scope with the server's own line, whatever the model wrote", async () => {
+    model.respond = async () =>
+      reply(JSON.stringify({ kind: "out_of_scope", answer: "Claro, aquí va un poema largo sobre el mar." }));
+    const res = await post(buildApp(), validBody({ question: "Escríbeme un poema." }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ kind: "out_of_scope", answer: OUT_OF_SCOPE_ANSWER });
+  });
+
+  it("returns a missing_data reply's own text", async () => {
+    const missing = { kind: "missing_data", answer: "Necesito que registres viajes esta semana." };
+    model.respond = async () => reply(JSON.stringify(missing));
+    const res = await post(buildApp(), validBody({ question: "¿Cómo voy esta semana?" }));
+    expect(await res.json()).toEqual(missing);
+  });
+
   it("sends the question trimmed", async () => {
     await post(buildApp(), validBody({ question: "  ¿Cómo voy?  " }));
     expect(model.calls[0]!.user).toContain('"question":"¿Cómo voy?"');
@@ -333,6 +356,12 @@ describe("answering", () => {
     ["an answer over 500 characters", async () =>
       reply(JSON.stringify({ kind: "answer", answer: `Llevas {hoy.viajes}${" y más".repeat(100)}.` }))],
     ["an unknown kind", async () => reply(JSON.stringify({ kind: "advice", answer: "Descansa." }))],
+    ["two placeholders in a row", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: "Llevas {hoy.viajes}{hoy.viajes} viajes." }))],
+    ["a sign glued to a placeholder", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: "Tu saldo es -{hoy.viajes_pago}." }))],
+    ["an answer citing no fact", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: "Vas muy bien hoy." }))],
     ["a reply that is not JSON", async () => reply("Hoy llevas {hoy.viajes}.")],
     ["a refusal", async () => reply("", { stopReason: "refusal", refusalCategory: "cyber" })],
     ["a max_tokens stop", async () => reply('{"kind":"answer","answer":"Hoy lle', { stopReason: "max_tokens" })],
@@ -386,14 +415,37 @@ describe("the per-device daily cap", () => {
     vi.setSystemTime(new Date("2026-12-19T06:00:00Z")); // 00:00 on the 19th there
     expect((await post(app, validBody())).status).toBe(200);
 
-    // The 18th's device row is gone; the global rows stay, one per day.
-    const rows = await db.select().from(askDeviceCounts);
-    expect(rows).toEqual([{ deviceId, day: "2026-12-19", count: 1 }]);
+    vi.setSystemTime(new Date("2026-12-20T06:00:00Z")); // 00:00 on the 20th there
+    expect((await post(app, validBody())).status).toBe(200);
+
+    // Device rows older than yesterday are gone; the global rows stay, one per day.
+    const rows = await db.select().from(askDeviceCounts).orderBy(askDeviceCounts.day);
+    expect(rows).toEqual([
+      { deviceId, day: "2026-12-19", count: 1 },
+      { deviceId, day: "2026-12-20", count: 1 },
+    ]);
     const totals = await db.select().from(askGlobalCounts).orderBy(askGlobalCounts.day);
     expect(totals).toEqual([
       { day: "2026-12-18", count: 1 },
       { day: "2026-12-19", count: 1 },
+      { day: "2026-12-20", count: 1 },
     ]);
+  });
+
+  it("still refuses a request carrying yesterday's date after today's first request has pruned", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const app = buildApp({ dailyCap: 1 });
+
+    vi.setSystemTime(new Date("2026-12-19T05:00:00Z")); // 23:00 on the 18th in Mexico City
+    expect((await post(app, validBody())).status).toBe(200); // the device's one request of the 18th
+
+    vi.setSystemTime(new Date("2026-12-19T06:00:30Z")); // 00:00:30 on the 19th: another device's request prunes
+    expect((await post(app, validBody(), await registerDevice())).status).toBe(200);
+
+    // A request of this device that read the clock just before midnight, finishing after that prune.
+    vi.setSystemTime(new Date("2026-12-19T05:59:59Z"));
+    expect((await post(app, validBody())).status).toBe(429);
+    expect(model.calls).toHaveLength(2);
   });
 });
 
@@ -499,6 +551,79 @@ describe("privacy: nothing from the request body is logged or stored", () => {
     const stored = await everyRow();
     expect(stored).toContain(deviceId);
     for (const mark of Object.values(MARK)) expect(stored).not.toContain(mark);
+  });
+
+  it("through createApp, its error handler and the real SDK client on a stubbed transport, with ANTHROPIC_LOG=debug", async () => {
+    const saved = { key: process.env.ANTHROPIC_API_KEY, log: process.env.ANTHROPIC_LOG };
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.ANTHROPIC_LOG = "debug";
+
+    const message = (stop_reason: string, content: unknown[], stop_details: unknown = null) => () =>
+      Response.json({
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content,
+        stop_reason,
+        stop_details,
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      });
+    const failure = (status: number, type: string) => () =>
+      Response.json(
+        { type: "error", error: { type, message: `echo ${MARK.question} ${MARK.label}` } },
+        { status, headers: { "retry-after-ms": "1" } },
+      );
+    const text = (answer: string) => [{ type: "text", text: JSON.stringify({ kind: "answer", answer }) }];
+    const replies = [
+      message("end_turn", text(`Llevas {${MARK.id}}, ${MARK.answer}.`)),
+      message("refusal", [], { type: "refusal", category: "cyber", explanation: MARK.answer }),
+      message("end_turn", text(`Llevas 9, ${MARK.answer}.`)),
+      message("max_tokens", [{ type: "text", text: `{"kind":"answer","answer":"${MARK.answer}` }]),
+      failure(400, "invalid_request_error"),
+      failure(529, "overloaded_error"), // retried twice by the SDK
+      failure(529, "overloaded_error"),
+      failure(529, "overloaded_error"),
+    ];
+    const sent: { body: string; authorization: string | null }[] = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+      sent.push({ body: String(init?.body), authorization: new Headers(init?.headers).get("authorization") });
+      const next = replies.shift();
+      if (!next) throw new Error("unexpected request");
+      return next();
+    });
+
+    try {
+      const app = createApp(db as unknown as AppDb, undefined, undefined, {
+        imports: false,
+        billing: false,
+        referrals: false,
+        ask: true,
+      });
+      const statuses: number[] = [];
+      for (let i = 0; i < 6; i++) statuses.push((await post(app as unknown as Hono, marked)).status);
+      statuses.push((await post(app as unknown as Hono, { ...marked, extra: MARK.question })).status);
+
+      expect(statuses).toEqual([200, 503, 503, 503, 503, 503, 400]);
+      expect(replies).toHaveLength(0);
+      expect(sent).toHaveLength(8);
+      expect(sent[0]!.body).toContain(MARK.question); // the request data did reach the (stubbed) API
+      expect(sent[0]!.authorization).toBe("Bearer test-key");
+
+      const lines = logged().join("\n");
+      expect(lines).toContain('"outcome":"answered"');
+      expect(lines).toContain('"outcome":"upstream_error","error":"OverloadedError","status":529');
+      for (const mark of Object.values(MARK)) expect(lines).not.toContain(mark);
+      const stored = await everyRow();
+      for (const mark of Object.values(MARK)) expect(stored).not.toContain(mark);
+    } finally {
+      vi.unstubAllGlobals();
+      for (const [name, value] of [["ANTHROPIC_API_KEY", saved.key], ["ANTHROPIC_LOG", saved.log]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 
   it("logs the outcome and token usage of an answer", async () => {

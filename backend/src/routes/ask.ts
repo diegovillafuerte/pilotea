@@ -83,6 +83,13 @@ function mexicoCityDay(now: Date): string {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+/** The day before a YYYY-MM-DD day. */
+function previousDay(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
 /** Postgres' foreign_key_violation (23503); drizzle wraps the driver's error in its own. */
 function isForeignKeyViolation(error: unknown): boolean {
   const code = (e: unknown) => (e as { code?: unknown } | null | undefined)?.code;
@@ -93,7 +100,9 @@ function isForeignKeyViolation(error: unknown): boolean {
  * Count one request against both caps, or neither. Each counter is one statement that increments
  * only while under its cap and returns the new count (an empty RETURNING means the cap is reached),
  * so concurrent requests cannot pass the same count. Both run in one transaction: a request the
- * global cap refuses gives back its device count. Device rows of earlier days are deleted first.
+ * global cap refuses gives back its device count. Device rows from before yesterday are deleted
+ * first: yesterday's stay, so a request that read the clock just before midnight still finds its
+ * day's count after a request of the new day has pruned, instead of starting that day again.
  * A device deleted after the device check (an account deletion) fails the device key: the same
  * 401 as an unregistered device, and nothing is counted.
  */
@@ -103,7 +112,7 @@ async function admit(
   day: string,
   settings: AskSettings,
 ): Promise<"admitted" | "daily_limit" | "global_limit"> {
-  await db.delete(askDeviceCounts).where(lt(askDeviceCounts.day, day));
+  await db.delete(askDeviceCounts).where(lt(askDeviceCounts.day, previousDay(day)));
   try {
     return await db.transaction(async (tx) => {
       const [device] = await tx

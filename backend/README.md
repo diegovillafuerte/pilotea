@@ -269,17 +269,42 @@ request at every bound in ASCII is about 51 KB; one at every bound written
 mostly in multi-byte characters can pass 64 KiB.
 
 Response 200: `{ "kind": "answer" | "missing_data" | "out_of_scope", "answer": "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes." }`.
-`answer` is 1 to 500 characters of Mexican Spanish. Before it is returned the
-server checks that every `{...}` names a fact id of the request, and that no
-digit (any Unicode numeric character) and no number word of `NUMBER_WORDS` in
-`src/ask/ask.ts` appears outside a placeholder. A reply that fails, a model
-refusal, a `max_tokens` stop, a reply that is not JSON, or an upstream error
-(after the SDK's own retries) answers 503 `{ "error": "unavailable" }`.
+`answer` is 1 to 500 characters of Mexican Spanish. For `out_of_scope` the
+server ignores the model's text and always answers its own line,
+`OUT_OF_SCOPE_ANSWER` in `src/ask/ask.ts`: "Puedo contestarte sobre tus viajes,
+tus ganancias, tus horas y tus costos, como los registra Kompara." An
+`answer` or `missing_data` reply is returned only if it passes, in this order
+(`validateAskAnswer`; the phone mirrors these rules and `NUMBER_WORDS`):
+
+1. `shape`: a known kind and a string answer of 1 to 500 characters.
+2. `unknown_placeholder`: every `{...}` names a fact id of the request, and no
+   other brace appears.
+3. `placeholder_boundary`: right before each placeholder, the start of the
+   text, whitespace or one of `( ¿ ¡ " «`; right after it, the end of the
+   text, whitespace or one of `. , ; : ! ? ) " »`; and at least one letter
+   between two placeholders. Otherwise substitution can join figures
+   (`{a}{a}` shows "99") or change one (`-{pago}`, `{tasa}%`).
+4. `digit`: no Unicode numeric character outside placeholders.
+5. `number_word`: no word of `NUMBER_WORDS` outside placeholders (cardinals
+   with `uno`, up to `trillones`, and quantity words such as `medio`, `doble`,
+   `par`, `docena`; `un` and `una` are allowed). The whole text outside
+   placeholders is folded first (lower-case, NFD, combining marks and
+   invisible format characters removed), then split into words.
+6. `ungrounded`: an `answer` cites at least one fact by placeholder.
+
+A reply that fails, a model refusal, a `max_tokens` or other non-`end_turn`
+stop, a reply that is not JSON, an upstream error (after the SDK's own
+retries) or a call that runs past its 20-second budget answers 503
+`{ "error": "unavailable" }`.
 
 The model call (`src/ask/ask.ts`): one request to `ASK_MODEL`, effort `low`,
 structured output `{ kind, answer }`, a fixed (cached) system prompt with the
 question and facts in the user message, and the server-side refusal fallback
-(`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`).
+(`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`). The whole
+call, every attempt and every retry sleep, has a 20-second budget
+(`ASK_BUDGET_MS`; each attempt also times out at 15 s): when it runs out the
+SDK request is aborted and the phone gets the 503. The content of a reply is
+read only when it stopped at `end_turn`.
 
 Settings, read at start-up when `ENABLE_ASK=true`:
 
@@ -292,26 +317,31 @@ Settings, read at start-up when `ENABLE_ASK=true`:
 
 A cap that is not a whole number from 1 to 999999999 also stops start-up. Both
 caps are checked before the model is called and count each accepted request
-(one that passed auth and validation), whether or not the model then answers.
+(one that passed auth and validation), whether or not the model then answers:
+every 503 the model causes (timeout, upstream error, refusal, `max_tokens`,
+unparsable or rejected reply) uses one of the device's daily requests and one
+of the global ones. The global cap's own 503 counts nothing (the device's count
+is given back), and 400, 401 and 429 count nothing.
 Each counter is one `INSERT … ON CONFLICT DO UPDATE … WHERE count < cap
 RETURNING count`, and both run in one transaction, so concurrent requests
 cannot pass a cap and a request the global cap refuses gives its device count
 back.
 
 **What is stored and logged.** Only counters: `ask_device_counts` (device id,
-Mexico City day, count; earlier days' rows are deleted on the way, and a
-device's rows go with it, so account deletion removes them) and
+Mexico City day, count; rows from before yesterday are deleted on the way,
+and a device's rows go with it, so account deletion removes them) and
 `ask_global_counts` (day, count; kept as a daily usage record). The question,
 the facts and the answer are never stored or logged, not even on errors: each
 request logs one JSON line with `"event":"ask"`, its outcome (`answered` with
 its kind, `daily_limit`, `global_limit`, `refusal` with its category,
 `max_tokens`, `unexpected_stop`, `parse_failed`, `invalid_output` with the
-rule that failed, `upstream_error` with the error class and status), and the
+rule that failed, `timeout` with the budget, `upstream_error` with the error
+class and status), and the
 token usage (input, output, cache read and write, thinking, the model that
 served it and whether a fallback did). The SDK client is built with its own
 logging capped at `warn` and OpenTelemetry off, so `ANTHROPIC_LOG=debug` or a
-tracing setup cannot write the bodies either. Anthropic receives the question
-and facts to answer them.
+tracing setup cannot write the bodies either (the import client is built the
+same way). Anthropic receives the question and facts to answer them.
 
 ### Referrals & partners (B-056)
 

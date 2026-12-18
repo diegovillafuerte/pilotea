@@ -1,20 +1,37 @@
 /**
- * "Ask Kompara" model module: the answer validator on its own, and the request the Anthropic-backed
- * client sends (through a stub SDK client; no network).
+ * "Ask Kompara" model module: the answer validator on its own, the time budget, and the request the
+ * Anthropic-backed client sends (through a stub SDK client; no network).
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  ASK_BUDGET_MS,
   ASK_SYSTEM_PROMPT,
   AnthropicAskModel,
   MAX_ANSWER_CHARS,
   NUMBER_WORDS,
+  OUT_OF_SCOPE_ANSWER,
+  answerQuestion,
   validateAskAnswer,
+  type AskModel,
 } from "./ask.js";
 
-const IDS = new Set(["hoy.viajes", "hoy.viajes_pago", "semana.mejor_dia", "dias.dos"]);
+/** The facts the templates below cite, with the values the phone would put in. */
+const FACTS: Record<string, string> = {
+  "hoy.viajes": "9",
+  "hoy.viajes_pago": "$1,234",
+  "semana.mejor_dia": "martes",
+  "dias.dos": "2",
+};
+const IDS = new Set(Object.keys(FACTS));
 const check = (answer: unknown, kind: unknown = "answer") => validateAskAnswer({ kind, answer }, IDS);
+/** What the driver would see: the phone's substitution of each placeholder by its value. */
+const substitute = (template: string) => template.replace(/\{([^{}]*)\}/g, (_, id: string) => FACTS[id]!);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("validateAskAnswer", () => {
   it("accepts a template whose figures are all placeholders of this request", () => {
@@ -25,13 +42,15 @@ describe("validateAskAnswer", () => {
     });
   });
 
-  it("accepts each kind, and an answer with no placeholder", () => {
-    expect(check("Aún no tengo viajes de esta semana.", "missing_data").ok).toBe(true);
-    expect(check("Puedo contarte de tus viajes, ganancias y horas.", "out_of_scope").ok).toBe(true);
+  it("keeps a missing_data reply's own text, which needs no placeholder", () => {
+    expect(check("Aún no tengo viajes de esta semana.", "missing_data")).toEqual({
+      ok: true,
+      answer: { kind: "missing_data", answer: "Aún no tengo viajes de esta semana." },
+    });
   });
 
-  it("allows un, una and uno, which are articles", () => {
-    expect(check("Con un viaje más y una hora menos, uno ve {hoy.viajes}.").ok).toBe(true);
+  it("allows un and una, which are articles", () => {
+    expect(check("Con un viaje más y una hora menos llevas {hoy.viajes}.").ok).toBe(true);
   });
 
   it("allows digits and number words inside a placeholder", () => {
@@ -54,11 +73,46 @@ describe("validateAskAnswer", () => {
     expect(check(answer)).toEqual({ ok: false, reason: "unknown_placeholder" });
   });
 
+  describe("placeholder boundaries", () => {
+    it.each([
+      ["two placeholders in a row", "Llevas 99 viajes.", "Llevas {hoy.viajes}{hoy.viajes} viajes."],
+      ["only a space between two", "Llevas 9 2 viajes.", "Llevas {hoy.viajes} {dias.dos} viajes."],
+      ["only a comma between two", "Llevas 9, 2 viajes.", "Llevas {hoy.viajes}, {dias.dos} viajes."],
+      ["only a period between two", "Llevas 9.2 horas.", "Llevas {hoy.viajes}.{dias.dos} horas."],
+      ["only a slash between two", "Vas 9/2.", "Vas {hoy.viajes}/{dias.dos}."],
+      ["a minus sign before one", "Tu saldo es -$1,234.", "Tu saldo es -{hoy.viajes_pago}."],
+      ["a dollar sign before one", "Te pagaron $9.", "Te pagaron ${hoy.viajes}."],
+      ["a percent sign after one", "Aceptaste 9% de los viajes.", "Aceptaste {hoy.viajes}% de los viajes."],
+      ["a digit after one", "Llevas 90 viajes.", "Llevas {hoy.viajes}0 viajes."],
+      ["a letter before one", "Llevas x9 viajes.", "Llevas x{hoy.viajes} viajes."],
+      ["a letter after one", "Llevas 9k viajes.", "Llevas {hoy.viajes}k viajes."],
+      ["a period before one", "Llevas .9 viajes.", "Llevas .{hoy.viajes} viajes."],
+    ])("rejects %s (the driver would see %j)", (_case, seen, template) => {
+      expect(substitute(template)).toBe(seen);
+      expect(check(template)).toEqual({ ok: false, reason: "placeholder_boundary" });
+    });
+
+    it.each([
+      "{hoy.viajes} viajes llevas hoy.",
+      "Llevas {hoy.viajes}",
+      "Llevas {hoy.viajes} y {dias.dos}.",
+      "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes.",
+      "Tu mejor día fue el {semana.mejor_dia}, con {hoy.viajes_pago}.",
+      "¿Sabías que llevas {hoy.viajes}?",
+      "¡Llevas {hoy.viajes}!",
+      "Llevas {hoy.viajes_pago} (en {hoy.viajes} viajes).",
+      "Tu día, «{semana.mejor_dia}», rindió {hoy.viajes_pago}; bien.",
+      'Tu día fue "{semana.mejor_dia}": rindió {hoy.viajes_pago}.',
+      "Llevas\n{hoy.viajes}\tviajes.",
+    ])("accepts %j", (template) => {
+      expect(check(template).ok).toBe(true);
+    });
+  });
+
   it.each([
-    ["an ASCII digit", "Llevas 5 viajes."],
-    ["a digit glued to a placeholder", "Llevas {hoy.viajes}0 viajes."],
-    ["a full-width digit", "Llevas ５ viajes."],
-    ["a fraction", "Llevas ½ hora."],
+    ["an ASCII digit", "Llevas 5 viajes y {hoy.viajes_pago}."],
+    ["a full-width digit", "Llevas ５ viajes y {hoy.viajes_pago}."],
+    ["a fraction", "Llevas ½ hora y {hoy.viajes_pago}."],
     ["a superscript", "Llevas {hoy.viajes} km²."],
   ])("rejects %s outside a placeholder", (_case, answer) => {
     expect(check(answer)).toEqual({ ok: false, reason: "digit" });
@@ -77,34 +131,68 @@ describe("validateAskAnswer", () => {
     "Llevas cero viajes.",
     "Ganaste mil.",
     "Ganaste MIL.",
-  ])("rejects a number word: %s", (answer) => {
+    "Llevas uno.",
+    "Llevas media hora.",
+    "Ganaste el doble.",
+    "Llevas un par de viajes.",
+    "Llevas una docena.",
+    "Ganaste un billón.",
+    "Fueron trillones.",
+    "Fueron di­ez viajes.", // a soft hyphen inside the word
+    "Fueron di​ez viajes.", // a zero-width space inside the word
+  ])("rejects a number word: %j", (answer) => {
     expect(check(answer)).toEqual({ ok: false, reason: "number_word" });
   });
 
-  it("covers the contract's words: dos to veinte, the tens, cien, ciento(s), mil, millón and millones", () => {
+  it("covers the contract's words, uno, the large cardinals and the quantity words; un and una are allowed", () => {
     const required = [
       "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce",
       "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte",
       "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa",
       "cien", "ciento", "cientos", "mil", "millón", "millones",
+      "uno", "billón", "billones", "trillón", "trillones",
+      "medio", "media", "mitad", "doble", "triple", "par", "docena", "docenas",
     ];
     for (const word of required) expect(NUMBER_WORDS).toContain(word);
-    for (const article of ["un", "una", "uno"]) expect(NUMBER_WORDS).not.toContain(article);
-    for (const word of NUMBER_WORDS) {
-      expect({ word, result: check(`Fueron ${word} viajes.`) }).toEqual({
-        word,
-        result: { ok: false, reason: "number_word" },
+    for (const article of ["un", "una"]) expect(NUMBER_WORDS).not.toContain(article);
+  });
+
+  it.each(NUMBER_WORDS.flatMap((word) => [
+    ["composed", word.normalize("NFC")],
+    ["decomposed", word.normalize("NFD")],
+    ["upper-case decomposed", word.toUpperCase().normalize("NFD")],
+  ]))("rejects every listed word, %s: %j", (_form, word) => {
+    expect(check(`Fueron ${word} viajes.`)).toEqual({ ok: false, reason: "number_word" });
+  });
+
+  it("rejects an answer that cites no fact", () => {
+    expect(check("Vas muy bien hoy, sigue así.")).toEqual({ ok: false, reason: "ungrounded" });
+  });
+
+  it("replaces an out_of_scope reply's text with the server's line, whatever the text", () => {
+    for (const text of ["Claro, te cuento un chiste.", "Llevas 5 {x.y} viajes", "ok"]) {
+      expect(check(text, "out_of_scope")).toEqual({
+        ok: true,
+        answer: { kind: "out_of_scope", answer: OUT_OF_SCOPE_ANSWER },
       });
     }
+  });
+
+  it("has an out_of_scope line that passes the checks itself", () => {
+    expect(OUT_OF_SCOPE_ANSWER).toBe(
+      "Puedo contestarte sobre tus viajes, tus ganancias, tus horas y tus costos, como los registra Kompara.",
+    );
+    expect(validateAskAnswer({ kind: "missing_data", answer: OUT_OF_SCOPE_ANSWER }, new Set()).ok).toBe(true);
   });
 
   it.each([
     ["an unknown kind", { kind: "advice", answer: "Hola." }],
     ["a missing kind", { answer: "Hola." }],
     ["an empty answer", { kind: "answer", answer: "" }],
-    ["an answer over the limit", { kind: "answer", answer: "a".repeat(MAX_ANSWER_CHARS + 1) }],
+    ["an answer over the limit", { kind: "answer", answer: `{hoy.viajes} ${"a".repeat(MAX_ANSWER_CHARS)}` }],
     ["an answer that is not a string", { kind: "answer", answer: 5 }],
-    ["an extra key", { kind: "answer", answer: "Hola.", note: "x" }],
+    ["an out_of_scope answer that is not a string", { kind: "out_of_scope", answer: 5 }],
+    ["an extra key", { kind: "answer", answer: "Hola {hoy.viajes}.", note: "x" }],
     ["a non-object", "Hola."],
     ["null", null],
   ])("rejects %s as a bad shape", (_case, output) => {
@@ -112,18 +200,46 @@ describe("validateAskAnswer", () => {
   });
 
   it("accepts an answer of exactly the limit", () => {
-    expect(check("a".repeat(MAX_ANSWER_CHARS)).ok).toBe(true);
+    const answer = `{hoy.viajes} ${"a".repeat(MAX_ANSWER_CHARS - "{hoy.viajes} ".length)}`;
+    expect(answer).toHaveLength(MAX_ANSWER_CHARS);
+    expect(check(answer).ok).toBe(true);
+  });
+});
+
+describe("answerQuestion's time budget", () => {
+  const input = { question: "¿Cómo voy?", facts: [{ id: "hoy.viajes", label: "Hoy: viajes", value: "9" }], missing: [] };
+
+  it("is 20 seconds", () => {
+    expect(ASK_BUDGET_MS).toBe(20_000);
+  });
+
+  it("gives up on a model that never answers, as a 503 outcome logged as a timeout", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    let signal: AbortSignal | undefined;
+    const hung: AskModel = {
+      complete: (_prompt, s) => {
+        signal = s;
+        return new Promise(() => {});
+      },
+    };
+    const started = Date.now();
+    expect(await answerQuestion(hung, input, 50)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(signal?.aborted).toBe(true); // the SDK call is told to stop too
+    expect(errors.mock.calls.map((args) => JSON.parse(String(args[0])))).toEqual([
+      { event: "ask", outcome: "timeout", budgetMs: 50 },
+    ]);
   });
 });
 
 describe("AnthropicAskModel", () => {
   function stubClient(response: unknown) {
-    const calls: unknown[] = [];
+    const calls: { params: unknown; options: unknown }[] = [];
     const client = {
       beta: {
         messages: {
-          create: async (params: unknown) => {
-            calls.push(params);
+          create: async (params: unknown, options: unknown) => {
+            calls.push({ params, options });
             return response;
           },
         },
@@ -140,8 +256,9 @@ describe("AnthropicAskModel", () => {
     output_tokens_details: { thinking_tokens: 40 },
     iterations: null,
   };
+  const signal = new AbortController().signal;
 
-  it("sends one low-effort, structured-output request with the default refusal fallback", async () => {
+  it("sends one low-effort, structured-output request with the default refusal fallback and the budget's signal", async () => {
     const { client, calls } = stubClient({
       model: "claude-opus-5-5",
       stop_reason: "end_turn",
@@ -152,13 +269,14 @@ describe("AnthropicAskModel", () => {
       ],
       usage,
     });
-    const reply = await new AnthropicAskModel("claude-opus-5-5", client).complete({
-      system: ASK_SYSTEM_PROMPT,
-      user: "the user message",
-    });
+    const reply = await new AnthropicAskModel("claude-opus-5-5", client).complete(
+      { system: ASK_SYSTEM_PROMPT, user: "the user message" },
+      signal,
+    );
 
     expect(calls).toHaveLength(1);
-    const params = calls[0] as Record<string, unknown>;
+    expect(calls[0]!.options).toEqual({ signal });
+    const params = calls[0]!.params as Record<string, unknown>;
     expect(params).toMatchObject({
       model: "claude-opus-5-5",
       max_tokens: 4096,
@@ -211,21 +329,38 @@ describe("AnthropicAskModel", () => {
       ],
       usage: { ...usage, iterations: [{ type: "message" }, { type: "fallback_message" }] },
     });
-    const reply = await new AnthropicAskModel("claude-opus-5-5", client).complete({ system: "s", user: "u" });
+    const reply = await new AnthropicAskModel("claude-opus-5-5", client).complete({ system: "s", user: "u" }, signal);
     expect(reply.text).toBe('{"kind":"out_of_scope","answer":"Solo te cuento de tu trabajo."}');
     expect(reply.model).toBe("claude-opus-4-8");
     expect(reply.fallback).toBe(true);
   });
 
-  it("passes a refusal through with its category and no text", async () => {
+  it.each([
+    ["refusal", { type: "refusal", category: "cyber", explanation: null }, "cyber"],
+    ["max_tokens", null, null],
+  ])("does not read the content of a %s stop", async (stopReason, stopDetails, category) => {
     const { client } = stubClient({
       model: "claude-opus-5-5",
-      stop_reason: "refusal",
-      stop_details: { type: "refusal", category: "cyber", explanation: null },
-      content: [],
+      stop_reason: stopReason,
+      stop_details: stopDetails,
       usage,
+      get content(): never {
+        throw new Error("content was read");
+      },
     });
-    const reply = await new AnthropicAskModel("claude-opus-5-5", client).complete({ system: "s", user: "u" });
-    expect(reply).toMatchObject({ stopReason: "refusal", refusalCategory: "cyber", text: "" });
+    const reply = await new AnthropicAskModel("claude-opus-5-5", client).complete({ system: "s", user: "u" }, signal);
+    expect(reply).toMatchObject({ stopReason, refusalCategory: category, text: "" });
+  });
+
+  it("builds its SDK client with logging capped at warn and tracing off, even with ANTHROPIC_LOG=debug", () => {
+    vi.stubEnv("ANTHROPIC_LOG", "debug");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    try {
+      const sdk = (new AnthropicAskModel("claude-opus-5-5") as unknown as { getClient(): Anthropic }).getClient();
+      expect(sdk.logLevel).toBe("warn");
+      expect(sdk.openTelemetry.traces.enabled).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

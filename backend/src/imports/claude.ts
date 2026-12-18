@@ -54,8 +54,10 @@ export class AnthropicVisionClient implements VisionClient {
 
   private getClient(): Anthropic {
     if (!this.client) {
-      // Bare constructor reads ANTHROPIC_API_KEY from the environment.
-      this.client = new Anthropic();
+      // Reads ANTHROPIC_API_KEY from the environment. SDK 1.x logs request and response bodies at
+      // "debug" (ANTHROPIC_LOG) and can put content in OpenTelemetry spans: statements stay out of
+      // both.
+      this.client = new Anthropic({ logLevel: "warn", openTelemetry: false });
     }
     return this.client;
   }
