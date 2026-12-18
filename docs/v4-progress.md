@@ -699,17 +699,20 @@ one start-up screen: "No pudimos abrir tus ajustes", "No se borró nada. Intént
 reads the file again and goes on to onboarding or the tabs, whichever the settings say. While that read is in progress
 the button says "Reintentando…" and cannot be tapped, so a second tap never cancels the first. A failed read never
 falls back to default settings, which would ask the driver again for consent and limits; cancellation is rethrown.
-DataStore serves a reader from memory after a good read only until a write fails: a failed write leaves its cache
-invalid and the next read goes to the file. Settings writes that fail (a full phone is enough) no longer crash the
-app: the onboarding and paywall funnel counts are dropped, the notification dialog's answer is asked again later, and
-a month notice still opens IMSS. Every other answer or setting already keeps its screen's "No pudimos guardar", and
-consent is unchanged: a failed "Acepto" is never accepted, a failed "No acepto" still closes the reader for this
+DataStore serves a reader from memory after a good read only until a write fails while writing its temporary file:
+that leaves its cache invalid and the next read goes to the file (a failure of the final replacement is TD-V4-98).
+Settings writes that fail (a full phone is enough) no longer crash the app: the onboarding and paywall funnel counts
+are dropped, the notification dialog's answer is asked again later, and a month notice still opens IMSS. Every other
+answer or setting already keeps its screen's "No pudimos guardar". While an answer to the disclosure is being saved,
+"Acepto" and "No acepto" are both disabled and the tapped one says "Guardando…", so a correction tapped meanwhile is
+never dropped unseen; a failed save enables both again with "No pudimos guardar tu respuesta. Inténtalo otra vez."
+Consent is unchanged: a failed "Acepto" is never accepted, a failed "No acepto" still closes the reader for this
 process. The readers that run with no screen (`KomparaApplication`'s scheduling, the readiness monitor, the watchdog,
 the overlay, `MainActivity`'s catch-up, the workers) cannot crash the process, but after a failed first read the
 readiness monitor and the watchdog stay down, closed and silent, until the process restarts (TD-V4-97; a retry was
 built and reverted: it could open the reader on a stored yes after a later refusal). Open: TD-V4-95 (a corrupt file),
-TD-V4-96 (the overlay), TD-V4-98 (screen collectors after a failed write). Tests: 2,506 Android unit tests, none
-failed or skipped; the gate above plus `lintRelease` passes.
+TD-V4-96 (the overlay), TD-V4-98 (screen collectors after a failed write), TD-V4-100 (a month notice's month).
+Tests: 2,510 Android unit tests, none failed or skipped; the gate above plus `lintRelease` passes.
 
 ### Real cards replayed on the emulator (2026-12-17)
 
