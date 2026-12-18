@@ -196,18 +196,6 @@ class OcrLifecycleClassifierTest {
         assertTrue(frame(card = uberCard, t = 3) is LifecycleSignal.OfferSeen)
     }
 
-    @Test
-    fun `capture loss records no completion and resets clean`() {
-        frame(card = uberCard, t = 1) // OfferSeen — platform context = uber
-        frame(text = "Iniciar viaje | En camino", t = 2) // TripStateEntered — open trip
-        // Projection lost mid-trip (screen lock): close out the ledger session.
-        val closing = classifier.onCaptureEnd(99)
-        assertTrue(closing is LifecycleSignal.ObservationLost)
-        assertEquals("com.ubercab.driver", (closing as LifecycleSignal.ObservationLost).packageName)
-        // Reset happened: a fresh offer after the restart emits OfferSeen again (no wedge).
-        assertTrue(frame(card = uberCard, t = 3) is LifecycleSignal.OfferSeen)
-    }
-
     // A-02: the last card before the trip screen was of unresolved identity (the next offer's first frame,
     // still under the held session): the acceptance carries that doubt. A card that re-establishes the
     // held identity clears it.
@@ -253,7 +241,7 @@ class OcrLifecycleClassifierTest {
         assertEquals(true, (frame(text = acceptedScreen, t = 3) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
         frame(card = uberCard.copy(fare = 50.0), t = 4)
         assertEquals(true, (frame(text = acceptedScreen, t = 5) as LifecycleSignal.TripStateEntered).tripScreenBeforeOffer)
-        // The pipeline's capture end (it calls onObservationLost, never onCaptureEnd) keeps the screen last read:
+        // The pipeline's capture end (it calls onObservationLost) keeps the screen last read:
         // the time away is not watched. Another host knows nothing of the screen before its first card.
         classifier.onObservationLost(6)
         frame(card = uberCard, t = 7)
@@ -387,11 +375,6 @@ class OcrLifecycleClassifierTest {
         val underway = frame(text = "Viaje en curso | Finalizar viaje", t = 2) as LifecycleSignal.TripStateEntered
         assertTrue(underway.inProgress)
         assertNull(frame(text = "Viaje en curso", t = 3))
-    }
-
-    @Test
-    fun `onCaptureEnd before any offer emits nothing`() {
-        assertNull(classifier.onCaptureEnd(1)) // no platform context → nothing to close
     }
 
     @Test

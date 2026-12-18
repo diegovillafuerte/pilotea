@@ -8,8 +8,7 @@ import java.time.ZoneId
  * Finds the driver's single most lucrative (day-of-week × hour) block from a week's trips, for the
  * [RecommendationEngine] "tus mejores horas" rule (B-048).
  *
- * Distinct from `:ui`'s `BestHours` (which buckets one *day's* trips by hour-of-day for the
- * day-detail screen): this buckets a *week's* trips by the (day-of-week, hour-of-day) pair so the
+ * This buckets a *week's* trips by the (day-of-week, hour-of-day) pair so the
  * tip can say "tu mejor bloque fue el viernes de 19:00 a 20:00". Lives in `:metrics` so the engine's
  * pure-module boundary holds (it can't reach into `:ui`). Net is gross − km × marginal cost, the same
  * convention as the rollup. Pure and zone-parametric → unit-testable against hand-built buckets.

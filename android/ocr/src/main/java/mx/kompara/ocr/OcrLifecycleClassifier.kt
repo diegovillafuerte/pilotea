@@ -69,22 +69,6 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     private var lastSignalAt: Long? = null
 
     /**
-     * Reset to the initial phase. Called when capture restarts (re-consent) so a stale OFFER phase
-     * (with offerEmitted already true) can't swallow the next real offer's [LifecycleSignal.OfferSeen].
-     */
-    fun reset() {
-        phase = Phase.NONE
-        offerEmitted = false
-        emittedCard = null
-        sessionOfferKey = null
-        lastHost = null
-        offerIdentityUnresolved = false
-        tripScreenBeforeOffer = null; tripScreenReadAt = null
-        screen = null; unreadForMs = 0L; screenReadAt = null; lastFrameAt = null
-        lastSignalAt = null
-    }
-
-    /**
      * Suspension retains deduplication and emitted fields for this host's unchanged card, and the screen last
      * read with its time: the time until observation resumes was not watched (A-04 review). The tracker discards
      * that screen once a new shift began after it (Codex 3, finding 1).
@@ -92,13 +76,6 @@ class OcrLifecycleClassifier(private val markers: OcrTripMarkers = OcrTripMarker
     fun onObservationLost(timestampMs: Long): LifecycleSignal? {
         lastFrameAt = null
         return lastHost?.let { LifecycleSignal.ObservationLost(it, timestampMs) }
-    }
-
-    /** Losing capture ends observation, never the trip. A later observed state resolves it. */
-    fun onCaptureEnd(timestampMs: Long): LifecycleSignal? {
-        val pkg = lastHost
-        reset()
-        return pkg?.let { LifecycleSignal.ObservationLost(it, timestampMs) }
     }
 
     /**

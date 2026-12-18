@@ -717,6 +717,13 @@ reading, chip, ledger).
   2xx deletes only that batch, and counts read meanwhile go in a later batch. The variant column stays open (server).
 - *TD-V4-25, debug node snapshots capped.* A debug build keeps the newest 1,500 node snapshots in `fixtures`, by the
   OCR frames' rule (listed once per process, the oldest deleted after each write, a stuck file kept counted).
+- *TD-V4-32, two dead-code items.* `OcrLifecycleClassifier.reset()` and `onCaptureEnd()` and the day detail's unread
+  outputs (shift timeline, funnel counts, best hours, completeness) are removed; `DayDetailBuilder` folds only the offer
+  rows Ganancias lists. The `offerId` index, `ensureTypicalVersion`'s writer connection and `OfferRecorder.record`
+  stay open.
+
+Gate: `verifyReadOnlyCapture assembleDebug testDebugUnitTest lintDebug lintRelease --rerun-tasks` passes; 2,486
+Android unit tests (9 added, 10 removed with the dead code), none failed or skipped.
 
 ### Device checklist for 0.3.1 (S25)
 

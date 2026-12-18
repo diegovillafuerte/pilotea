@@ -52,7 +52,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val date: LocalDate = money.window.start
     val today: LocalDate = money.window.asOf.atZone(money.window.zone).toLocalDate()
     val isToday = date == today
-    val rows = DayDetailBuilder.build(date.toString(), PeriodStats.EMPTY, snapshot.shifts, snapshot.offerTrips, snapshot.offers, emptyList()).offers.rows
+    val rows = DayDetailBuilder.rows(snapshot.offerTrips, snapshot.offers)
     /** B-08: listed offers whose trip started after this day; it counts there, never in this day's money. */
     private val laterTrips = snapshot.offerTrips - snapshot.trips.toSet()
     private val countedLater = laterTrips.mapNotNull { it.offerId }.toSet()
