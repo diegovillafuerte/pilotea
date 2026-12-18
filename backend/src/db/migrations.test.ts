@@ -120,6 +120,34 @@ describe("drizzle migrator upgrades", () => {
   });
 });
 
+describe("0010's repair of 0007 and 0008", () => {
+  // Codex final review, Part 1 leftover 13: 0010 looked each foreign key up by name alone, so a constraint of that name
+  // on another table made it skip the key. It now looks on the key's own table.
+  it("adds each foreign key even where another table has a constraint of that name", async () => {
+    const after0006 = journal.entries.findIndex((e) => e.tag.startsWith("0006_")) + 1;
+    expect(after0006).toBeGreaterThan(0);
+    const client = await migrated(folderWithFirst(after0006));
+    const keys = [
+      ["premium_grants", "premium_grants_driver_id_drivers_id_fk"],
+      ["referral_codes", "referral_codes_driver_id_drivers_id_fk"],
+      ["referral_redemptions", "referral_redemptions_code_id_referral_codes_id_fk"],
+      ["referral_redemptions", "referral_redemptions_redeemer_driver_id_drivers_id_fk"],
+    ] as const;
+    await client.exec(
+      `create table elsewhere (x integer ${keys.map(([, name]) => `constraint ${name} check (x > 0)`).join(" ")})`,
+    );
+    await migrate(drizzle(client), { migrationsFolder: migrationsDir });
+
+    for (const [table, name] of keys) {
+      const found = await client.query<{ contype: string }>(
+        `select contype from pg_constraint where conrelid = '${table}'::regclass and conname = '${name}'`,
+      );
+      expect({ table, name, kinds: found.rows.map((r) => r.contype) }).toEqual({ table, name, kinds: ["f"] });
+    }
+    await client.close();
+  });
+});
+
 describe("parser bundle revision", () => {
   const tag = journal.entries.find((e) => e.tag.endsWith("_parser_bundle_revision"))!.tag;
   const before = journal.entries.findIndex((e) => e.tag === tag);

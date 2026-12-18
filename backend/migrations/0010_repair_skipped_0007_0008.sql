@@ -46,16 +46,16 @@ ALTER TABLE "drivers" ADD COLUMN IF NOT EXISTS "premium_until" timestamp with ti
 --> statement-breakpoint
 DO $$
 BEGIN
-	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'premium_grants_driver_id_drivers_id_fk') THEN
+	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'premium_grants_driver_id_drivers_id_fk' AND conrelid = '"public"."premium_grants"'::regclass) THEN
 		ALTER TABLE "premium_grants" ADD CONSTRAINT "premium_grants_driver_id_drivers_id_fk" FOREIGN KEY ("driver_id") REFERENCES "public"."drivers"("id") ON DELETE cascade ON UPDATE no action;
 	END IF;
-	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'referral_codes_driver_id_drivers_id_fk') THEN
+	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'referral_codes_driver_id_drivers_id_fk' AND conrelid = '"public"."referral_codes"'::regclass) THEN
 		ALTER TABLE "referral_codes" ADD CONSTRAINT "referral_codes_driver_id_drivers_id_fk" FOREIGN KEY ("driver_id") REFERENCES "public"."drivers"("id") ON DELETE cascade ON UPDATE no action;
 	END IF;
-	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'referral_redemptions_code_id_referral_codes_id_fk') THEN
+	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'referral_redemptions_code_id_referral_codes_id_fk' AND conrelid = '"public"."referral_redemptions"'::regclass) THEN
 		ALTER TABLE "referral_redemptions" ADD CONSTRAINT "referral_redemptions_code_id_referral_codes_id_fk" FOREIGN KEY ("code_id") REFERENCES "public"."referral_codes"("id") ON DELETE cascade ON UPDATE no action;
 	END IF;
-	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'referral_redemptions_redeemer_driver_id_drivers_id_fk') THEN
+	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'referral_redemptions_redeemer_driver_id_drivers_id_fk' AND conrelid = '"public"."referral_redemptions"'::regclass) THEN
 		ALTER TABLE "referral_redemptions" ADD CONSTRAINT "referral_redemptions_redeemer_driver_id_drivers_id_fk" FOREIGN KEY ("redeemer_driver_id") REFERENCES "public"."drivers"("id") ON DELETE cascade ON UPDATE no action;
 	END IF;
 END $$;
