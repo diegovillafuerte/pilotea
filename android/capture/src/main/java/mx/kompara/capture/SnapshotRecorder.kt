@@ -62,22 +62,28 @@ class FileSnapshotRecorder @Inject constructor(
     /**
      * TD-V4-25: keep the newest [MAX_SNAPSHOT_FILES], by the rule the OCR recorder keeps its frames with
      * (`mx.kompara.ocr.FixtureFiles`): the directory is listed once, at the process's first write, oldest first by the
-     * milliseconds in the names, and each write then deletes only the oldest files over the cap. A file whose deletion
-     * fails stays counted and is tried again with the next write; a newer one goes in its place meanwhile.
+     * milliseconds in the names, and each write then deletes the oldest files over the cap. A file whose deletion fails
+     * stays counted and is tried again with the next write; a newer one goes in its place meanwhile. Codex review: a
+     * listing that fails is tried again with the next write, and a write tries at most [MAX_DELETIONS_PER_WRITE]
+     * deletions, so a large excess left by an earlier process drains over several writes instead of stalling the first.
      */
     @Synchronized
     private fun recorded(file: File) {
         val dir = requireNotNull(file.parentFile)
         if (directory != dir) {
+            val names = dir.list() ?: return
             directory = dir
             kept.clear()
-            dir.list().orEmpty().mapNotNull { name -> recordedAt(name)?.let { File(dir, name) to it } }
+            names.mapNotNull { name -> recordedAt(name)?.let { File(dir, name) to it } }
                 .sortedBy { it.second }.mapTo(kept) { it.first }
         }
         kept.remove(file)
         kept.add(file)
         val oldestFirst = kept.iterator()
-        while (kept.size > MAX_SNAPSHOT_FILES && oldestFirst.hasNext()) if (delete(oldestFirst.next())) oldestFirst.remove()
+        var tries = 0
+        while (kept.size > MAX_SNAPSHOT_FILES && tries++ < MAX_DELETIONS_PER_WRITE && oldestFirst.hasNext()) {
+            if (delete(oldestFirst.next())) oldestFirst.remove()
+        }
     }
 
     /** The milliseconds in a `<package>_<ms>_<outcome>.json` name; null for any other name. */
@@ -96,5 +102,8 @@ class FileSnapshotRecorder @Inject constructor(
     companion object {
         /** As many node snapshots as the OCR recorder keeps frames (`OfferFramePipeline.MAX_FIXTURE_FILES`). */
         const val MAX_SNAPSHOT_FILES = 1_500
+
+        /** The most deletions one write tries; steady state needs one. */
+        const val MAX_DELETIONS_PER_WRITE = 10
     }
 }

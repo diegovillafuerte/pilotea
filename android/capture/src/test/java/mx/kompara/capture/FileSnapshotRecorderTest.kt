@@ -59,4 +59,35 @@ class FileSnapshotRecorderTest {
         assertFalse("Tried again, and gone", name(1) in names())
         assertTrue(name(3) in names())
     }
+
+    // Codex review of TD-V4-25: a listing that fails is no empty folder. Nothing is counted from it, and the next write
+    // lists the folder again.
+    @Test fun `a failed first listing is tried again on the next write`() {
+        (1L..cap).forEach { File(dir, name(it)).writeText("{}") }
+        val recorder = FileSnapshotRecorder(context)
+        assertTrue(dir.setReadable(false)) // list() answers null; writing a file in it still works
+        try { recorder.record(offer(1_000_000), "NOT_AN_OFFER") } finally { dir.setReadable(true) }
+        assertEquals("Nothing pruned without a listing", cap + 1, names().size)
+        recorder.record(offer(1_000_001), "NOT_AN_OFFER")
+        assertEquals(cap, names().size)
+        assertFalse("The oldest two make room", name(1) in names() || name(2) in names())
+    }
+
+    // Codex review of TD-V4-25: a phone already holding far more than the cap drains it a few deletions per write, so
+    // the process's first offer does not wait for all of them inside offer classification.
+    @Test fun `an excess left by an earlier process drains a few deletions per write`() {
+        val perWrite = FileSnapshotRecorder.MAX_DELETIONS_PER_WRITE
+        (1L..cap + 3L * perWrite).forEach { File(dir, name(it)).writeText("{}") }
+        val recorder = FileSnapshotRecorder(context)
+        recorder.record(offer(1_000_000), "NOT_AN_OFFER")
+        assertEquals("One write deletes at most $perWrite", cap + 2 * perWrite + 1, names().size)
+        assertFalse(name(perWrite.toLong()) in names())
+        assertTrue(name(perWrite + 1L) in names())
+        var writes = 1
+        while (names().size > cap) recorder.record(offer(1_000_000L + writes++), "NOT_AN_OFFER")
+        assertEquals("Drained in a few writes", 4, writes)
+        assertEquals(cap, names().size)
+        assertFalse(name(3L * perWrite + writes) in names())
+        assertTrue(name(3L * perWrite + writes + 1) in names())
+    }
 }
