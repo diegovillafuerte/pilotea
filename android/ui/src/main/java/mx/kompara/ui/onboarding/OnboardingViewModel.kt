@@ -50,6 +50,8 @@ class OnboardingViewModel @Inject constructor(
     private var confirmation: Job? = null
     private var resumed = false
     private var completing = false
+    /** [finish]'s completion write, while it runs. */
+    private var completion: Job? = null
     private val _loaded = MutableStateFlow(false)
     val loaded = _loaded.asStateFlow()
     private var initialized = false
@@ -107,7 +109,9 @@ class OnboardingViewModel @Inject constructor(
                 settings.setReaderDisclosureAccepted(accepted)
                 if (accepted) reader.disclosure(true)
                 funnel.record(if (accepted) OnboardingStep.DISCLOSURE_ACCEPTED else OnboardingStep.DISCLOSURE_DECLINED)
-                if (accepted) { go(OnboardingPage.ACCESSIBILITY); refresh() } else finish()
+                // TD-V4-102: after a saved "No acepto" both actions wait for the completion write too; its failure shows
+                // finish's own error.
+                if (accepted) { go(OnboardingPage.ACCESSIBILITY); refresh() } else { finish(); completion?.join() }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _error.value = "No pudimos guardar tu respuesta. Inténtalo otra vez."
@@ -176,7 +180,7 @@ class OnboardingViewModel @Inject constructor(
         if (completing) return
         completing = true
         confirmation?.cancel()
-        viewModelScope.launch {
+        completion = viewModelScope.launch {
             try {
                 if (entry == OnboardingEntry.FIRST_RUN) { settings.setOnboardingCompleted(true); funnel.record(OnboardingStep.DONE) }
                 go(OnboardingPage.DONE)

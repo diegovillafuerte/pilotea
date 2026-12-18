@@ -48,14 +48,14 @@ import java.time.ZoneId
 class DisclosureSavingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    /** Writes wait while [held] is pending and fail while [fail] is set. */
+    /** After [pass] writes go through, writes wait while [held] is pending and fail while [fail] is set. */
     private class Store : DataStore<Preferences> {
         var held: CompletableDeferred<Unit>? = null
         var fail = false
+        var pass = 0
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
-            held?.await()
-            if (fail) throw IOException("disk full")
+            if (pass > 0) pass-- else { held?.await(); if (fail) throw IOException("disk full") }
             return transform(data.value).also { data.value = it }
         }
     }
@@ -126,5 +126,28 @@ class DisclosureSavingTest {
         compose.onNodeWithText("No acepto").performScrollTo().assertIsEnabled()
         assertEquals(OnboardingPage.DISCLOSURE, vm.page.value)
         assertNotEquals(true, reader.state.value.disclosureAccepted)
+    }
+
+    /**
+     * TD-V4-102: a saved "No acepto" still waits for onboarding's completion write; both actions stay disabled until it
+     * answers, and if it fails its error shows and both come back. The refusal stands either way.
+     */
+    @Test fun `after a saved No acepto both actions wait for the completion write, and its failure brings them back`() {
+        disclosure()
+        settingsStore.pass = 1
+        val completion = CompletableDeferred<Unit>().also { settingsStore.held = it }
+        compose.onNodeWithText("No acepto").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse("the refusal is saved", stored().readerDisclosureAccepted)
+        compose.onNodeWithText("Guardando…").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Acepto").performScrollTo().assertIsNotEnabled()
+        settingsStore.fail = true
+        compose.runOnIdle { completion.complete(Unit) }
+        compose.onNodeWithText("No pudimos guardar. Inténtalo otra vez.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Acepto").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("No acepto").performScrollTo().assertIsEnabled()
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value)
+        assertEquals("the reader stays closed", false, reader.state.value.disclosureAccepted)
+        assertFalse(stored().onboardingCompleted)
     }
 }
