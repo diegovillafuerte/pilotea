@@ -99,9 +99,9 @@ class TelemetryQueueGeneration @Inject constructor() {
  * (delete-on-ack), at once and before the next POST, so a cancelled run never
  * resends it. A counter is sent as a batch (TD-V4-23, [TelemetryCounterDao.prepareBatches]): its counts move to a
  * row kept with a UUID, sent under that id with those counts until a 2xx, which deletes it; the backend adds an id
- * once, so a committed upload whose answer was lost is not added again. Counts that arrive meanwhile go in a later
- * batch under a new id; those already waiting behind a batch when the run began go in the same run once it is
- * acknowledged. A transport failure leaves the queue intact for the next run; the worker reports retry.
+ * once, so a committed upload whose answer was lost is not added again. A run sends at most one batch per bucket;
+ * counts that arrive while a batch waits go in the next run under a new id. A transport failure leaves the queue
+ * intact for the next run; the worker reports retry.
  * Erasing the queue mid-run ([TelemetryQueueGeneration]) deletes the batches with the counts and ends the run: a
  * request already on its way is cancelled and waited for, nothing else it read is sent, and an acknowledgement
  * deletes only its own batch, never counts recorded after the erase.
@@ -149,39 +149,27 @@ class TelemetryUploader @Inject constructor(
         val erased = { queue.current() != generation }
 
         if (consented) {
-            // A total still in its row waits behind its bucket's batch.
+            // One batch per bucket per run: the one waiting, or one just prepared. A total still in its row waits behind
+            // its bucket's batch, for the next run (TD-V4-23).
             val (batches, variants) = queued.filter { it.variant != TelemetryCounterEntity.TOTAL }
                 .partition { it.variant.startsWith(TelemetryCounterEntity.BATCH) }
-            val waiting = queued.filter { it.variant == TelemetryCounterEntity.TOTAL }.map { it.bucket() }.toSet()
-            /** Send one batch: true once acknowledged, false when refused for good, null once the run stops. */
-            suspend fun send(row: TelemetryCounterEntity): Boolean? {
+            for (row in batches) {
                 currentCoroutineContext().ensureActive()
-                if (!consent.isEnabled() || erased()) return null
+                if (!consent.isEnabled() || erased()) break
                 val sent = runCatching { queue.send(generation) { api.uploadTelemetryCounter(row.toBody()) } }
                 sent.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-                if (sent.isSuccess && sent.getOrNull() == null) return null // an erase stopped it
+                if (sent.isSuccess && sent.getOrNull() == null) break // an erase stopped it
                 if (sent.isSuccess) {
                     if (!erased()) ack(row)
                     counters++
-                    return true
-                }
-                if (sent.isPermanentFailure()) {
+                } else if (sent.isPermanentFailure()) {
                     // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
                     // single poison row can't wedge the whole queue forever.
                     if (!erased()) ack(row)
-                    return false
+                } else {
+                    failed = true
+                    break // stop on the first transient failure; retry next run
                 }
-                failed = true
-                return null // stop on the first transient failure; retry next run
-            }
-            for (row in batches) {
-                val acknowledged = send(row) ?: break
-                // Codex review of TD-V4-23: what waited behind this bucket's batch when the run began goes right after
-                // it, once, under a new id, as it did before batches; only this bucket is prepared, and the switch and
-                // the erase are checked again before the prepare and before the send.
-                if (!acknowledged || row.bucket() !in waiting || !consent.isEnabled() || erased()) continue
-                val next = queue.read { current -> if (current == generation) counterDao.prepareBatch(row.bucket()) else null }
-                if (next != null && send(next) == null) break
             }
             if (variants.isNotEmpty() && !erased()) counterDao.deleteAcked(variants)
         }

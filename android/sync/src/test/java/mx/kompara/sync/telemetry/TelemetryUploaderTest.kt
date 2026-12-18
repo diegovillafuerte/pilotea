@@ -339,35 +339,29 @@ class TelemetryUploaderTest {
         assertTrue(counters.rows.isEmpty())
     }
 
-    // TD-V4-23: a 2xx takes off exactly the counts its batch carried. Codex review: counts that were waiting behind a
-    // batch when the flush began go in that same flush once the batch is acknowledged, under a new id, as they did before
-    // batches. Left for the next scheduled upload (12 h later) they could fall past the server's 30-day window, be refused
-    // and be dropped. Counts read during the flush's last upload stay for the next one.
+    // TD-V4-23: a run sends at most one batch per bucket. A successful retry sends the waiting batch only and takes off
+    // exactly its counts; the counts recorded behind it stay on the phone and go in the next flush, under a new id.
     @Test
-    fun `counts waiting behind a batch go in the same flush once it is acknowledged`() = runTest {
-        val counters = FakeCounterDao().apply { put(uberCounter()) } // 10 attempts on 2026-06-10
-        val server = FakeTelemetryServer(today = java.time.LocalDate.parse("2026-06-10"))
+    fun `a successful retry sends the waiting batch only and the counts behind it go in the next flush`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
         val bodies = mutableListOf<String>()
-        var reachable = false
+        var answer = HttpStatusCode.ServiceUnavailable
         val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
-            if (!reachable) throw java.io.IOException("no route to the server")
-            val status = server.answer(bodies.last())
-            counters.record(attempts = 1, successes = 1, failures = 0) // an offer read while the upload is on its way
-            if (status == HttpStatusCode.OK) ok() else respondError(status)
+            if (answer == HttpStatusCode.OK) ok() else respondError(answer)
         }, bodies), { true }, json)
 
-        assertTrue("The batch of 10 never reached the server", uploader.flush().failed)
-        counters.record(attempts = 2, successes = 1, failures = 1) // two more in the same bucket
-        server.today = java.time.LocalDate.parse("2026-07-10") // uploads were off a while: the window's last day
-        reachable = true
-        assertFalse(uploader.flush().failed)
+        assertTrue(uploader.flush().failed)
+        counters.record(attempts = 2, successes = 1, failures = 1) // recorded while the batch waits
+        answer = HttpStatusCode.OK
+        uploader.flush()
+        assertEquals("The retry sends the waiting batch only, unchanged", listOf(bodies[0], bodies[0]), bodies)
+        assertEquals(listOf(uberCounter(attempts = 2, successes = 1, failures = 1)), counters.rows)
 
+        uploader.flush()
         assertEquals(3, bodies.size)
-        assertEquals("The retry carries the first batch unchanged", bodies[0], bodies[1])
-        assertTrue(bodies[2], bodies[2].contains("\"attempts\":3,\"successes\":2,\"failures\":1,"))
-        assertNotEquals(batchId(bodies[1]), batchId(bodies[2]))
-        assertEquals("All 13 added in the one flush that reached the server", 13L, server.attempts)
-        assertEquals("Only the offer read during the last upload stays", listOf(1L, 1L, 0L), counts(counters.rows.single()))
+        assertTrue(bodies[2], bodies[2].contains("\"attempts\":2,\"successes\":1,\"failures\":1,"))
+        assertNotEquals(batchId(bodies[0]), batchId(bodies[2]))
+        assertTrue(counters.rows.isEmpty())
     }
 
     // TD-V4-23: the uploader drops a batch the backend refuses for good (a 4xx: invalid, or its id used for another
@@ -386,8 +380,8 @@ class TelemetryUploaderTest {
     }
 
     // TD-V4-23: the process dies after the upload left and before its answer came. The batch is kept with its id and
-    // counts where the counters live, so the next process sends it again unchanged; offers read since, waiting behind it
-    // when that flush begins, follow in the same flush under a new id (Codex review).
+    // counts where the counters live, so the next process sends it again unchanged, and offers read since wait for the
+    // next batch.
     @Test
     fun `a batch sent just before the process died goes again unchanged`() = runTest {
         val counters = FakeCounterDao().apply { put(uberCounter()) }
@@ -401,11 +395,8 @@ class TelemetryUploaderTest {
         val next = mutableListOf<String>()
         TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, next), { true }, json).flush()
 
-        assertEquals(2, next.size)
-        assertEquals(bodies.single(), next[0])
-        assertTrue(next[1], next[1].contains("\"attempts\":1,\"successes\":1,\"failures\":0,"))
-        assertNotEquals(batchId(next[0]), batchId(next[1]))
-        assertTrue(counters.rows.isEmpty())
+        assertEquals(listOf(bodies.single()), next)
+        assertEquals(listOf(uberCounter(attempts = 1, successes = 1, failures = 0)), counters.rows)
     }
 
     // TD-V4-23: "Borrar datos del teléfono" while an upload waits for its answer. Its batch went with the erase (and,
@@ -515,122 +506,34 @@ class TelemetryUploaderTest {
 
         consent = true; answer = HttpStatusCode.OK
         uploader.flush()
-        assertEquals(bodies[0], bodies[1])
-        assertTrue("What waited behind it follows (Codex review)", bodies[2].contains("\"attempts\":1,\"successes\":1,\"failures\":0,"))
-        assertNotEquals(batchId(bodies[1]), batchId(bodies[2]))
-        assertTrue(counters.rows.isEmpty())
+        assertEquals("The waiting batch only, unchanged", listOf(bodies[0], bodies[0]), bodies)
+        assertEquals(listOf(uberCounter(attempts = 1, successes = 1, failures = 0)), counters.rows)
     }
 
-    // Codex review of TD-V4-23: the follow-up for counts that waited behind a batch checks the switch and the erase again
-    // before it prepares anything: no follow-up is prepared, and the count behind the batch stays on its total (or goes
-    // with the erase). With sending left on, the same run prepares and sends exactly one follow-up.
+    // Codex narrow check: flushes run one at a time, so the erase always knows the one request on its way. A second
+    // flush started while the first one's request is held cannot even prepare; once released, both requests run, one
+    // after the other.
     @Test
-    fun `the follow-up stops before it prepares when sending is turned off or the data erased`() = runTest {
-        for (stop in listOf("off", "erase", "none")) {
-            var consent = true
-            var answer = HttpStatusCode.ServiceUnavailable
-            val queue = TelemetryQueueGeneration()
-            val counters = FakeCounterDao().apply { put(uberCounter()) }
-            val bodies = mutableListOf<String>()
-            val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
-                if (answer == HttpStatusCode.OK) ok() else respondError(answer)
-            }, bodies), { consent }, json, queue)
-            uploader.flush() // the batch waits
-            counters.record(attempts = 1, successes = 1, failures = 0) // and a count behind it
-
-            counters.afterAck = {
-                when (stop) { "off" -> consent = false; "erase" -> queue.erase { counters.rows.clear() } }
-            }
-            answer = HttpStatusCode.OK
-            uploader.flush()
-
-            assertEquals(stop, if (stop == "none") 1 else 0, counters.followUps)
-            assertEquals(stop, if (stop == "none") 3 else 2, bodies.size)
-            assertEquals(stop, if (stop == "off") listOf(uberCounter(attempts = 1, successes = 1, failures = 0)) else emptyList(),
-                counters.rows)
-        }
-    }
-
-    private val didi = "com.didiglobal.driver"
-    private fun host(body: String) = Regex("\"hostPackage\":\"([^\"]+)\"").find(body)!!.groupValues[1]
-
-    // Codex narrow check: the follow-up of bucket A goes right after A's batch is acknowledged, so bucket B failing
-    // later in the run cannot hold back A's waiting counts (which could be on the server's last day).
-    @Test
-    fun `a bucket's follow-up goes right after its batch even if a later bucket fails`() = runTest {
-        val counters = FakeCounterDao().apply { put(uberCounter()); put(uberCounter().copy(hostPackage = didi)) }
-        val bodies = mutableListOf<String>()
-        var uberAnswers = HttpStatusCode.ServiceUnavailable
-        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
-            if (host(bodies.last()) == didi || uberAnswers != HttpStatusCode.OK) respondError(HttpStatusCode.ServiceUnavailable) else ok()
-        }, bodies), { true }, json)
-        uploader.flush() // A's batch fails; B's batch is prepared and waits
-        counters.record(attempts = 2, successes = 1, failures = 1) // a count waiting behind A's batch
-
-        uberAnswers = HttpStatusCode.OK
-        assertTrue(uploader.flush().failed) // B fails again
-
-        val run = bodies.drop(1)
-        assertEquals(listOf("com.ubercab.driver", "com.ubercab.driver", didi), run.map(::host))
-        assertEquals("A's batch unchanged", bodies[0], run[0])
-        assertTrue(run[1], run[1].contains("\"attempts\":2,\"successes\":1,\"failures\":1,"))
-        assertNotEquals(batchId(run[0]), batchId(run[1]))
-        assertEquals("Only B's batch is left", listOf(didi), counters.rows.map { it.hostPackage })
-        assertTrue(counters.rows.single().variant.startsWith(TelemetryCounterEntity.BATCH))
-    }
-
-    // Codex narrow check: A's follow-up prepares A alone. A count read for bucket B while A's batch is on its way stays
-    // on B's total, so B's next upload carries it whole in one request, not a frozen batch plus a second request.
-    @Test
-    fun `a count for another bucket is not frozen by a follow-up and goes whole in one request`() = runTest {
+    fun `a second flush waits for the first one before it prepares anything`() = runTest {
         val counters = FakeCounterDao().apply { put(uberCounter()) }
-        val bodies = mutableListOf<String>()
-        var answer = HttpStatusCode.ServiceUnavailable
-        var readForB = false
-        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
-            if (answer == HttpStatusCode.OK && !readForB) {
-                readForB = true
-                counters.record(attempts = 1, successes = 1, failures = 0, host = didi) // read while A's batch is on its way
-            }
-            if (answer == HttpStatusCode.OK) ok() else respondError(answer)
-        }, bodies), { true }, json)
-        uploader.flush() // A's batch waits
-        counters.record(attempts = 2, successes = 1, failures = 1) // a count behind it
-        answer = HttpStatusCode.OK
-        uploader.flush() // A's batch, then A's follow-up
-
-        assertEquals("B's count stays on its total", listOf(uberCounter(1, 1, 0).copy(hostPackage = didi)), counters.rows)
-        counters.record(attempts = 1, successes = 0, failures = 1, host = didi)
-        val next = bodies.size
-        uploader.flush()
-
-        assertEquals("One request for B", 1, bodies.size - next)
-        assertTrue(bodies.last(), host(bodies.last()) == didi && bodies.last().contains("\"attempts\":2,\"successes\":1,\"failures\":1,"))
-        assertTrue(counters.rows.isEmpty())
-    }
-
-    // Codex narrow check: flushes run one at a time, so the erase always knows the one request on its way.
-    @Test
-    fun `two flushes never have requests on their way at once`() = runTest {
-        val counters = FakeCounterDao().apply { put(uberCounter()) }
-        val inFlight = java.util.concurrent.atomic.AtomicInteger()
-        val most = java.util.concurrent.atomic.AtomicInteger()
-        val first = CompletableDeferred<Unit>()
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val held = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
-            most.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
-            try { first.complete(Unit); release.await(); respondError(HttpStatusCode.ServiceUnavailable) }
-            finally { inFlight.decrementAndGet() }
+            events += "start"; held.complete(Unit); release.await(); events += "end"
+            respondError(HttpStatusCode.ServiceUnavailable)
         }, mutableListOf()), { true }, json)
 
         val one = launch { uploader.flush() }
-        first.await()
-        val two = launch { uploader.flush() }
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { kotlinx.coroutines.delay(300) }
+        held.await()
+        val two = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { uploader.flush() }
+        assertEquals("The second flush has not prepared", 1, counters.prepares)
+        assertEquals(listOf("start"), events.toList())
+
         release.complete(Unit)
         one.join(); two.join()
-
-        assertEquals(1, most.get())
+        assertEquals(2, counters.prepares)
+        assertEquals(listOf("start", "end", "start", "end"), events.toList())
     }
 
     @Test
@@ -691,23 +594,16 @@ private class FakeCounterDao : TelemetryCounterDao {
     val rows = mutableListOf<TelemetryCounterEntity>()
     fun put(row: TelemetryCounterEntity) { rows += row }
 
-    /** Runs after each acknowledgement is applied: the moment between a batch's 2xx and the run's next step. */
-    var afterAck: (suspend () -> Unit)? = null
-    override suspend fun deleteAcked(rows: List<TelemetryCounterEntity>) {
-        super.deleteAcked(rows)
-        if (rows.any { it.variant.startsWith(TelemetryCounterEntity.BATCH) }) afterAck?.invoke()
-    }
-
-    /** How many follow-ups were prepared (one bucket each). */
-    var followUps = 0
-    override suspend fun prepareBatch(bucket: TelemetryCounterEntity): TelemetryCounterEntity? {
-        followUps++
-        return super.prepareBatch(bucket)
+    /** How many times a flush prepared its batches. */
+    var prepares = 0
+    override suspend fun prepareBatches(): List<TelemetryCounterEntity> {
+        prepares++
+        return super.prepareBatches()
     }
 
     /** An offer read by the collector: its write path, on the uploader tests' Uber bucket. */
-    suspend fun record(attempts: Long, successes: Long, failures: Long, host: String = "com.ubercab.driver") =
-        increment(host, 500L, 7, TelemetryCounterEntity.TOTAL, "2026-06-10", attempts, successes, failures)
+    suspend fun record(attempts: Long, successes: Long, failures: Long) = increment("com.ubercab.driver", 500L, 7,
+        TelemetryCounterEntity.TOTAL, "2026-06-10", attempts, successes, failures)
 
     override suspend fun insertIgnore(row: TelemetryCounterEntity) {
         if (rows.none { it.sameKey(row.hostPackage, row.hostVersionCode, row.specVersion, row.variant, row.dayUtc) }) rows += row
