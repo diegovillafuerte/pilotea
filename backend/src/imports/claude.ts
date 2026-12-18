@@ -9,7 +9,7 @@
  *
  * Model note: the model id is the production-proven value from the web app,
  * overridable via CLAUDE_VISION_MODEL. The bare `new Anthropic()` constructor
- * (SDK 0.39, pinned) reads ANTHROPIC_API_KEY from the environment.
+ * (SDK 1.x, API version 2026-10-21) reads ANTHROPIC_API_KEY from the environment.
  */
 
 import Anthropic from "@anthropic-ai/sdk";
