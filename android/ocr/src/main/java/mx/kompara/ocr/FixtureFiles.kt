@@ -6,7 +6,8 @@ import java.io.File
  * TEMP DIAG (debug builds only): the debug recorder's newest frame files, oldest first, for the whole process, so both
  * lanes' pipelines keep the cap with one delete per recorded frame (TD-V4-34). Only [prune] lists the directory: each
  * lane calls it when it starts, outside the capture lock. A frame recorded while that listing runs can escape the count
- * until the next lane start.
+ * until the next lane start. A file whose deletion fails is still on disk: it stays counted, is tried again with the next
+ * frame, and a newer one goes in its place meanwhile (Codex final review, Part 1 leftover 11).
  */
 internal object FixtureFiles {
     private var directory: File? = null
@@ -17,11 +18,11 @@ internal object FixtureFiles {
         val listed = dir.list { _, name -> name.startsWith("ocr_") }.orEmpty()
             .map { it to (it.removePrefix("ocr_").substringBefore('.').toLongOrNull() ?: 0L) }
             .sortedBy { it.second }.map { File(dir, it.first) }
-        listed.dropLast(keep).forEach { runCatching { it.delete() } }
+        val stuck = listed.dropLast(keep).filterNot(::delete)
         synchronized(this) {
             directory = dir
             kept.clear()
-            kept.addAll(listed.takeLast(keep))
+            kept.addAll(stuck + listed.takeLast(keep))
         }
     }
 
@@ -32,7 +33,11 @@ internal object FixtureFiles {
         synchronized(this) {
             kept.remove(file)
             kept.add(file)
-            while (kept.size > keep) kept.first().let { oldest -> kept.remove(oldest); runCatching { oldest.delete() } }
+            val oldestFirst = kept.iterator()
+            while (kept.size > keep && oldestFirst.hasNext()) if (delete(oldestFirst.next())) oldestFirst.remove()
         }
     }
+
+    /** Gone from disk, by this call or before it. */
+    private fun delete(file: File) = runCatching { file.delete() || !file.exists() }.getOrDefault(false)
 }

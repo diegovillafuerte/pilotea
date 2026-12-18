@@ -115,6 +115,26 @@ class OfferFixtureRecorderTest {
         assertTrue(names.containsAll(listOf("ocr_102.json", "ocr_1000000.json")))
     }
 
+    // Codex final review, Part 1 leftover 11: a file the cap could not delete was forgotten though it stayed on disk, so
+    // the directory kept one file over the cap from then on. It now stays counted and is tried again with the next frame,
+    // and the next oldest goes in its place. (A directory with a file in it is a name delete() refuses.)
+    @Test fun `a file the cap cannot delete stays counted and goes once it can`() {
+        val dir = Files.createTempDirectory("fixtures").toFile()
+        fun names() = dir.list().orEmpty().toSet()
+        fun record(n: Int) = java.io.File(dir, "ocr_$n.json").also { it.writeText("{}"); FixtureFiles.recorded(it, keep = 3) }
+        val busy = java.io.File(java.io.File(dir, "ocr_1.json").apply { mkdirs() }, "busy").apply { writeText("x") }
+        (2..4).forEach { java.io.File(dir, "ocr_$it.json").writeText("{}") }
+        FixtureFiles.prune(dir, keep = 3)
+        assertEquals("Its deletion failed when the lane started", setOf("ocr_1.json", "ocr_2.json", "ocr_3.json", "ocr_4.json"), names())
+        record(5)
+        assertEquals("Still counted: two newer ones go in its place", setOf("ocr_1.json", "ocr_4.json", "ocr_5.json"), names())
+        record(6)
+        assertEquals(setOf("ocr_1.json", "ocr_5.json", "ocr_6.json"), names())
+        busy.delete()
+        record(7)
+        assertEquals("Tried again, and gone", setOf("ocr_6.json", "ocr_7.json", "ocr_5.json"), names())
+    }
+
     @Test fun `nothing is written when the debug flag is off`() {
         val dir = run(false, listOf(fixture(), fixture()))
         assertTrue(java.io.File(dir, "ocr-fixtures").listFiles().isNullOrEmpty())
