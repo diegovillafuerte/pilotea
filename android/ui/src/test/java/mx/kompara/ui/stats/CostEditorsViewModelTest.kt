@@ -208,6 +208,7 @@ class CostEditorsViewModelTest {
         val zone = ZoneId.of("America/Mexico_City")
         val off = mx.kompara.data.service.ReaderReadinessReducer.reduce(mx.kompara.data.service.ReaderMemory(), mx.kompara.data.service.ReaderSignals(permission = false), 0, zone)
         assertEquals("Apagado · falta el permiso", settingsReaderText(off))
+        assertEquals("F8", "Apagado · falta aceptar lo que hace Kompara", settingsReaderText(off.copy(disclosureAccepted = false)))
         assertEquals("Preparado · permiso listo", settingsReaderText(off.copy(phase = mx.kompara.data.service.ReaderPhase.PREPARED, permission = true)))
     }
 }

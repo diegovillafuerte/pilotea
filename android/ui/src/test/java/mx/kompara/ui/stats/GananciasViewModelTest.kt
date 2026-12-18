@@ -162,7 +162,8 @@ class GananciasViewModelTest {
             try {
                 val off = vm.await { it.mode != HoyMode.LOADING }
                 assertEquals(HoyMode.OFF, off.mode)
-                assertEquals(GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, false), off.status)
+                // F8: what is missing is the driver's yes, not Android's permission.
+                assertEquals(GananciasStatus("Semáforo apagado", "falta aceptar lo que hace Kompara", StatusGlyph.OFF, false), off.status)
                 assertEquals(ReaderOff("Activa el semáforo", "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo",
                     OffAction.RECOVERY, secondary = false), off.off)
                 assertTrue("C-09: what the driver kept stays one tap away", off.earnings)

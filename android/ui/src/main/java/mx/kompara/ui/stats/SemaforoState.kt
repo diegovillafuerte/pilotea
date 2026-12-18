@@ -102,3 +102,6 @@ const val STOPPED_LINE = "Enciéndelo cuando quieras; mientras tanto no leemos t
  * (OcrConsentActivity) and says so where the driver is sent to the screen-sharing prompt.
  */
 const val CAPTURE_WHOLE_SCREEN = "Elige compartir toda la pantalla, no una sola app."
+
+/** F8: after "No acepto" the semáforo is off for want of the driver's yes, not of Android's permission. */
+const val DISCLOSURE_MISSING = "falta aceptar lo que hace Kompara"

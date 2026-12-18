@@ -36,7 +36,8 @@ fun costDate(date: LocalDate, today: LocalDate = date) = date.format(spanishDate
 /** [captureMissing]: S7, the screen sharing this phone reads with is missing; Ganancias says "falta otro permiso" too. */
 fun settingsReaderText(reader: ReaderReadiness, captureMissing: Boolean = false): String =
     if (captureMissing && reader.phase != ReaderPhase.OFF) "Apagado · falta otro permiso" else when (reader.phase) {
-    ReaderPhase.OFF -> if (reader.permission == false) "Apagado · falta el permiso" else "Apagado · sin lectura"
+    ReaderPhase.OFF -> if (reader.disclosureAccepted == false) "Apagado · $DISCLOSURE_MISSING"
+        else if (reader.permission == false) "Apagado · falta el permiso" else "Apagado · sin lectura"
     // TD-V4-17: before a read can raise ATTENTION, a restricted battery is said here too, as on Ganancias.
     ReaderPhase.PREPARED -> if (reader.permission != true) "Comprobando el permiso"
         else if (reader.batteryRestricted) "Preparado · batería con restricciones" else "Preparado · permiso listo"
