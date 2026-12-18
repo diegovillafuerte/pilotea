@@ -58,10 +58,11 @@ class SettingsReadFailureTest {
     }
 
     /**
-     * After a good read, a later reader is served from memory, not the file, but only while no write has failed (next
-     * test). So a screen behind the root can still meet a failed read, after a failed write (TD-V4-98).
+     * After a good read, a later reader is served from memory, not the file, but only until a write fails while writing
+     * its temporary file (next test). So a screen behind the root can still meet a failed read after such a write
+     * (TD-V4-98).
      */
-    @Test fun `after a good read, later readers are served from memory until a write fails`() = runBlocking {
+    @Test fun `after a good read, later readers are served from memory until writing a temporary file fails`() = runBlocking {
         val file = File(folder.root, "kompara_settings.preferences_pb")
         val repository = repository(file)
         repository.setOnboardingCompleted(true)
@@ -71,10 +72,12 @@ class SettingsReadFailureTest {
     }
 
     /**
-     * Codex, from DataStore 1.2.1: a write bumps the store's version before writing and updates the cache only once it
-     * succeeds, so a failed write (a full phone; here a folder that takes no new file) sends the next read to the file.
+     * Codex, from DataStore 1.2.1: a write bumps the store's version, then writes a temporary file. A failure while
+     * writing that file (a full phone; here a folder that takes no new file) leaves the cache invalid, so the next read
+     * goes to the file. This covers only that step: the new value reaches the cache before the temporary file replaces
+     * the real one, and a failure of that replacement is not pinned here (TD-V4-98).
      */
-    @Test fun `after a good read and a failed write, the next read goes to the file`() = runBlocking {
+    @Test fun `after a good read and a failure writing the temporary file, the next read goes to the file`() = runBlocking {
         val dir = folder.newFolder("datastore")
         val file = File(dir, "kompara_settings.preferences_pb")
         val repository = repository(file)

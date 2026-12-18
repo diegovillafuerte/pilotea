@@ -357,17 +357,26 @@ class GananciasViewModelTest {
         } finally { firstScope.coroutineContext[Job]!!.cancelAndJoin(); file.delete() }
     }
 
-    /** The system dialog's answer is saved so it is not asked again; a save that fails (a full phone) leaves it to ask again. */
-    @Test fun `a notification answer that cannot be saved is asked again later`() = kotlinx.coroutines.test.runTest {
+    /**
+     * The system dialog's answer is saved so "Activar avisos" is not offered again. A save that fails (a full phone)
+     * leaves it offered: a fresh Ganancias offers it again, until an answer is saved.
+     */
+    @Test fun `a notification answer that cannot be saved offers Activar avisos again`() = kotlinx.coroutines.test.runTest {
         Dispatchers.setMain(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler))
         Harness().use { h ->
-            val vm = h.vm()
+            h.prefs.setOnboardingCompleted(true)
+            h.reader.observeEnvironment(true, false); h.reader.bound()
+            val first = h.vm()
+            assertTrue("offered before the answer", first.askNotifications.first { it })
             h.memory.full = true
-            vm.notificationsAnswered()
+            first.notificationsAnswered()
             assertFalse(h.prefs.notificationsAsked.first())
+            assertTrue("offered again on a fresh Ganancias", h.vm().askNotifications.first { it })
             h.memory.full = false
-            vm.notificationsAnswered()
+            first.notificationsAnswered()
             assertTrue(h.prefs.notificationsAsked.first())
+            assertFalse(mx.kompara.ui.notifications.NotificationAsk.eligible(h.prefs.settings.first().onboardingCompleted,
+                h.prefs.notificationsAsked.first(), h.reader.state.value))
         }
     }
 }
