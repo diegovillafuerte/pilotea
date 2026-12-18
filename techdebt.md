@@ -1351,6 +1351,8 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** Codex re-review of TD-V4-91. `PaywallConfigRepository.refresh()` runs one at a time and caches nothing when a fetch fails, so the time it would run its TTL from is not written. A refresh waiting behind a failed one (start-up and the first foreground) finds no fresh cache and fetches at once, and every later foreground tries again until one succeeds (`PaywallConfigRepositoryTest`, "when the fetch under way fails, the refresh waiting behind it makes its own"). With the server down, a phone moving in and out of the foreground sends one request per resume.
 - **Why deferred:** a request per resume only while the config cannot be fetched; the switch-off and the paywall default stay correct either way.
 - **When to fix:** if it shows in the server's load: record the time of a failed fetch and back off (for example, no retry within some minutes of a failure) without treating the failure as a cached answer.
+- **Also (Codex's narrow check, 2026-12-18):** while a proxy keeps answering 404 to the question and the config says Ask is on or cannot be fetched, every question makes one config request before the driver sees "unavailable"; a short cooldown after an inconclusive confirmation, checked under the same lock, would bound it. And `PaywallConfigRepositoryTest` ~247-256 uses one clock value for the successful refresh, the confirmation and the failed confirmation, so a regression that extended the TTL on a failed fetch could pass: advance the clock between requests and assert expiry from the last success.
+
 
 ## TD-V4-104: text typed while an answer is pending is lost when a confirmed switch-off closes the input
 
