@@ -89,7 +89,10 @@ drizzle's migrator applies only the journal entries dated (`when` in
 `drizzle.__drizzle_migrations`. A new migration must therefore be dated after
 every earlier one; `src/db/migrations.test.ts` fails otherwise, and it also
 stops a database after every entry and checks that migrating it to the end
-gives the full schema. Never edit an applied migration or its date.
+gives the full schema. Never edit an applied migration or its date. Apply
+migrations only with `pnpm db:migrate`: 0011 to 0013 create their objects
+without checking for them first, so running their SQL by hand on a database
+that already has them fails.
 
 ### 0007 and 0008 (dated before 0006)
 
@@ -158,6 +161,15 @@ until both are done.
    ```
 
    This changes no spec; every app takes the next bundle it fetches.
+6. Once the old instance has stopped, count this hour's sign-in codes again:
+   0015 counted them while the old instance could still send.
+
+   ```sql
+   insert into otp_send_counts (hour, sends)
+   select date_trunc('hour', now()), count(*)::int from otp_codes
+   where created_at >= date_trunc('hour', now()) having count(*) > 0
+   on conflict (hour) do update set sends = greatest(otp_send_counts.sends, excluded.sends);
+   ```
 
 Once apps have fetched a bundle from the new build, roll forward, never back
 to a build from before 0013: such a build serves `max(spec_version)`, which
