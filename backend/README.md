@@ -123,23 +123,34 @@ if a row was removed or its version lowered. 0013 starts
 locks `parser_configs` against writes until the deploy's migrations commit, so
 no change slips in between reading that value and installing the trigger.
 
-1. Before the deploy, write down the version apps hold now: the
+Steps 1 and 2 are preconditions: do not merge to the auto-deploying branch
+until both are done.
+
+1. Confirm the start-up settings in Render. `kompara-backend` needs all four
+   `TWILIO_*` values (the approved WhatsApp sender, with or without its
+   `whatsapp:` prefix, never the sandbox's `+14155238886`; an approved `HX…`
+   template SID) and all four `R2_*` values (see Setup). Render's build runs
+   `pnpm db:migrate` before `pnpm start` checks them, so a missing value leaves
+   the database migrated and the new instance down (the previous one keeps
+   serving).
+2. Write down the version apps hold now, the floor step 4 checks against: the
    `bundleVersion` inside the `payload` of `GET /v1/parser-configs/bundle`,
    and `select max(spec_version) from parser_configs;`. Add any higher
    `spec_version` you know was served and later removed (your notes, the
-   seed history).
-2. Make no change to `parser_configs` until the new instance serves traffic:
+   seed history). Without this number, step 4 cannot tell whether apps will
+   accept the new bundles.
+3. Make no change to `parser_configs` until the new instance serves traffic:
    the old instance serves `max(spec_version)` and must not reach the new
    start.
-3. After the deploy:
+4. After the deploy:
 
    ```sql
    select revision from parser_bundle_revision;
    ```
 
-   It must be above every number from step 1, and `GET
+   It must be above every number from step 2, and `GET
    /v1/parser-configs/bundle` must carry it as `bundleVersion`.
-4. If it is not, raise it by hand to a value above them (and below
+5. If it is not, raise it by hand to a value above them (and below
    2,147,483,647, the app's limit):
 
    ```sql
@@ -147,6 +158,12 @@ no change slips in between reading that value and installing the trigger.
    ```
 
    This changes no spec; every app takes the next bundle it fetches.
+
+Once apps have fetched a bundle from the new build, roll forward, never back
+to a build from before 0013: such a build serves `max(spec_version)`, which
+every app holding the new revision refuses, so no parser change or kill switch
+reaches them (they keep their last bundle) until a build with 0013 serves
+again.
 
 ## API (v1)
 
