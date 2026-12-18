@@ -46,6 +46,27 @@ internal data class TripReading(val min: Int?, val km: String?) {
 }
 
 /**
+ * F2 (Android 16 emulator, 2026-12-17): the offer a reader held when it was stopped, still on screen and clean (no
+ * replacement, vote or contradiction pending), handed to the next reader's pipeline. Switching the reader off and on
+ * with one card up built a new pipeline, whose first frame minted a new session: the card had two rows in Hoy. The next
+ * pipeline's first complete frame continues this session only if it reads the same host, the same trip leg and the
+ * same shown fare within [RESUME_MS] of the last parse, with nothing observed in between (no card-free frame, no other
+ * host). The money of such a frame is the held card's, so whether it is that very card or the same trip offered again,
+ * one row is right; the new pipeline's lifecycle still starts knowing nothing, so it books nothing it would not have
+ * booked on a new row. A different reading, a later frame or any boundary mints a new session as before (A-09).
+ */
+data class SessionHandoff(val host: String, val sessionId: String, val startedAt: Long, val tripKey: String,
+    val fare: Double, val lastParsedAtMs: Long) {
+    internal fun continuedBy(card: OfferCard, trip: String?, nowMs: Long) = card.platform == host && trip == tripKey &&
+        card.fare == fare && nowMs - lastParsedAtMs in 0..RESUME_MS
+
+    companion object {
+        /** Switching the accessibility service off and on by hand took 23 s on the emulator. */
+        const val RESUME_MS = 30_000L
+    }
+}
+
+/**
  * Durable, presence-based session. Numbers and OCR geometry are observations, never IDs.
  * A new offer is a different TRIP leg (main's device-validated key; pickup is corroboration only,
  * it may change live) read identically on two consecutive complete, well-formed frames. The trip
@@ -140,8 +161,20 @@ internal class OcrOfferSessionTracker {
      * it before the driver accepts, links no offer.
      */
     private var acceptanceVetoLatched = false
+    /** F2: the stopped reader's offer, which this tracker's first complete frame may continue; dropped at any boundary. */
+    var resume: SessionHandoff? = null
 
     fun isPresent() = presence.isPresent()
+
+    /** F2: the held offer for the next reader, with the fare it shows, if nothing about its identity is in doubt. */
+    fun held(shownFare: Double?): SessionHandoff? {
+        val card = baseline ?: return null
+        val session = id ?: return null
+        val trip = OcrOfferIdentity.from(card)?.tripKey ?: return null
+        if (shownFare == null || !presence.isPresent() || replacementPending || pendingTrip != null || pendingVote != null ||
+            contradictionLatched || acceptanceVetoLatched || tripDisagreement != null) return null
+        return SessionHandoff(card.platform, session, startedAt, trip, shownFare, presence.lastParsedAtMs)
+    }
     fun obscuredBy(mask: HostRect?): Boolean {
         if (mask == null) return false
         val known = baseline ?: return false
@@ -154,6 +187,7 @@ internal class OcrOfferSessionTracker {
      * spanning 1.8 s, the 15 s no-parse ceiling or positive absence retire the session.
      */
     fun miss(cardLike: Boolean, nowMs: Long, observedGone: Boolean = false): Boolean {
+        if (!cardLike || observedGone) resume = null // the card was seen gone: a later one is not the held one
         votes = emptyMap()
         pendingTrip = null
         pendingVote = null
@@ -201,7 +235,8 @@ internal class OcrOfferSessionTracker {
                 else -> null
             }
             if (rejection != null) return Decision(null, Confidence.UNCERTAIN, rejection = rejection)
-            start(card, atMs, nowMs)
+            start(card, atMs, nowMs, resume?.takeIf { it.continuedBy(card, trip, nowMs) })
+            resume = null
             return Decision(stamped(card), Confidence.CONFIDENT)
         }
         // Platform transitions are OS/capture boundaries, handled before parsing in the pipeline.
@@ -403,9 +438,9 @@ internal class OcrOfferSessionTracker {
     private fun OfferCard.withoutPayment() = copy(fare = null, raw = raw - "fare", paymentBasis = "UNCONFIRMED")
 
     private fun stamped(card: OfferCard) = card.copy(sessionId = id, sessionStartedAt = startedAt)
-    private fun start(card: OfferCard, atMs: Long, nowMs: Long) {
-        id = UUID.randomUUID().toString()
-        startedAt = atMs
+    private fun start(card: OfferCard, atMs: Long, nowMs: Long, continued: SessionHandoff? = null) {
+        id = continued?.sessionId ?: UUID.randomUUID().toString()
+        startedAt = continued?.startedAt ?: atMs
         baseline = card
         previous = card
         presence.onParsed(nowMs)

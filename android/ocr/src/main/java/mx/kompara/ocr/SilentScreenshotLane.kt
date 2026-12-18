@@ -55,6 +55,8 @@ class SilentScreenshotLane(
     // Both fields, all ownership changes, and all pipeline publications use the same monitor.
     private var loop: Job? = null
     private var activeSession: CaptureSession? = null
+    /** F2: the offer the last stopped pipeline held, for the next one; never after a stand-down. */
+    private var handoff: SessionHandoff? = null
 
     override fun start(scope: CoroutineScope, service: AccessibilityService): Boolean = ownership.serialized {
         // Every bind resets readiness, including devices where this lane can never start.
@@ -78,9 +80,11 @@ class SilentScreenshotLane(
             Log.e(TAG, "silent lane unavailable: screenshot capability missing capabilities=$capabilities")
             return@serialized false
         }
-        val pipeline = OfferFramePipeline(readiness)
+        val pipeline = OfferFramePipeline(readiness, resume = handoff)
+        handoff = null
         val session = ownership.start(CaptureLane.SILENT) {
             try {
+                handoff = pipeline.heldOffer()
                 pipeline.onCaptureEnd(System.currentTimeMillis())
             } catch (error: Throwable) {
                 Log.e(TAG, "capture cleanup failed (${error.javaClass.simpleName})")
@@ -119,6 +123,7 @@ class SilentScreenshotLane(
         if (ownership.stop(session, failed = true)) {
             Log.e(TAG, "silent screenshot lane disabled: $reason; MediaProjection fallback")
         }
+        handoff = null // the projection reads next: what it sees is not this pipeline's to continue
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
