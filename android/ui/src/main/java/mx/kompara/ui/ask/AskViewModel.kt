@@ -1,0 +1,158 @@
+package mx.kompara.ui.ask
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import mx.kompara.data.accounting.PeriodWindow
+import mx.kompara.data.settings.SettingsRepository
+import mx.kompara.metrics.PeriodMoneyRepository
+import mx.kompara.metrics.imss.ImssMonthRepository
+import mx.kompara.sync.ask.AskClient
+import mx.kompara.sync.ask.AskFact
+import mx.kompara.sync.ask.AskKind
+import mx.kompara.sync.ask.AskOutcome
+import mx.kompara.ui.stats.AppClock
+import mx.kompara.ui.stats.monday
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import javax.inject.Inject
+
+/** What the driver sees under a question. */
+enum class AskReplyKind { ANSWER, MISSING_DATA, OUT_OF_SCOPE, NO_HISTORY, NO_CONNECTION, DAILY_LIMIT, UNAVAILABLE, FAILED }
+
+data class AskReply(val kind: AskReplyKind, val text: String)
+
+/** One question of this visit and its reply; [reply] is null while waiting. Held in memory only, never stored. */
+data class AskExchange(val question: String, val spoken: Boolean, val reply: AskReply? = null)
+
+/** [consent] is null until the setting is read. */
+data class AskUiState(val consent: Boolean? = null, val exchanges: List<AskExchange> = emptyList()) {
+    val waiting: Boolean get() = exchanges.lastOrNull()?.reply == null && exchanges.isNotEmpty()
+}
+
+/** Every line Pregúntale a Kompara writes itself. */
+object AskLines {
+    const val TITLE = "Pregúntale a Kompara"
+    val EXAMPLES = listOf("¿Cómo me fue hoy?", "¿A qué hora es mejor salir mañana?", "¿Me deja más Uber o DiDi?")
+    const val WAITING = "Revisando tus números…"
+    /** No trip has ever been read: said on the phone, without asking the server, and nothing is invented. */
+    const val NO_HISTORY = "Todavía no tengo viajes tuyos. Cuando el semáforo lea tus primeras ofertas, te podré contestar."
+    const val NO_CONNECTION = "No hay conexión. Revisa tu internet y vuelve a preguntar."
+    const val DAILY_LIMIT = "Llegaste al límite de hoy. Mañana puedes preguntar otra vez."
+    const val UNAVAILABLE = "Por ahora no puedo contestar. Intenta más tarde."
+    /** A reply that failed the phone's check, or one that could not be read: nothing of it is shown. */
+    const val FAILED = "No pude contestar eso. Prueba a preguntarlo de otra forma."
+}
+
+/** The facts of one question, read when it is asked. */
+fun interface AskFactSource {
+    suspend fun sheet(): AskFactSheet
+}
+
+/** The repositories the screens read, at one "now": today and yesterday, this week and last, Comparar's 28 days, IMSS's month. */
+class RepositoryAskFacts @Inject constructor(
+    private val money: PeriodMoneyRepository,
+    private val imss: ImssMonthRepository,
+    private val settings: SettingsRepository,
+    private val clock: AppClock,
+    private val zone: ZoneId,
+) : AskFactSource {
+    override suspend fun sheet(): AskFactSheet {
+        val now = Instant.ofEpochMilli(clock.nowMs())
+        val today = money.observeToday(now, zone).first()
+        if (!today.hasHistory) return AskFactSheet.NO_HISTORY
+        val monday = now.atZone(zone).toLocalDate().monday()
+        return AskFacts.of(AskSources(today,
+            money.weekSnapshot(PeriodWindow(monday, monday.plusDays(6), now, zone)),
+            money.weekSnapshot(PeriodWindow(monday.minusWeeks(1), monday.minusDays(1), now, zone)),
+            money.observeSlices(now, zone).first(),
+            imss.snapshot(YearMonth.from(now.atZone(zone)), now, zone),
+            settings.settings.first()))
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class AskUiModule {
+    @Binds abstract fun bindFacts(source: RepositoryAskFacts): AskFactSource
+    @Binds abstract fun bindSpeaker(speaker: TtsSpeaker): AskSpeaker
+}
+
+/**
+ * Pregúntale a Kompara (S-025). No question leaves the phone before the driver's "Acepto", read from storage when asked;
+ * with no trip ever read the phone answers itself. A spoken question's reply is read aloud while the screen is shown; a
+ * typed one is not. This visit's questions and replies live here only: nothing is stored, logged or counted.
+ */
+@HiltViewModel
+class AskViewModel @Inject constructor(
+    private val settings: SettingsRepository,
+    private val facts: AskFactSource,
+    private val client: AskClient,
+    private val speaker: AskSpeaker,
+) : ViewModel() {
+    private val exchanges = MutableStateFlow<List<AskExchange>>(emptyList())
+    val state: StateFlow<AskUiState> = combine(settings.settings.map { it.askConsentAccepted }.distinctUntilChanged(), exchanges, ::AskUiState)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AskUiState())
+    private var busy = false
+    private var shown = true
+
+    fun accept() { viewModelScope.launch { settings.setAskConsent(true) } }
+
+    fun ask(text: String, spoken: Boolean) {
+        val question = text.trim().take(AskFact.MAX_QUESTION)
+        if (question.isEmpty() || busy) return
+        busy = true
+        speaker.stop()
+        viewModelScope.launch {
+            try {
+                if (!settings.settings.first().askConsentAccepted) return@launch
+                val index = exchanges.value.size
+                exchanges.update { it + AskExchange(question, spoken) }
+                val reply = reply(question)
+                exchanges.update { list -> list.mapIndexed { i, exchange -> if (i == index) exchange.copy(reply = reply) else exchange } }
+                if (spoken && shown) speaker.speak(reply.text)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun reply(question: String): AskReply {
+        val sheet = try { facts.sheet() } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            return AskReply(AskReplyKind.FAILED, AskLines.FAILED)
+        }
+        if (!sheet.hasHistory) return AskReply(AskReplyKind.NO_HISTORY, AskLines.NO_HISTORY)
+        return when (val outcome = client.ask(question, sheet.facts, sheet.missing)) {
+            is AskOutcome.Answered -> AskReply(when (outcome.kind) {
+                AskKind.ANSWER -> AskReplyKind.ANSWER
+                AskKind.MISSING_DATA -> AskReplyKind.MISSING_DATA
+                AskKind.OUT_OF_SCOPE -> AskReplyKind.OUT_OF_SCOPE
+            }, outcome.text)
+            AskOutcome.Rejected -> AskReply(AskReplyKind.FAILED, AskLines.FAILED)
+            AskOutcome.DailyLimit -> AskReply(AskReplyKind.DAILY_LIMIT, AskLines.DAILY_LIMIT)
+            AskOutcome.Unavailable -> AskReply(AskReplyKind.UNAVAILABLE, AskLines.UNAVAILABLE)
+            AskOutcome.NoConnection -> AskReply(AskReplyKind.NO_CONNECTION, AskLines.NO_CONNECTION)
+        }
+    }
+
+    /** The screen is on (or off) the display: speech stops when the driver leaves it. */
+    fun shown(visible: Boolean) { shown = visible; if (!visible) speaker.stop() }
+
+    fun stopSpeaking() = speaker.stop()
+
+    override fun onCleared() { speaker.shutdown() }
+}
+
+/** The shell's entry icon: shown only while `GET /v1/config/app` said `askEnabled` (off until it has been read). */
+@HiltViewModel
+class AskEntryViewModel @Inject constructor(config: mx.kompara.sync.config.PaywallConfigRepository) : ViewModel() {
+    val enabled: StateFlow<Boolean> = config.askEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+}

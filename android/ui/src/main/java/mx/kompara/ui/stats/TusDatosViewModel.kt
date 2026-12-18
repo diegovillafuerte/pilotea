@@ -54,6 +54,8 @@ data class TusDatosState(
     val signedIn: Boolean = false, val playSubscription: Boolean = false,
     val busy: Boolean = false, val result: String? = null, val error: String? = null,
     val contributionAvailable: Boolean = false,
+    /** S-025: the driver accepted Pregúntale a Kompara; the row that withdraws it shows only then. */
+    val ask: Boolean = false,
 )
 
 fun deletionBody(playSubscription: Boolean): String =
@@ -63,7 +65,7 @@ fun deletionBody(playSubscription: Boolean): String =
 @HiltViewModel
 class TusDatosViewModel @Inject constructor(
     private val auth: AuthRepository,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
     private val uploads: UploadPrivacy,
     private val eraser: LocalHistoryEraser,
     billing: EntitlementRepository,
@@ -77,7 +79,7 @@ class TusDatosViewModel @Inject constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val state = refresh.flatMapLatest { combine(settings.settings, auth.sessionState, billing.hasPlaySubscription, action) { prefs, session, play, operation ->
         TusDatosState(true, prefs.telemetryEnabled, prefs.shareAggregates, session is SessionState.Authenticated,
-            play, operation.first, operation.third, operation.second, uploads.contributionAvailable)
+            play, operation.first, operation.third, operation.second, uploads.contributionAvailable, prefs.askConsentAccepted)
     } .catch { e ->
         if (e is CancellationException) throw e
         emit(TusDatosState(error = "No pudimos cargar tus datos. Inténtalo otra vez."))
@@ -96,6 +98,8 @@ class TusDatosViewModel @Inject constructor(
     fun telemetry(value: Boolean) = run("No pudimos guardar el ajuste. Inténtalo otra vez.") { uploads.telemetry(value) }
     /** J5's second switch, "Sumar mis promedios a mi ciudad": not built until founder decision 1 (plan §8). */
     fun contribution(value: Boolean) = run("No pudimos guardar el ajuste. Inténtalo otra vez.") { uploads.contribution(value) }
+    /** S-025: withdraws Pregúntale a Kompara's consent; the next question asks for it again. */
+    fun withdrawAsk() = run("No pudimos guardar el ajuste. Inténtalo otra vez.") { settings.setAskConsent(false) }
     fun deleteAccount() = run("No pudimos eliminarla. Inténtalo otra vez.") {
         check(auth.sessionState.first() is SessionState.Authenticated)
         auth.deleteAccount()
