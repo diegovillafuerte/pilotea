@@ -29,10 +29,15 @@ class FixedExpenseViewModelTest {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
         val car = CarCostRepository(db.carCostDao())
         var failSave = false
+        var failRead = false
         val expenses = FixedExpenseRepository(object : mx.kompara.data.db.dao.FixedExpenseDao by db.fixedExpenseDao() {
             override suspend fun insert(version: mx.kompara.data.db.entity.FixedExpenseVersionEntity): Long {
                 if (failSave) throw java.io.IOException("disk full")
                 return db.fixedExpenseDao().insert(version)
+            }
+            override suspend fun versions(): List<mx.kompara.data.db.entity.FixedExpenseVersionEntity> {
+                if (failRead) throw java.io.IOException("read failed")
+                return db.fixedExpenseDao().versions()
             }
         })
         val zone: ZoneId = ZoneId.of("America/Mexico_City")
@@ -163,13 +168,17 @@ class FixedExpenseViewModelTest {
         }
     }
 
-    /** TD-V4-79: an open sheet follows the day: its notice, Quitar and the removal dialog's date, never the draft. */
+    /**
+     * TD-V4-79: an open sheet follows the day: its notice, Quitar and the removal dialog's date, never the draft. The rent
+     * was removed from tomorrow (a dated row), so at midnight Quitar goes; the car amount set from tomorrow brings the notice.
+     */
     @Test fun `an open sheet follows the day across midnight and keeps its draft`() = runBlocking {
         Harness().use { h ->
             h.now = h.today.atTime(23, 59, 59).atZone(h.zone).toInstant()
             val first = h.today
             h.car.save(BigDecimal(1500), first.plusDays(1), 0)
             h.expenses.save(ExpenseVersion(0, ExpenseCategory.RENT, first, BigDecimal(700), PaymentFrequency.WEEK, 0))
+            h.expenses.remove(ExpenseCategory.RENT, first.plusDays(1), 1)
             val vm = h.vm(); vm.open(ExpenseCategory.RENT)
             val before = vm.opened()
             assertNull(before.earlier); assertTrue(before.canRemove); assertEquals(first, before.today)
@@ -178,9 +187,30 @@ class FixedExpenseViewModelTest {
             val after = withTimeout(10000) { vm.state.first { it.today != first } }
             assertEquals(first.plusDays(1), after.today)
             assertEquals(BigDecimal(1500), after.earlier) // the car amount set from today now counts, so the notice shows
-            assertTrue(after.canRemove)
+            assertFalse("removed from today: nothing left to remove", after.canRemove)
             assertEquals("800", after.amount); assertEquals("Juan", after.provider); assertEquals(PaymentFrequency.WEEK, after.frequency)
             vm.confirmRemove(true); assertEquals(first.plusDays(1), vm.state.value.today)
+        }
+    }
+
+    /** Codex: a midnight re-read that fails keeps the sheet as it is (draft, notice, Quitar) and only adds the error. */
+    @Test fun `a failed midnight re-read keeps the open sheet and adds the error`() = runBlocking {
+        Harness().use { h ->
+            h.now = h.today.atTime(23, 59, 59).atZone(h.zone).toInstant()
+            val first = h.today
+            h.car.save(BigDecimal(1500), first.minusDays(7), 0)
+            h.expenses.save(ExpenseVersion(0, ExpenseCategory.RENT, first, BigDecimal(700), PaymentFrequency.WEEK, 0))
+            val vm = h.vm(); vm.open(ExpenseCategory.RENT); vm.opened()
+            vm.amount("800"); vm.frequency(PaymentFrequency.MONTH)
+            h.failRead = true; h.now = h.now.plusSeconds(2)
+            val failed = withTimeout(10000) { vm.state.first { it.error != null } }
+            assertEquals("No pudimos cargar este gasto. Inténtalo otra vez.", failed.error)
+            assertEquals(ExpenseCategory.RENT, failed.category); assertEquals("800", failed.amount)
+            assertEquals(PaymentFrequency.MONTH, failed.frequency); assertEquals(BigDecimal(1500), failed.earlier); assertTrue(failed.canRemove)
+            // Reintentar opens it again with the draft.
+            h.failRead = false; vm.open(ExpenseCategory.RENT)
+            val again = withTimeout(10000) { vm.state.first { it.error == null && it.today != first } }
+            assertEquals("800", again.amount); assertEquals(PaymentFrequency.MONTH, again.frequency)
         }
     }
 

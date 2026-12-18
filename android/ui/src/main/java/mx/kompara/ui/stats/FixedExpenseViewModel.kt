@@ -64,8 +64,8 @@ class FixedExpenseViewModel @Inject constructor(
         handle[OPEN] = category.name
         sheet?.cancel()
         sheet = viewModelScope.launch {
+            var loaded = false
             try {
-                var loaded = false
                 // TD-V4-79: while open, the notice, Quitar and the removal dialog's date follow the day; the draft never resets.
                 clock.moments().map { it.atZone(zone).toLocalDate() }.distinctUntilChanged().collect { today ->
                     val schedule = CostSchedule(emptyList(), car.get(), expenses.get())
@@ -85,7 +85,9 @@ class FixedExpenseViewModel @Inject constructor(
                     loaded = true
                 }
             } catch (e: Exception) { if (e is CancellationException) throw e
-                mutable.value = ExpenseSheetState(category, error = "No pudimos cargar este gasto. Inténtalo otra vez.") }
+                // A re-read at midnight that fails keeps the open sheet as it is and only adds the error (Reintentar opens it again).
+                val error = "No pudimos cargar este gasto. Inténtalo otra vez."
+                if (loaded) mutable.update { it.copy(error = error) } else mutable.value = ExpenseSheetState(category, error = error) }
         }
     }
 
