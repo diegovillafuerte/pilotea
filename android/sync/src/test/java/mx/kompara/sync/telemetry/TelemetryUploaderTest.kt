@@ -229,7 +229,7 @@ class TelemetryUploaderTest {
         val bodies = mutableListOf<String>()
         val uploader = TelemetryUploader(counters, fixtures, api({
             if (bodies.size == 1) {
-                queue.advance(); counters.rows.clear(); fixtures.rows.clear() // the erase
+                queue.erase { counters.rows.clear(); fixtures.rows.clear() } // the erase
                 counters.put(after) // the next offer read after it
             }
             ok()
@@ -239,6 +239,27 @@ class TelemetryUploaderTest {
 
         assertEquals(1, bodies.size)
         assertEquals(listOf(after), counters.rows)
+    }
+
+    // Codex final review, Part 1 leftover 9: a worker that starts after the erase advanced the queue's generation but
+    // before Room deleted the rows read the new generation with the old rows, and sent them after the erase succeeded.
+    // Reading the queue now waits for the erase as a whole, so the run finds it empty.
+    @Test
+    fun `an upload that starts during an erase sends nothing it erased`() = runTest {
+        val queue = TelemetryQueueGeneration()
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val fixtures = FakeFixtureDao().apply { add(reportRow()) }
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, fixtures, api({ ok() }, bodies), { true }, json, queue)
+        lateinit var run: Job
+        queue.erase {
+            run = launch { uploader.flush() }
+            kotlinx.coroutines.yield() // the worker runs as far as it can before the rows go
+            counters.rows.clear(); fixtures.rows.clear()
+        }
+        run.join()
+
+        assertEquals(emptyList<String>(), bodies)
     }
 
     @Test

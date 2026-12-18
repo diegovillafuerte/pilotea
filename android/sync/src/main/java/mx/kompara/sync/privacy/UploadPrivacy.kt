@@ -39,15 +39,19 @@ class UploadPrivacy @Inject constructor(
         settings.setTelemetryEnabled(enabled)
         if (enabled) telemetry.ensurePeriodic() else telemetry.cancelPending()
     }
-    /** The queued counts and reports are about to be erased: an upload that already read them sends none of it. */
-    fun endQueuedUploads() = queue.advance()
+    /**
+     * [erase] deletes the queued counts and reports: an upload that already read them sends none of it, and one that starts
+     * meanwhile reads the queue only once they are gone.
+     */
+    suspend fun endQueuedUploads(erase: suspend () -> Unit) = queue.erase(erase)
     override suspend fun revoke(deleting: Boolean) {
         contribution(false)
         if (deleting) {
             telemetry(false)
-            endQueuedUploads()
-            localData.reports()
-            localData.counters()
+            endQueuedUploads {
+                localData.reports()
+                localData.counters()
+            }
         }
     }
 }

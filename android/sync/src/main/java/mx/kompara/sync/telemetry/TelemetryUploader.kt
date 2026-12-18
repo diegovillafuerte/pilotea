@@ -3,6 +3,7 @@ package mx.kompara.sync.telemetry
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import mx.kompara.data.db.dao.FixtureReportDao
 import mx.kompara.data.db.dao.TelemetryCounterDao
@@ -34,8 +35,18 @@ fun interface TelemetryConsent {
 @Singleton
 class TelemetryQueueGeneration @Inject constructor() {
     private val generation = java.util.concurrent.atomic.AtomicLong()
+    /** Codex final review, Part 1 leftover 9: an erase and a run's read of the queue never interleave. */
+    private val lock = kotlinx.coroutines.sync.Mutex()
     fun current(): Long = generation.get()
-    fun advance() { generation.incrementAndGet() }
+
+    /** Erase the queue: [delete] runs after the generation advances, and no run reads the queue in between. */
+    suspend fun <T> erase(delete: suspend () -> T): T = lock.withLock {
+        generation.incrementAndGet()
+        delete()
+    }
+
+    /** One run's read of the queue, with the generation it belongs to; never in the middle of an erase. */
+    suspend fun <T> read(snapshot: suspend (generation: Long) -> T): T = lock.withLock { snapshot(current()) }
 }
 
 /**
@@ -89,11 +100,15 @@ class TelemetryUploader @Inject constructor(
         var counters = 0
         var fixtures = 0
         var failed = false
-        val generation = queue.current()
+        val consented = consent.isEnabled()
+        // The rows and the generation they belong to are read together, never between an erase's two steps.
+        val (generation, queued, reports) = queue.read { generation ->
+            Triple(generation, if (consented) counterDao.all() else emptyList(), fixtureDao.oldest(FIXTURE_BATCH))
+        }
         val erased = { queue.current() != generation }
 
-        if (consent.isEnabled()) {
-            val (totals, variants) = counterDao.all().partition { it.variant == TelemetryCounterEntity.TOTAL }
+        if (consented) {
+            val (totals, variants) = queued.partition { it.variant == TelemetryCounterEntity.TOTAL }
             for (row in totals) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!consent.isEnabled() || erased()) break
@@ -118,7 +133,6 @@ class TelemetryUploader @Inject constructor(
         // Consent off → counters untouched on device; nothing uploaded.
 
         // Fixture reports always attempt (own per-report consent), oldest first.
-        val reports = fixtureDao.oldest(FIXTURE_BATCH)
         for (report in reports) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (erased()) break
