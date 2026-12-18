@@ -90,7 +90,8 @@ fun LectorScreen(onBack: () -> Unit, onHelp: () -> Unit, onPermission: () -> Uni
         notifications = notificationsBlocked ?: viewModel::allowNotices.takeIf { noticesOff })
     if (consent) AlertDialog(onDismissRequest = { consent = false },
         title = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_title)) },
-        text = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_body)) },
+        text = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_body,
+            captureWholeScreen(android.os.Build.VERSION.SDK_INT))) },
         confirmButton = { TextButton({ consent = false
             context.startActivity(Intent(ScreenReaderState.ACTION_START).setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }) { Text("Continuar") } }, dismissButton = { TextButton({ consent = false }) { Text("Ahora no") } })

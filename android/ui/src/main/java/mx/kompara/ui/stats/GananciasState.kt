@@ -69,7 +69,8 @@ object GananciasStats {
     /**
      * [needsCaptureConsent]: this phone reads only while it shares the screen (onboarding's condition), and it does not.
      */
-    fun of(snapshot: TodayMoneySnapshot, reader: ReaderReadiness, settings: Settings, needsCaptureConsent: Boolean = false): GananciasUiState {
+    fun of(snapshot: TodayMoneySnapshot, reader: ReaderReadiness, settings: Settings, needsCaptureConsent: Boolean = false,
+        sdk: Int = android.os.Build.VERSION.SDK_INT): GananciasUiState {
         if (reader.permission == null) return GananciasUiState()
         val money = snapshot.today.money
         val date = money.window.start
@@ -106,10 +107,10 @@ object GananciasStats {
                     "Sin el permiso de Accesibilidad, Kompara no ve tus ofertas.", "Activar el semáforo", OffAction.RECOVERY, secondary = false)
                 reader.permission == false -> ReaderOff("Falta el permiso de Accesibilidad",
                     "Android a veces lo apaga, por ejemplo al ahorrar batería. Sin él, Kompara no ve tus ofertas.", "Volver a dar el permiso", OffAction.RECOVERY)
-                // Onboarding's screen-sharing page, plus F4's line (one app shared cannot show the other ride app); its button
-                // asks Android at once.
+                // Onboarding's screen-sharing page, plus F4's line where Android offers the choice (one app shared cannot show
+                // the other ride app); its button asks Android at once.
                 capture -> ReaderOff("Este teléfono necesita otro permiso", "Android te pedirá compartir la pantalla para leer tus ofertas. " +
-                    "$CAPTURE_WHOLE_SCREEN Kompara toma tarifa, distancia y tiempo; no guarda imágenes ni toca botones.", "Continuar",
+                    "${captureWholeScreen(sdk)}Kompara toma tarifa, distancia y tiempo; no guarda imágenes ni toca botones.", "Continuar",
                     OffAction.CAPTURE, secondary = false)
                 else -> ReaderOff("Dejamos de leer tus ofertas",
                     "Revisa el estado del semáforo para volver a leer tus ofertas.", "Revisar el semáforo", OffAction.SEMAFORO)

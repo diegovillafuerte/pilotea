@@ -156,4 +156,27 @@ class GananciasStatsTest {
         assertEquals("Ayer, lunes 19 oct, ganaste $1,240.", empty.yesterday!!.text)
         assertNull(fixture.ganancias("L1").yesterday)
     }
+
+    // Codex final review, Part 2 finding 3: only Android 14+ prompts offer one app or the whole screen; older ones share
+    // the whole screen with no choice. The card and the Semáforo dialog ask for that choice only where it exists, and the
+    // dialog speaks of every offer it reads, not only DiDi's.
+    @Test fun `the screen-sharing request asks for the whole screen only where Android offers the choice`() {
+        val f = fixture
+        fun card(sdk: Int) = GananciasStats.of(f.today("L2"), f.readiness("L2"), Settings.DEFAULT,
+            needsCaptureConsent = true, sdk = sdk).off!!.body
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun dialog(sdk: Int) = context.getString(mx.kompara.ui.R.string.lector_ocr_disclosure_body, captureWholeScreen(sdk))
+        for (sdk in listOf(26, 29, 30, 33)) {
+            assertEquals("Android te pedirá compartir la pantalla para leer tus ofertas. Kompara toma tarifa, distancia y tiempo; " +
+                "no guarda imágenes ni toca botones.", card(sdk))
+            assertFalse(dialog(sdk), "Elige" in dialog(sdk) || "  " in dialog(sdk))
+        }
+        for (sdk in listOf(34, 36)) {
+            assertEquals("Android te pedirá compartir la pantalla para leer tus ofertas. Elige compartir toda la pantalla, no una " +
+                "sola app. Kompara toma tarifa, distancia y tiempo; no guarda imágenes ni toca botones.", card(sdk))
+            assertTrue(dialog(sdk), "dispositivo. Elige compartir toda la pantalla, no una sola app. Puedes detener" in dialog(sdk))
+        }
+        assertTrue(dialog(34), dialog(34).startsWith("Para mostrarte el semáforo sobre tus ofertas, Kompara captura tu pantalla"))
+        assertFalse(dialog(34), "DiDi" in dialog(34))
+    }
 }

@@ -103,5 +103,11 @@ const val STOPPED_LINE = "Enciéndelo cuando quieras; mientras tanto no leemos t
  */
 const val CAPTURE_WHOLE_SCREEN = "Elige compartir toda la pantalla, no una sola app."
 
+/**
+ * [CAPTURE_WHOLE_SCREEN] and its space, only where Android's prompt offers that choice (API 34+); older prompts share the
+ * whole screen with no choice to make (Codex final review, Part 2 finding 3).
+ */
+fun captureWholeScreen(sdk: Int) = if (sdk >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) "$CAPTURE_WHOLE_SCREEN " else ""
+
 /** F8: after "No acepto" the semáforo is off for want of the driver's yes, not of Android's permission. */
 const val DISCLOSURE_MISSING = "falta aceptar lo que hace Kompara"
