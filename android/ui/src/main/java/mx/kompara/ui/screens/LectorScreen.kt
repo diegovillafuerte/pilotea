@@ -112,7 +112,8 @@ fun SemaforoContent(state: SemaforoState?, back: () -> Unit, help: () -> Unit, p
             else StaticSkeleton(Modifier.fillMaxWidth().height(200.dp))
             return@ScreenScaffold
         }
-        Row(Modifier.heightIn(min = 56.dp).padding(start = 3.dp).semantics(mergeDescendants = true) {},
+        // F10: a state that wraps (a restricted battery's "· aún funciona") keeps its distance from the headline under it.
+        Row(Modifier.heightIn(min = 56.dp).padding(start = 3.dp, top = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             StatusIcon(state.glyph)
             Text(buildAnnotatedString {
