@@ -17,6 +17,12 @@ enum class RootRoute {
 
     /** Onboarding completed — show the main three-tab shell, including anonymous sessions. */
     MAIN,
+
+    /**
+     * The settings could not be read: a start-up error with a retry. Never onboarding or default settings, which
+     * would ask again for the consent and limits the driver already gave.
+     */
+    UNREADABLE,
 }
 
 /**

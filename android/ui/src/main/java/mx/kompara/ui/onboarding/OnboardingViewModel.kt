@@ -194,6 +194,15 @@ class OnboardingViewModel @Inject constructor(
 /** Local use never waits for the network or a session refresh. */
 @HiltViewModel
 class RootViewModel @Inject constructor(settingsRepository: SettingsRepository) : ViewModel() {
-    val route = settingsRepository.settings.map { RootRouter.route(it.onboardingCompleted, null) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RootRoute.LOADING)
+    private val reads = MutableStateFlow(0)
+    /** Reads the settings again after [RootRoute.UNREADABLE]. */
+    fun retry() { reads.value++ }
+    // A failed read (an unreadable or corrupt file) ends here, before stateIn: it would crash the app before any screen.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val route = reads.flatMapLatest {
+        settingsRepository.settings.map { RootRouter.route(it.onboardingCompleted, null) }.catch { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            emit(RootRoute.UNREADABLE)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RootRoute.LOADING)
 }

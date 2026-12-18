@@ -22,6 +22,7 @@ fun KomparaRoot(modifier: Modifier = Modifier,
     Surface(modifier.fillMaxSize()) {
         when (route) {
             RootRoute.LOADING -> Box(Modifier.fillMaxSize())
+            RootRoute.UNREADABLE -> StartupErrorScreen(rootViewModel::retry)
             RootRoute.ONBOARDING -> OnboardingNavGraph(onComplete = {})
             // Auth is contextual in the navigation stack, never a root gate.
             RootRoute.MAIN, RootRoute.AUTH -> KomparaApp(notification = notification, onNotificationConsumed = onNotificationConsumed,
