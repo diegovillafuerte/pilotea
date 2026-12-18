@@ -182,3 +182,26 @@ describe("fixture reports' device key", () => {
     await client.close();
   });
 });
+
+describe("sign-in sends across the deploy", () => {
+  it("counts this hour's codes sent before the counter existed", async () => {
+    // A database from before otp_send_counts, deployed partway through an hour that already sent 60 codes.
+    const before = journal.entries.findIndex((e) => e.tag === "0011_otp_send_counts");
+    const client = await migrated(folderWithFirst(before));
+    await client.query(
+      `insert into otp_codes (phone, code_hash, expires_at, created_at)
+       select '+520000000' || n, repeat('a', 64), now() + interval '10 minutes', now()
+         from generate_series(1, 60) n
+       union all
+       select '+521111111' || n, repeat('b', 64), now(), date_trunc('hour', now()) - interval '1 minute'
+         from generate_series(1, 5) n`,
+    );
+    await migrate(drizzle(client), { migrationsFolder: migrationsDir });
+
+    const counts = await client.query<{ sends: number; current: boolean }>(
+      "select sends, hour = date_trunc('hour', now()) as current from otp_send_counts",
+    );
+    expect(counts.rows).toEqual([{ sends: 60, current: true }]);
+    await client.close();
+  });
+});

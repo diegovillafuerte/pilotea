@@ -126,7 +126,9 @@ export async function requestOtp(
  *
  * Security properties (one transaction holding the phone's lock, {@link lockPhone}, so
  * verifications, code requests and account deletion of a phone run one after another):
- * - Only the newest unconsumed, unexpired code for the phone is considered.
+ * - Only the phone's newest unexpired code is considered, and only while unused: a code is dead
+ *   once a newer one exists or it was used (earlier servers consumed only the code they verified,
+ *   so a database they wrote can hold an older live code under a used newer one).
  * - A wrong guess increments `attempts` in SQL; once {@link OTP_MAX_ATTEMPTS} is
  *   hit the code is dead (treated as invalid) to bound brute force.
  * - On success every live code of the phone is consumed, so the code is single
@@ -143,18 +145,16 @@ export async function verifyOtp(
   return db.transaction(async (tx): Promise<VerifyResult> => {
     await lockPhone(tx, phone);
 
-    // Newest live challenge for this phone.
+    // Newest unexpired challenge for this phone, used or not.
     const [challenge] = await tx
       .select()
       .from(otpCodes)
-      .where(
-        and(eq(otpCodes.phone, phone), isNull(otpCodes.consumedAt), gt(otpCodes.expiresAt, now)),
-      )
+      .where(and(eq(otpCodes.phone, phone), gt(otpCodes.expiresAt, now)))
       .orderBy(desc(otpCodes.createdAt))
       .limit(1)
       .for("update");
 
-    if (!challenge || challenge.attempts >= OTP_MAX_ATTEMPTS) {
+    if (!challenge || challenge.consumedAt || challenge.attempts >= OTP_MAX_ATTEMPTS) {
       return { ok: false, reason: "invalid_or_expired" };
     }
 

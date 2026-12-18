@@ -260,6 +260,19 @@ describe("one lock per phone", () => {
   });
 });
 
+describe("codes left by the previous server", () => {
+  it("verifies only the newest code, so one left live under a used newer code is dead", async () => {
+    // The server before this one consumed only the code it verified, which leaves an older live code behind.
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    const older = sender.lastCodeFor(PHONE)!;
+    await post("/v1/auth/otp/request", { phone: PHONE });
+    await db.execute(sql`update otp_codes set consumed_at = now()
+      where id = (select id from otp_codes order by created_at desc limit 1)`);
+
+    expect((await post("/v1/auth/otp/verify", { phone: PHONE, code: older })).status).toBe(401);
+  });
+});
+
 describe("global bound on sends", () => {
   afterEach(() => {
     vi.restoreAllMocks();
