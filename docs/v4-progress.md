@@ -652,21 +652,40 @@ policy. Fixed after it, each with a test that failed first:
 - *F1, no chip on DiDi at 2× text.* Android first measures a wrap-content window at most 320 dp wide and widens it only
   for a root that says it is too small; the chip's ComposeView never says so, so the 338 dp plate was laid out 320 dp
   wide and never settled. The chip window's root now measures the plate at its own size and says so; a window that
-  still gives a plate less room places it again at the next smaller scale instead of showing nothing. On the emulator:
+  still gives a plate less room places the format that fits it, else places it again at the next smaller scale,
+  instead of showing nothing. On the emulator:
   a chip on Uber, DiDi, Pon Tu Precio and Más Rápido at 1.0, 1.3, 1.6 and 2.0, at 411 and 360 dp.
 - *F2, one card, two Hoy rows after the reader was switched off and on.* The silent lane hands the offer it held to its
   next pipeline, which continues that session only for the same host, trip leg and shown fare within 30 s, with no
-  card-free frame between. Not covered: a switch to or from screen sharing, a new process (TD-V4-71).
+  card-free frame between. The hand-over carries what the reader had confirmed (fare and pickup) and its recent
+  readings, so after a restart a stored value is revised only as it would be over the same pause without one; and it
+  survives Settings coming forward before the switch, the way a driver turns the reader off. Not covered: a switch to
+  or from screen sharing, a new process (TD-V4-71).
 - *F4, the one-app share.* The consent asks for the whole display, which greys out "Share one app" on Android 14+, and
-  Ganancias and the Semáforo dialog say to share the whole screen (detection and onboarding's page: TD-V4-70).
+  there Ganancias and the Semáforo dialog say to share the whole screen; older prompts offer no choice and get no such
+  line. The dialog speaks of every offer, not only DiDi's (detection and onboarding's page: TD-V4-70).
 - *F7* the fuel sheet edits the fuel figures it shows; *F8* after "No acepto" Ganancias and Ajustes say "falta aceptar
-  lo que hace Kompara"; *F9* the offer sheet's whole pesos add up (the cost line takes the rounding, so it can be a
-  peso off its own km × rate); *F10, F11* the limit labels keep apart at 2×, a wrapped Semáforo state keeps off the
+  lo que hace Kompara"; *F9* the offer sheet rounds as Cómo se calculó does, each figure on its own, and says so when
+  the whole pesos do not add up, so a one-trip day shows the same cost on both; *F10, F11* the limit labels keep apart at 2×, a wrapped Semáforo state keeps off the
   headline, the "$" sits on the digits' baseline, the limit hint clears the selection handle; *F12* the erase dialog
   says it cannot be undone.
 Kept: F3, the screen share stays parked after the silent lane returns, as `CaptureOwnership` states, so its recording
-indicator stays on (TD-V4-72); F6 (the 30 km card's "Sin lectura"), F13, F14. Open: TD-V4-70 to TD-V4-72. Tests:
-2,461 Android unit tests, none failed or skipped; the gate above plus `lintRelease` passes.
+indicator stays on (TD-V4-72); F6 (the 30 km card's "Sin lectura"), F13, F14. Open: TD-V4-70 to TD-V4-72.
+
+**Final review fixes (2026-12-17, night).** Codex's last review blocked on one finding: after a reader restart, a
+single first reading (a decimal-lost pickup) could overwrite the stored row. Fixed as above, with its three other
+Android findings (the Settings path, the whole-screen line on older Android, the window's room for both chip formats)
+and four of its leftovers: an upload starting during "Borrar datos del teléfono" reads the queue after the erase; a
+rotation within 300 ms of a read frame still rebuilds the projection reader and reads its first image; a debug frame
+file the cap cannot delete stays counted; migration 0010 looks each foreign key up on its own table (it is not on
+main and has not been deployed). A second review's items are in too: the offer sheet and Cómo se calculó round the
+same way (F9 above), the screen-sharing dialog says "tus ofertas", the WhatsApp sender works with or without its
+`whatsapp:` prefix, and `backend/README.md`'s Deploy day starts with its two preconditions (the start-up settings,
+then the parser version apps hold) and ends rolling forward, with the sign-in recount and journal-only migrations
+written down as operator steps. On the emulator, a DiDi card kept one row with its values across the reader switched
+off and on, both with DiDi in front and through Settings, and Uber, DiDi and Pon Tu Precio cards drew their chips at
+1.0 and 2.0 text (`.session-captures/v5-proud-20261217/emulator/fix2/`). Tests: 2,474 Android unit tests, none
+failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
 ### Device checklist for 0.3.1 (S25)
 
