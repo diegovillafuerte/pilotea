@@ -113,6 +113,13 @@
       "when": 1797552854348,
       "tag": "0015_otp_send_counts_from_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797553172593,
+      "tag": "0016_telemetry_batch_payload",
+      "breakpoints": true
     }
   ]
 }

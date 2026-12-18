@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { and, eq, lt, sql } from "drizzle-orm";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { telemetryBatches, telemetryCounters } from "../db/schema.js";
 import { computeAlerts } from "../telemetry/alerts.js";
@@ -75,7 +75,8 @@ function saturatingAdd(column: AnyPgColumn, amount: number) {
  * successes plus failures no more than attempts, the spec version within
  * `integer`, and the day within {@link DAYS_BACK} days back and {@link DAYS_AHEAD} ahead.
  * An upload that carries a `batchId` is added once: a retry of a batch already
- * added answers 200 with the stored counter and adds nothing.
+ * added answers 200 with the stored counter and adds nothing, and a different
+ * upload under an id already used answers 409 and adds nothing.
  */
 export function telemetryRoutes(db: Database) {
   const app = new Hono();
@@ -90,6 +91,21 @@ export function telemetryRoutes(db: Database) {
       eq(telemetryCounters.day, body.day),
     );
 
+    // A batch id names one payload: a retry carries the same counts for the same bucket.
+    const payloadHash = createHash("sha256")
+      .update(
+        JSON.stringify([
+          body.hostPackage,
+          body.hostVersion,
+          body.specVersion,
+          body.day,
+          body.attempts,
+          body.successes,
+          body.failures,
+        ]),
+      )
+      .digest("hex");
+
     const row = await db.transaction(async (tx) => {
       if (body.batchId) {
         // A retry carries its bucket's day, which the window above bounds, so an id older than the
@@ -99,10 +115,15 @@ export function telemetryRoutes(db: Database) {
           .where(lt(telemetryBatches.createdAt, new Date(Date.now() - (DAYS_BACK + 2) * DAY_MS)));
         const fresh = await tx
           .insert(telemetryBatches)
-          .values({ batchId: body.batchId })
+          .values({ batchId: body.batchId, payloadHash })
           .onConflictDoNothing()
           .returning();
         if (fresh.length === 0) {
+          const [batch] = await tx
+            .select({ payloadHash: telemetryBatches.payloadHash })
+            .from(telemetryBatches)
+            .where(eq(telemetryBatches.batchId, body.batchId));
+          if (batch?.payloadHash !== payloadHash) return "reused" as const;
           const [existing] = await tx.select().from(telemetryCounters).where(key).limit(1);
           return existing ?? null;
         }
@@ -137,6 +158,9 @@ export function telemetryRoutes(db: Database) {
       return upserted ?? null;
     });
 
+    if (row === "reused") {
+      return c.json({ error: "Batch id already used for a different upload" }, 409);
+    }
     return c.json({ counter: row }, 200);
   });
 

@@ -291,11 +291,13 @@ export const telemetryCounters = pgTable(
 // Batch ids of telemetry uploads already added to telemetry_counters. An upload
 // that carries a `batchId` is added only if its id is new, so a retry whose
 // first attempt was committed (but whose response was lost) is not counted
-// twice. Ids older than the intake's day window are deleted on the way.
+// twice; the id names one payload (its SHA-256), and a different upload under
+// it is refused. Ids older than the intake's day window are deleted on the way.
 export const telemetryBatches = pgTable(
   "telemetry_batches",
   {
     batchId: uuid("batch_id").primaryKey(),
+    payloadHash: varchar("payload_hash", { length: 64 }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("idx_telemetry_batches_created").on(table.createdAt)],

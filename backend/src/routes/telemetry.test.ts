@@ -102,6 +102,17 @@ describe("POST /v1/telemetry batches", () => {
     expect(row!.attempts).toBe(30);
   });
 
+  it.each([
+    ["other counts", { attempts: 20, successes: 19 }],
+    ["another bucket", { hostVersion: "451300" }],
+  ])("refuses a batch id already used for %s (409), adding nothing", async (_what, over) => {
+    await upload({ ...bucket(), batchId: BATCH });
+    const reused = await upload({ ...bucket(over), batchId: BATCH });
+    expect(reused.status).toBe(409);
+    const rows = await stored();
+    expect(rows.map((r) => [r.hostVersion, r.attempts])).toEqual([["451200", 10]]);
+  });
+
   it("refuses a batch id that is not a UUID", async () => {
     expect((await upload({ ...bucket(), batchId: "retry-1" })).status).toBe(400);
   });
