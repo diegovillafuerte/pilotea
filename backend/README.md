@@ -273,24 +273,35 @@ Response 200: `{ "kind": "answer" | "missing_data" | "out_of_scope", "answer": "
 server ignores the model's text and always answers its own line,
 `OUT_OF_SCOPE_ANSWER` in `src/ask/ask.ts`: "Puedo contestarte sobre tus viajes,
 tus ganancias, tus horas y tus costos, como los registra Kompara." An
-`answer` or `missing_data` reply is returned only if it passes, in this order
-(`validateAskAnswer`; the phone mirrors these rules and `NUMBER_WORDS`):
+`answer` or `missing_data` reply is normalised to NFC (what is checked and
+returned) and must hold one invariant: outside its placeholders it is plain
+Spanish prose in a fixed alphabet. `validateAskAnswer` checks, in this order:
 
 1. `shape`: a known kind and a string answer of 1 to 500 characters.
-2. `unknown_placeholder`: every `{...}` names a fact id of the request, and no
-   other brace appears.
-3. `placeholder_boundary`: right before each placeholder, the start of the
-   text, whitespace or one of `( ¿ ¡ " «`; right after it, the end of the
-   text, whitespace or one of `. , ; : ! ? ) " »`; and at least one letter
-   between two placeholders. Otherwise substitution can join figures
-   (`{a}{a}` shows "99") or change one (`-{pago}`, `{tasa}%`).
-4. `digit`: no Unicode numeric character outside placeholders.
-5. `number_word`: no word of `NUMBER_WORDS` outside placeholders (cardinals
-   with `uno`, up to `trillones`, and quantity words such as `medio`, `doble`,
-   `par`, `docena`; `un` and `una` are allowed). The whole text outside
-   placeholders is folded first (lower-case, NFD, combining marks and
-   invisible format characters removed), then split into words.
+2. `charset`: outside well-formed `{...}` placeholders, only the characters of
+   `ANSWER_ALPHABET`: `A-Z a-z Á É Í Ó Ú Ü Ñ á é í ó ú ü ñ`, the ASCII space,
+   and `. , ; : ! ? ¿ ¡ ( ) "`. So no digits in any script, no other
+   whitespace (tab, newline, non-breaking and other Unicode spaces, U+FEFF),
+   no format or bidi controls, no dashes or hyphens, no `$ % + - / * = < > ' « »`,
+   no emoji, no letters of other alphabets or styled letters, no stray brace.
+3. `unknown_placeholder`: every placeholder names a fact id of the request.
+4. `placeholder_boundary`: right before each placeholder, the start of the
+   text, a space or one of `( ¿ ¡ "`; right after it, the end of the text, a
+   space or one of `. , ; : ! ? ) "`; and between two placeholders at least one
+   word of two or more letters, and not just `punto` or `coma`. Otherwise
+   substitution can join figures (`{a}{a}` shows "99"), attach a unit
+   ("9 h 2 min") or read as a decimal ("9 punto 2").
+5. `number_word`: no word of `NUMBER_WORDS` outside placeholders (the
+   cardinals from `cero` and `uno` to `trillones`, and quantity words such as
+   `medio`, `media`, `doble`, `par`, `docena`, `decena`, `millar`, `cuarto`,
+   `tercio`; `un`, `una` and `quincena` are allowed). Words are compared
+   lower-cased and without accents.
 6. `ungrounded`: an `answer` cites at least one fact by placeholder.
+
+`src/ask/validator-cases.json` holds the word list, the out-of-scope line, the
+alphabet and 77 accepted and rejected cases covering every rule. The backend
+tests run every case through `validateAskAnswer`; the Android tests read the
+same file, so the phone's copy of the check cannot drift.
 
 A reply that fails, a model refusal, a `max_tokens` or other non-`end_turn`
 stop, a reply that is not JSON, an upstream error (after the SDK's own

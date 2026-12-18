@@ -1,21 +1,41 @@
 /**
- * "Ask Kompara" model module: the answer validator on its own, the time budget, and the request the
+ * "Ask Kompara" model module: the answer validator (the shared cases in validator-cases.json, which
+ * the Android tests also run, plus what JSON cannot express), the time budget, and the request the
  * Anthropic-backed client sends (through a stub SDK client; no network).
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  ANSWER_ALPHABET,
   ASK_BUDGET_MS,
   ASK_SYSTEM_PROMPT,
   AnthropicAskModel,
-  MAX_ANSWER_CHARS,
   NUMBER_WORDS,
   OUT_OF_SCOPE_ANSWER,
   answerQuestion,
   validateAskAnswer,
   type AskModel,
 } from "./ask.js";
+
+interface ValidatorCase {
+  name: string;
+  kind: string;
+  answer: unknown;
+  factIds: string[];
+  /** "ok", or the reason the validator gives. */
+  expect: string;
+  /** For an accepted case whose returned text differs from `answer` (NFC repair, out_of_scope line). */
+  returns?: string;
+}
+
+const shared = JSON.parse(readFileSync(new URL("./validator-cases.json", import.meta.url), "utf8")) as {
+  numberWords: string[];
+  outOfScopeAnswer: string;
+  alphabet: string;
+  cases: ValidatorCase[];
+};
 
 /** The facts the templates below cite, with the values the phone would put in. */
 const FACTS: Record<string, string> = {
@@ -33,118 +53,76 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("the shared validator cases (validator-cases.json, also run by the Android tests)", () => {
+  it("hold the server's word list, out-of-scope line and alphabet", () => {
+    expect(shared.numberWords).toEqual(NUMBER_WORDS);
+    expect(shared.outOfScopeAnswer).toBe(OUT_OF_SCOPE_ANSWER);
+    expect(shared.alphabet).toBe(ANSWER_ALPHABET);
+  });
+
+  it("cover every rule, accepted and rejected", () => {
+    expect([...new Set(shared.cases.map((c) => c.expect))].sort()).toEqual([
+      "charset",
+      "number_word",
+      "ok",
+      "placeholder_boundary",
+      "shape",
+      "ungrounded",
+      "unknown_placeholder",
+    ]);
+  });
+
+  it.each(shared.cases.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    const result = validateAskAnswer({ kind: c.kind, answer: c.answer }, new Set(c.factIds));
+    if (c.expect === "ok") {
+      expect(result).toEqual({ ok: true, answer: { kind: c.kind, answer: c.returns ?? c.answer } });
+    } else {
+      expect(result).toEqual({ ok: false, reason: c.expect });
+    }
+  });
+});
+
 describe("validateAskAnswer", () => {
-  it("accepts a template whose figures are all placeholders of this request", () => {
-    const result = check("Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes.");
-    expect(result).toEqual({
-      ok: true,
-      answer: { kind: "answer", answer: "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes." },
-    });
+  it.each([
+    ["two placeholders in a row", "Llevas 99 viajes.", "Llevas {hoy.viajes}{hoy.viajes} viajes.", "placeholder_boundary"],
+    ["only a space between two", "Llevas 9 2 viajes.", "Llevas {hoy.viajes} {dias.dos} viajes.", "placeholder_boundary"],
+    ["only a period between two", "Llevas 9.2 horas.", "Llevas {hoy.viajes}.{dias.dos} horas.", "placeholder_boundary"],
+    ["punto between two", "Fueron 9 punto 2 horas.", "Fueron {hoy.viajes} punto {dias.dos} horas.", "placeholder_boundary"],
+    ["a one-letter unit between two", "Trabajaste 9 h 2 min.", "Trabajaste {hoy.viajes} h {dias.dos} min.", "placeholder_boundary"],
+    ["a minus sign before one", "Tu saldo es -$1,234.", "Tu saldo es -{hoy.viajes_pago}.", "charset"],
+    ["a dollar sign and a space before one", "Te pagaron $ 9.", "Te pagaron $ {hoy.viajes}.", "charset"],
+    ["a percent sign after one", "Aceptaste 9 % de los viajes.", "Aceptaste {hoy.viajes} % de los viajes.", "charset"],
+    ["a slash between two", "Vas 9/2.", "Vas {hoy.viajes}/{dias.dos}.", "charset"],
+    ["a digit after one", "Llevas 90 viajes.", "Llevas {hoy.viajes}0 viajes.", "charset"],
+  ])("rejects %s (the driver would see %j)", (_case, seen, template, reason) => {
+    expect(substitute(template)).toBe(seen);
+    expect(check(template)).toEqual({ ok: false, reason });
   });
 
-  it("keeps a missing_data reply's own text, which needs no placeholder", () => {
-    expect(check("Aún no tengo viajes de esta semana.", "missing_data")).toEqual({
-      ok: true,
-      answer: { kind: "missing_data", answer: "Aún no tengo viajes de esta semana." },
-    });
+  it("accepts every character of the alphabet outside placeholders", () => {
+    const letters = [...ANSWER_ALPHABET].filter((ch) => /\p{L}/u.test(ch)).join("");
+    expect(check(`¿Llevas {hoy.viajes}? ¡Sí! (bien), "mucho"; así: ${letters}.`).ok).toBe(true);
   });
 
-  it("allows un and una, which are articles", () => {
-    expect(check("Con un viaje más y una hora menos llevas {hoy.viajes}.").ok).toBe(true);
-  });
-
-  it("allows digits and number words inside a placeholder", () => {
-    expect(check("Tu mejor día fue {semana.mejor_dia} y {dias.dos}.").ok).toBe(true);
-  });
-
-  it("allows words that merely contain a number word", () => {
-    expect(check("Esa dosis de trabajo rindió {hoy.viajes_pago}; tus tresillos, también.").ok).toBe(true);
+  it.each(
+    Array.from({ length: 0x7f - 0x21 }, (_, i) => String.fromCharCode(0x21 + i)).filter(
+      (ch) => !ANSWER_ALPHABET.includes(ch),
+    ),
+  )("rejects the printable ASCII character %j outside the alphabet", (ch) => {
+    expect(check(`Llevas {hoy.viajes} viajes ${ch} hoy.`)).toEqual({ ok: false, reason: "charset" });
   });
 
   it.each([
-    ["an id not in this request", "Llevas {hoy.km}."],
-    ["an id that differs only in case", "Llevas {Hoy.viajes}."],
-    ["spaces inside the braces", "Llevas { hoy.viajes }."],
-    ["empty braces", "Llevas {} viajes."],
-    ["an unclosed brace", "Llevas {hoy.viajes viajes."],
-    ["a stray closing brace", "Llevas hoy.viajes} viajes."],
-    ["nested braces", "Llevas {{hoy.viajes}}."],
-  ])("rejects %s", (_case, answer) => {
-    expect(check(answer)).toEqual({ ok: false, reason: "unknown_placeholder" });
+    "\t", "\n", "\r", "\u000B", "\u000C", "\u0085", "\u00A0", "\u1680", "\u2000", "\u2007", "\u200A",
+    "\u2028", "\u2029", "\u202F", "\u205F", "\u3000", "\uFEFF", "\u200B", "\u200C", "\u200D", "\u2060",
+    "\u00AD", "\u061C", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2066",
+    "\u2067", "\u2068", "\u2069", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212", "\u00AB",
+    "\u00BB", "\u2018", "\u2019", "\u201C", "\u201D",
+  ])("rejects the space, control or punctuation %j", (ch) => {
+    expect(check(`Llevas {hoy.viajes}${ch}viajes hoy.`)).toEqual({ ok: false, reason: "charset" });
   });
 
-  describe("placeholder boundaries", () => {
-    it.each([
-      ["two placeholders in a row", "Llevas 99 viajes.", "Llevas {hoy.viajes}{hoy.viajes} viajes."],
-      ["only a space between two", "Llevas 9 2 viajes.", "Llevas {hoy.viajes} {dias.dos} viajes."],
-      ["only a comma between two", "Llevas 9, 2 viajes.", "Llevas {hoy.viajes}, {dias.dos} viajes."],
-      ["only a period between two", "Llevas 9.2 horas.", "Llevas {hoy.viajes}.{dias.dos} horas."],
-      ["only a slash between two", "Vas 9/2.", "Vas {hoy.viajes}/{dias.dos}."],
-      ["a minus sign before one", "Tu saldo es -$1,234.", "Tu saldo es -{hoy.viajes_pago}."],
-      ["a dollar sign before one", "Te pagaron $9.", "Te pagaron ${hoy.viajes}."],
-      ["a percent sign after one", "Aceptaste 9% de los viajes.", "Aceptaste {hoy.viajes}% de los viajes."],
-      ["a digit after one", "Llevas 90 viajes.", "Llevas {hoy.viajes}0 viajes."],
-      ["a letter before one", "Llevas x9 viajes.", "Llevas x{hoy.viajes} viajes."],
-      ["a letter after one", "Llevas 9k viajes.", "Llevas {hoy.viajes}k viajes."],
-      ["a period before one", "Llevas .9 viajes.", "Llevas .{hoy.viajes} viajes."],
-    ])("rejects %s (the driver would see %j)", (_case, seen, template) => {
-      expect(substitute(template)).toBe(seen);
-      expect(check(template)).toEqual({ ok: false, reason: "placeholder_boundary" });
-    });
-
-    it.each([
-      "{hoy.viajes} viajes llevas hoy.",
-      "Llevas {hoy.viajes}",
-      "Llevas {hoy.viajes} y {dias.dos}.",
-      "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes.",
-      "Tu mejor día fue el {semana.mejor_dia}, con {hoy.viajes_pago}.",
-      "¿Sabías que llevas {hoy.viajes}?",
-      "¡Llevas {hoy.viajes}!",
-      "Llevas {hoy.viajes_pago} (en {hoy.viajes} viajes).",
-      "Tu día, «{semana.mejor_dia}», rindió {hoy.viajes_pago}; bien.",
-      'Tu día fue "{semana.mejor_dia}": rindió {hoy.viajes_pago}.',
-      "Llevas\n{hoy.viajes}\tviajes.",
-    ])("accepts %j", (template) => {
-      expect(check(template).ok).toBe(true);
-    });
-  });
-
-  it.each([
-    ["an ASCII digit", "Llevas 5 viajes y {hoy.viajes_pago}."],
-    ["a full-width digit", "Llevas ５ viajes y {hoy.viajes_pago}."],
-    ["a fraction", "Llevas ½ hora y {hoy.viajes_pago}."],
-    ["a superscript", "Llevas {hoy.viajes} km²."],
-  ])("rejects %s outside a placeholder", (_case, answer) => {
-    expect(check(answer)).toEqual({ ok: false, reason: "digit" });
-  });
-
-  it.each([
-    "Llevas cinco viajes.",
-    "Llevas Veinte viajes.",
-    "Fueron dieciseis horas.",
-    "Fueron dieciséis horas.",
-    "Ganaste un millón.",
-    "Ganaste millones.",
-    "Van cientos de kilómetros.",
-    "Ganaste quinientas.",
-    "Llevas veintitrés viajes.",
-    "Llevas cero viajes.",
-    "Ganaste mil.",
-    "Ganaste MIL.",
-    "Llevas uno.",
-    "Llevas media hora.",
-    "Ganaste el doble.",
-    "Llevas un par de viajes.",
-    "Llevas una docena.",
-    "Ganaste un billón.",
-    "Fueron trillones.",
-    "Fueron di­ez viajes.", // a soft hyphen inside the word
-    "Fueron di​ez viajes.", // a zero-width space inside the word
-  ])("rejects a number word: %j", (answer) => {
-    expect(check(answer)).toEqual({ ok: false, reason: "number_word" });
-  });
-
-  it("covers the contract's words, uno, the large cardinals and the quantity words; un and una are allowed", () => {
+  it("covers the contract's words and the review's additions; un, una and quincena are allowed", () => {
     const required = [
       "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce",
       "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte",
@@ -152,9 +130,10 @@ describe("validateAskAnswer", () => {
       "cien", "ciento", "cientos", "mil", "millón", "millones",
       "uno", "billón", "billones", "trillón", "trillones",
       "medio", "media", "mitad", "doble", "triple", "par", "docena", "docenas",
+      "decena", "decenas", "centena", "centenas", "millar", "millares", "cuarto", "cuartos", "tercio", "tercios",
     ];
     for (const word of required) expect(NUMBER_WORDS).toContain(word);
-    for (const article of ["un", "una"]) expect(NUMBER_WORDS).not.toContain(article);
+    for (const allowed of ["un", "una", "quincena"]) expect(NUMBER_WORDS).not.toContain(allowed);
   });
 
   it.each(NUMBER_WORDS.flatMap((word) => [
@@ -162,47 +141,28 @@ describe("validateAskAnswer", () => {
     ["decomposed", word.normalize("NFD")],
     ["upper-case decomposed", word.toUpperCase().normalize("NFD")],
   ]))("rejects every listed word, %s: %j", (_form, word) => {
-    expect(check(`Fueron ${word} viajes.`)).toEqual({ ok: false, reason: "number_word" });
+    expect(check(`Fueron ${word} viajes por {hoy.viajes_pago}.`)).toEqual({ ok: false, reason: "number_word" });
   });
 
-  it("rejects an answer that cites no fact", () => {
-    expect(check("Vas muy bien hoy, sigue así.")).toEqual({ ok: false, reason: "ungrounded" });
-  });
-
-  it("replaces an out_of_scope reply's text with the server's line, whatever the text", () => {
-    for (const text of ["Claro, te cuento un chiste.", "Llevas 5 {x.y} viajes", "ok"]) {
-      expect(check(text, "out_of_scope")).toEqual({
-        ok: true,
-        answer: { kind: "out_of_scope", answer: OUT_OF_SCOPE_ANSWER },
-      });
-    }
+  it("returns the NFC form it validated", () => {
+    const decomposed = "Este di\u0301a llevas {hoy.viajes}.";
+    const result = check(decomposed);
+    expect(result).toEqual({ ok: true, answer: { kind: "answer", answer: "Este día llevas {hoy.viajes}." } });
   });
 
   it("has an out_of_scope line that passes the checks itself", () => {
-    expect(OUT_OF_SCOPE_ANSWER).toBe(
-      "Puedo contestarte sobre tus viajes, tus ganancias, tus horas y tus costos, como los registra Kompara.",
-    );
     expect(validateAskAnswer({ kind: "missing_data", answer: OUT_OF_SCOPE_ANSWER }, new Set()).ok).toBe(true);
   });
 
   it.each([
-    ["an unknown kind", { kind: "advice", answer: "Hola." }],
-    ["a missing kind", { answer: "Hola." }],
-    ["an empty answer", { kind: "answer", answer: "" }],
-    ["an answer over the limit", { kind: "answer", answer: `{hoy.viajes} ${"a".repeat(MAX_ANSWER_CHARS)}` }],
-    ["an answer that is not a string", { kind: "answer", answer: 5 }],
-    ["an out_of_scope answer that is not a string", { kind: "out_of_scope", answer: 5 }],
+    ["a missing kind", { answer: "Hola {hoy.viajes}." }],
+    ["a missing answer", { kind: "answer" }],
     ["an extra key", { kind: "answer", answer: "Hola {hoy.viajes}.", note: "x" }],
     ["a non-object", "Hola."],
+    ["an array", ["answer", "Hola."]],
     ["null", null],
   ])("rejects %s as a bad shape", (_case, output) => {
     expect(validateAskAnswer(output, IDS)).toEqual({ ok: false, reason: "shape" });
-  });
-
-  it("accepts an answer of exactly the limit", () => {
-    const answer = `{hoy.viajes} ${"a".repeat(MAX_ANSWER_CHARS - "{hoy.viajes} ".length)}`;
-    expect(answer).toHaveLength(MAX_ANSWER_CHARS);
-    expect(check(answer).ok).toBe(true);
   });
 });
 

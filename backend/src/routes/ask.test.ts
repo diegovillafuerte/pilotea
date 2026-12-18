@@ -61,12 +61,14 @@ let consoleSpies: MockInstance[];
 
 /**
  * Everything written to the console during the test, one entry per call. Arguments other than
- * strings are inspected in full (no depth limit), so request data inside an object would show.
+ * strings are inspected in full (no limit on depth, array length or string length), so request
+ * data anywhere inside an object or error would show.
  */
 function logged(): string[] {
+  const full = { depth: null, maxArrayLength: null, maxStringLength: null } as const;
   return consoleSpies
     .flatMap((spy) => spy.mock.calls)
-    .map((args) => args.map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: null }))).join(" "));
+    .map((args) => args.map((arg) => (typeof arg === "string" ? arg : inspect(arg, full))).join(" "));
 }
 
 const SETTINGS: AskSettings = { model: "claude-opus-5-5", dailyCap: 20, globalDailyCap: 2000 };
@@ -623,6 +625,28 @@ describe("privacy: nothing from the request body is logged or stored", () => {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
+    }
+  });
+
+  it("on a database failure during admission: createApp's generic 500, and a logged error without the request", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    try {
+      const app = createApp(db as unknown as AppDb, undefined, undefined, {
+        imports: false,
+        billing: false,
+        referrals: false,
+        ask: true,
+      });
+      await db.execute(sql`drop table ask_device_counts`);
+      const res = await post(app as unknown as Hono, marked);
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "Internal server error" });
+
+      const lines = logged().join("\n");
+      expect(lines).toContain("ask_device_counts"); // the failed query reached app.onError's log
+      for (const mark of Object.values(MARK)) expect(lines).not.toContain(mark);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

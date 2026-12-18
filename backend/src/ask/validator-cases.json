@@ -1,0 +1,1088 @@
+{
+  "numberWords": [
+    "cero",
+    "uno",
+    "dos",
+    "tres",
+    "cuatro",
+    "cinco",
+    "seis",
+    "siete",
+    "ocho",
+    "nueve",
+    "diez",
+    "once",
+    "doce",
+    "trece",
+    "catorce",
+    "quince",
+    "dieciséis",
+    "diecisiete",
+    "dieciocho",
+    "diecinueve",
+    "veinte",
+    "veintiún",
+    "veintiuno",
+    "veintiuna",
+    "veintidós",
+    "veintitrés",
+    "veinticuatro",
+    "veinticinco",
+    "veintiséis",
+    "veintisiete",
+    "veintiocho",
+    "veintinueve",
+    "treinta",
+    "cuarenta",
+    "cincuenta",
+    "sesenta",
+    "setenta",
+    "ochenta",
+    "noventa",
+    "cien",
+    "ciento",
+    "cientos",
+    "doscientos",
+    "doscientas",
+    "trescientos",
+    "trescientas",
+    "cuatrocientos",
+    "cuatrocientas",
+    "quinientos",
+    "quinientas",
+    "seiscientos",
+    "seiscientas",
+    "setecientos",
+    "setecientas",
+    "ochocientos",
+    "ochocientas",
+    "novecientos",
+    "novecientas",
+    "mil",
+    "miles",
+    "millón",
+    "millones",
+    "billón",
+    "billones",
+    "trillón",
+    "trillones",
+    "medio",
+    "media",
+    "mitad",
+    "doble",
+    "triple",
+    "par",
+    "docena",
+    "docenas",
+    "decena",
+    "decenas",
+    "centena",
+    "centenas",
+    "millar",
+    "millares",
+    "cuarto",
+    "cuartos",
+    "tercio",
+    "tercios"
+  ],
+  "outOfScopeAnswer": "Puedo contestarte sobre tus viajes, tus ganancias, tus horas y tus costos, como los registra Kompara.",
+  "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÁÉÍÓÚÜÑáéíóúüñ .,;:!?¿¡()\"",
+  "cases": [
+    {
+      "name": "a template whose figures are all placeholders",
+      "kind": "answer",
+      "answer": "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a question around a placeholder",
+      "kind": "answer",
+      "answer": "¿Llevas {hoy.viajes}?",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a placeholder at the start",
+      "kind": "answer",
+      "answer": "{hoy.viajes} viajes llevas hoy.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a placeholder at the end",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a fact id with no dot",
+      "kind": "answer",
+      "answer": "Tu promedio por hora fue {promedio}.",
+      "factIds": [
+        "promedio"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "two placeholders with a word between",
+      "kind": "answer",
+      "answer": "Te deja más {tu.app.mejor} que {tu.app.otra}.",
+      "factIds": [
+        "tu.app.mejor",
+        "tu.app.otra"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a comma and a word between two placeholders",
+      "kind": "answer",
+      "answer": "Tu mejor día fue el {semana.mejor_dia}, con {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a digit inside a placeholder's id",
+      "kind": "answer",
+      "answer": "Tu mejor día fue el {semana.mejor_dia}, con {dias.2.dos}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "an exclamation around a placeholder",
+      "kind": "answer",
+      "answer": "¡Llevas {hoy.viajes}!",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "parentheses around a placeholder",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes_pago} (en {hoy.viajes} viajes).",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "straight quotes and a colon after a placeholder",
+      "kind": "answer",
+      "answer": "Tu día fue \"{semana.mejor_dia}\": rindió {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a semicolon after a placeholder",
+      "kind": "answer",
+      "answer": "Esa dosis de trabajo rindió {hoy.viajes_pago}; tus tresillos también.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "un and una as articles",
+      "kind": "answer",
+      "answer": "Con un viaje más y una hora menos llevas {hoy.viajes}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "quincena is a normal word",
+      "kind": "answer",
+      "answer": "Esta quincena llevas {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a missing_data reply needs no placeholder",
+      "kind": "missing_data",
+      "answer": "Aún no tengo viajes de esta semana.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "a decomposed accent that NFC repairs",
+      "kind": "answer",
+      "answer": "Hoy llevas {hoy.viajes} viajes este di\u0301a.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok",
+      "returns": "Hoy llevas {hoy.viajes} viajes este día."
+    },
+    {
+      "name": "out_of_scope text is replaced by the server's line",
+      "kind": "out_of_scope",
+      "answer": "Claro, te cuento un chiste: 5 + 5.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok",
+      "returns": "Puedo contestarte sobre tus viajes, tus ganancias, tus horas y tus costos, como los registra Kompara."
+    },
+    {
+      "name": "an answer of exactly 500 characters",
+      "kind": "answer",
+      "answer": "{hoy.viajes} aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "an unknown kind",
+      "kind": "advice",
+      "answer": "Descansa.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "shape"
+    },
+    {
+      "name": "an empty answer",
+      "kind": "answer",
+      "answer": "",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "shape"
+    },
+    {
+      "name": "an answer over 500 characters",
+      "kind": "answer",
+      "answer": "{hoy.viajes} aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "shape"
+    },
+    {
+      "name": "an answer that is not a string",
+      "kind": "answer",
+      "answer": 5,
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "shape"
+    },
+    {
+      "name": "an out_of_scope answer that is not a string",
+      "kind": "out_of_scope",
+      "answer": 5,
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "shape"
+    },
+    {
+      "name": "a minus sign and a byte-order mark before a placeholder",
+      "kind": "answer",
+      "answer": "Tu saldo es -\uFEFF{hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a percent sign after a space",
+      "kind": "answer",
+      "answer": "Aceptaste el {hoy.viajes} % de los viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a dollar sign before a space",
+      "kind": "answer",
+      "answer": "Te pagaron $ {hoy.viajes}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "byte-order marks around a letter between two placeholders",
+      "kind": "answer",
+      "answer": "{hoy.viajes}\uFEFFe\uFEFF{dias.dos}",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "bidi overrides around a placeholder",
+      "kind": "answer",
+      "answer": "Hiciste \u202E {hoy.viajes} \u202C viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a zero-width space joining two number words",
+      "kind": "answer",
+      "answer": "Ganaste diez\u200Bmil pesos en {hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "the keycap-ten emoji",
+      "kind": "answer",
+      "answer": "Ganaste {hoy.viajes_pago} en \uD83D\uDD1F viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "mathematical bold letters",
+      "kind": "answer",
+      "answer": "Ganaste {hoy.viajes_pago} en \uD835\uDC1D\uD835\uDC22\uD835\uDC1E\uD835\uDC33 viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "an ASCII digit",
+      "kind": "answer",
+      "answer": "Llevas 5 viajes y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a full-width digit",
+      "kind": "answer",
+      "answer": "Llevas \uFF15 viajes y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a fraction",
+      "kind": "answer",
+      "answer": "Llevas \u00BD hora y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a superscript",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} km\u00B2.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "an em dash",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} viajes \u2014 bien.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a hyphen",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} viajes bien-pagados.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a newline",
+      "kind": "answer",
+      "answer": "Llevas\n{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a tab",
+      "kind": "answer",
+      "answer": "Llevas\t{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a non-breaking space",
+      "kind": "answer",
+      "answer": "Llevas\u00A0{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a soft hyphen inside a word",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} vi\u00ADajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "guillemets",
+      "kind": "answer",
+      "answer": "Tu día, \u00AB{semana.mejor_dia}\u00BB, rindió {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "an apostrophe",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} viajes, 'bien'.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a slash between two placeholders",
+      "kind": "answer",
+      "answer": "Vas {hoy.viajes}/{dias.dos}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a letter from another alphabet",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} \u03B2iajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "an unclosed brace",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a stray closing brace",
+      "kind": "answer",
+      "answer": "Llevas hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "nested braces",
+      "kind": "answer",
+      "answer": "Llevas {{hoy.viajes}}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "a digit glued after a placeholder",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}0 viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "charset"
+    },
+    {
+      "name": "an id not in this request",
+      "kind": "answer",
+      "answer": "Llevas {hoy.km}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "unknown_placeholder"
+    },
+    {
+      "name": "an id that differs only in case",
+      "kind": "answer",
+      "answer": "Llevas {Hoy.viajes}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "unknown_placeholder"
+    },
+    {
+      "name": "spaces inside the braces",
+      "kind": "answer",
+      "answer": "Llevas { hoy.viajes }.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "unknown_placeholder"
+    },
+    {
+      "name": "empty braces",
+      "kind": "answer",
+      "answer": "Llevas {} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "unknown_placeholder"
+    },
+    {
+      "name": "two placeholders in a row",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "only a space between two placeholders",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} {dias.dos} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "only a comma between two placeholders",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}, {dias.dos} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "only a period between two placeholders",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}.{dias.dos} horas.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "a one-letter unit between two placeholders",
+      "kind": "answer",
+      "answer": "Trabajaste {hoy.viajes} h {dias.dos} min.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "only y between two placeholders",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} y {dias.dos}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "only punto between two placeholders",
+      "kind": "answer",
+      "answer": "Tu promedio fue de {hoy.viajes} punto {dias.dos} viajes por hora.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "only Coma between two placeholders",
+      "kind": "answer",
+      "answer": "Fueron {hoy.viajes} Coma {dias.dos} horas.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "a letter glued before a placeholder",
+      "kind": "answer",
+      "answer": "Llevas x{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "a letter glued after a placeholder",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}k viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "a period before a placeholder",
+      "kind": "answer",
+      "answer": "Llevas .{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "a question mark before a placeholder",
+      "kind": "answer",
+      "answer": "Llevas ?{hoy.viajes} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "an opening parenthesis after a placeholder",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes}(viajes).",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "placeholder_boundary"
+    },
+    {
+      "name": "a cardinal",
+      "kind": "answer",
+      "answer": "Llevas cinco viajes y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "a capitalised cardinal",
+      "kind": "answer",
+      "answer": "Llevas Veinte viajes y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "a cardinal without its accent",
+      "kind": "answer",
+      "answer": "Fueron dieciseis horas y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "uno",
+      "kind": "answer",
+      "answer": "Llevas uno y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "media",
+      "kind": "answer",
+      "answer": "Llevas media hora y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "par",
+      "kind": "answer",
+      "answer": "Llevas un par de viajes y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "decena",
+      "kind": "answer",
+      "answer": "Ganaste {hoy.viajes_pago} en una decena de viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "cuarto",
+      "kind": "answer",
+      "answer": "Ganaste {hoy.viajes_pago} en un cuarto de hora.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "millones",
+      "kind": "answer",
+      "answer": "Ganaste millones con {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "a decomposed accent that NFC turns into a number word",
+      "kind": "answer",
+      "answer": "Fueron diecise\u0301is viajes y {hoy.viajes_pago}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "number_word"
+    },
+    {
+      "name": "an answer that cites no fact",
+      "kind": "answer",
+      "answer": "Vas muy bien hoy, sigue así.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ungrounded"
+    }
+  ]
+}

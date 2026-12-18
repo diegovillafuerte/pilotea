@@ -53,12 +53,19 @@ export const OUT_OF_SCOPE_ANSWER =
   "Puedo contestarte sobre tus viajes, tus ganancias, tus horas y tus costos, como los registra Kompara.";
 
 /**
+ * Every character an answer may use outside its placeholders: the Spanish letters, the ASCII space
+ * and . , ; : ! ? ¿ ¡ ( ) ". Nothing else: no digits in any script, no other whitespace, no format or
+ * bidi controls, no dashes, no symbols, no emoji, no letters of other alphabets or styled letters.
+ * The phone mirrors it (validator-cases.json).
+ */
+export const ANSWER_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÁÉÍÓÚÜÑáéíóúüñ .,;:!?¿¡()"';
+
+/**
  * Spanish number words an answer may not contain outside a placeholder: the cardinals, and words
- * that state a quantity (medio, doble, par, docena...). "un" and "una" are left out: they are
- * articles far more often than figures. Matching is on whole words after folding the whole text
- * outside placeholders ({@link foldText}: lower-case, NFD, combining marks and invisible format
- * characters removed), so "Dieciseis", "millon", a decomposed "dieciséis" and a soft hyphen inside
- * "di-ez" all match. The phone mirrors this list and rule.
+ * that state a quantity (medio, doble, par, docena, cuarto...). "un" and "una" are left out: they
+ * are articles far more often than figures. Matched on whole words after {@link foldWord}, so
+ * "Dieciseis" and "MILLON" match too. The phone mirrors this list (validator-cases.json).
  */
 export const NUMBER_WORDS: readonly string[] = [
   "cero", "uno",
@@ -74,40 +81,51 @@ export const NUMBER_WORDS: readonly string[] = [
   "ochocientos", "ochocientas", "novecientos", "novecientas",
   "mil", "miles", "millón", "millones", "billón", "billones", "trillón", "trillones",
   "medio", "media", "mitad", "doble", "triple", "par", "docena", "docenas",
+  "decena", "decenas", "centena", "centenas", "millar", "millares",
+  "cuarto", "cuartos", "tercio", "tercios",
 ];
 
-/** Lower-case, decompose, then drop combining marks (\p{M}) and invisible format characters (\p{Cf}). */
-function foldText(text: string): string {
-  return text.toLowerCase().normalize("NFD").replace(/[\p{M}\p{Cf}]/gu, "");
+const ACCENTS: Record<string, string> = { á: "a", é: "e", í: "i", ó: "o", ú: "u", ü: "u", ñ: "n" };
+
+/** Lower-case and strip the accents of a word already in {@link ANSWER_ALPHABET}. */
+function foldWord(word: string): string {
+  return word.toLowerCase().replace(/[áéíóúüñ]/g, (ch) => ACCENTS[ch]!);
 }
 
-const FOLDED_NUMBER_WORDS = new Set(NUMBER_WORDS.map(foldText));
+const FOLDED_NUMBER_WORDS = new Set(NUMBER_WORDS.map(foldWord));
+/** Text between two placeholders that would read as a decimal point or comma. */
+const DECIMAL_WORDS = new Set(["punto", "coma"]);
+const ALPHABET = new Set(ANSWER_ALPHABET);
 const PLACEHOLDER = /\{([^{}]*)\}/g;
 /** What may come right before a placeholder (besides the start of the text). */
-const BEFORE_PLACEHOLDER = /[\s(¿¡"«]/u;
+const BEFORE_PLACEHOLDER = new Set([" ", "(", "¿", "¡", '"']);
 /** What may come right after a placeholder (besides the end of the text). */
-const AFTER_PLACEHOLDER = /[\s.,;:!?)"»]/u;
+const AFTER_PLACEHOLDER = new Set([" ", ".", ",", ";", ":", "!", "?", ")", '"']);
+const WORD = /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/g;
 
 export type AskRejection =
   | "shape"
+  | "charset"
   | "unknown_placeholder"
   | "placeholder_boundary"
-  | "digit"
   | "number_word"
   | "ungrounded";
 
 /**
- * Check a parsed model reply before it reaches the phone. In order, the first failure is the reason:
+ * Check a parsed model reply before it reaches the phone. The invariant: outside placeholders, an
+ * answer is plain Spanish prose in {@link ANSWER_ALPHABET}. In order, the first failure is the reason:
  * 1. `shape`: `{ kind, answer }` with a known kind and a string answer. A reply of kind
- *    `out_of_scope` then passes with {@link OUT_OF_SCOPE_ANSWER} in place of its text; for the
- *    others, the answer must also be 1 to {@link MAX_ANSWER_CHARS} characters.
- * 2. `unknown_placeholder`: every `{...}` names a fact id of this request, and no other brace appears.
- * 3. `placeholder_boundary`: right before each placeholder, the start of the text, whitespace or one
- *    of ( ¿ ¡ " «; right after it, the end of the text, whitespace or one of . , ; : ! ? ) " »; and
- *    at least one letter between two placeholders. Otherwise substitution can join figures ("99") or
- *    change one ("-$1,234", "9%").
- * 4. `digit`: outside placeholders, no numeric character (Unicode category N: digits in any script,
- *    fractions, superscripts).
+ *    `out_of_scope` then passes with {@link OUT_OF_SCOPE_ANSWER} in place of its text. The other
+ *    answers are normalised to NFC (what is checked and returned) and must be 1 to
+ *    {@link MAX_ANSWER_CHARS} characters.
+ * 2. `charset`: outside well-formed `{...}` placeholders, every character is in
+ *    {@link ANSWER_ALPHABET} (so a stray brace fails here too).
+ * 3. `unknown_placeholder`: every placeholder names a fact id of this request.
+ * 4. `placeholder_boundary`: right before each placeholder, the start of the text, a space or one of
+ *    ( ¿ ¡ "; right after it, the end of the text, a space or one of . , ; : ! ? ) "; and between
+ *    two placeholders at least one word of two or more letters, and not just "punto" or "coma".
+ *    Otherwise substitution can join figures ("99"), attach a unit ("9 h 2 min") or read as a
+ *    decimal ("9 punto 2").
  * 5. `number_word`: outside placeholders, no word of {@link NUMBER_WORDS}.
  * 6. `ungrounded`: a reply of kind `answer` cites at least one fact by placeholder.
  */
@@ -117,33 +135,37 @@ export function validateAskAnswer(
 ): { ok: true; answer: AskAnswer } | { ok: false; reason: AskRejection } {
   const parsed = replyShape.safeParse(output);
   if (!parsed.success) return { ok: false, reason: "shape" };
-  const { kind, answer } = parsed.data;
+  const { kind } = parsed.data;
   if (kind === "out_of_scope") return { ok: true, answer: { kind, answer: OUT_OF_SCOPE_ANSWER } };
+  const answer = parsed.data.answer.normalize("NFC");
   if (answer.length < 1 || answer.length > MAX_ANSWER_CHARS) return { ok: false, reason: "shape" };
+
+  const outside = answer.replace(PLACEHOLDER, " ");
+  for (const ch of outside) {
+    if (!ALPHABET.has(ch)) return { ok: false, reason: "charset" };
+  }
 
   const placeholders = [...answer.matchAll(PLACEHOLDER)];
   if (placeholders.some((match) => !factIds.has(match[1]!))) return { ok: false, reason: "unknown_placeholder" };
-  const outside = answer.replace(PLACEHOLDER, " ");
-  if (/[{}]/.test(outside)) return { ok: false, reason: "unknown_placeholder" };
 
   for (const [i, match] of placeholders.entries()) {
     const start = match.index;
     const end = start + match[0].length;
     const before = answer[start - 1];
     const after = answer[end];
+    if (before !== undefined && !BEFORE_PLACEHOLDER.has(before)) return { ok: false, reason: "placeholder_boundary" };
+    if (after !== undefined && !AFTER_PLACEHOLDER.has(after)) return { ok: false, reason: "placeholder_boundary" };
     const next = placeholders[i + 1];
-    if (
-      (before !== undefined && !BEFORE_PLACEHOLDER.test(before)) ||
-      (after !== undefined && !AFTER_PLACEHOLDER.test(after)) ||
-      (next !== undefined && !/\p{L}/u.test(answer.slice(end, next.index)))
-    ) {
-      return { ok: false, reason: "placeholder_boundary" };
+    if (next !== undefined) {
+      const words = (answer.slice(end, next.index).match(WORD) ?? []).map(foldWord);
+      if (!words.some((word) => word.length >= 2) || (words.length === 1 && DECIMAL_WORDS.has(words[0]!))) {
+        return { ok: false, reason: "placeholder_boundary" };
+      }
     }
   }
 
-  if (/\p{N}/u.test(outside)) return { ok: false, reason: "digit" };
-  for (const word of foldText(outside).match(/\p{L}+/gu) ?? []) {
-    if (FOLDED_NUMBER_WORDS.has(word)) return { ok: false, reason: "number_word" };
+  for (const word of outside.match(WORD) ?? []) {
+    if (FOLDED_NUMBER_WORDS.has(foldWord(word))) return { ok: false, reason: "number_word" };
   }
   if (kind === "answer" && placeholders.length === 0) return { ok: false, reason: "ungrounded" };
   return { ok: true, answer: { kind, answer } };
@@ -166,11 +188,12 @@ Each request gives you, as JSON, the driver's "question"; "facts", the figures t
 # Placeholders
 Write every figure as a placeholder: the fact's id in curly braces, copied exactly, for example {hoy.viajes}. The app replaces each placeholder with the fact's value before the driver sees it, so your answer can only show figures the app itself shows.
 
-- Outside placeholders, write no digits, no number words (uno, dos, tres, diez, veinte, cien, mil, millón and the rest) and no words for a quantity (medio, media, mitad, doble, triple, par, docena). "un" and "una" as articles are fine ("un viaje", "una hora").
+- Outside placeholders, write only letters, spaces and these marks: . , ; : ! ? ¿ ¡ ( ) and the straight double quote ". No digits, no dashes or hyphens, no other symbols ($, %, /, «, ', and the like), no line breaks, no emoji.
+- Write no number words (uno, dos, tres, diez, veinte, cien, mil, millón and the rest) and no words for a quantity (medio, media, mitad, doble, triple, par, docena, decena, cuarto, tercio and the like). Say "promedio" rather than "media" or "medio", and avoid "par". "un" and "una" as articles are fine ("un viaje", "una hora").
 - Use only ids from this request's facts. Use curly braces for nothing else.
-- Put a space or sentence punctuation around every placeholder: right before it, a space, the start of the answer, or one of ( ¿ ¡ " «; right after it, a space, the end of the answer, or one of . , ; : ! ? ) " ».
-- Never put two placeholders in a row: always write at least one word between them ("{hoy.viajes_pago} en {hoy.viajes} viajes").
-- Values already carry their currency sign and units, so never glue "$", "-", "%" or a unit to a placeholder, and don't add "pesos", "km" or the like after one.
+- Put a space or punctuation around every placeholder: right before it, a space, the start of the answer, or one of ( ¿ ¡ "; right after it, a space, the end of the answer, or one of . , ; : ! ? ) ".
+- Never put two placeholders in a row: between two, write at least one word of two or more letters ("{hoy.viajes_pago} en {hoy.viajes} viajes"). "y" alone, a unit, "punto" or "coma" is not enough.
+- Values already carry their currency sign and units, so don't add a sign, "pesos", "km", "h" or any other unit next to a placeholder.
 - Non-numeric values (a day, an app, a time of day) go in as placeholders too when you mention them.
 - Use only the facts that answer the question; leave the rest out.
 
