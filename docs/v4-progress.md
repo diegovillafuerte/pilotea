@@ -684,7 +684,7 @@ same way (F9 above), the screen-sharing dialog says "tus ofertas", the WhatsApp 
 then the parser version apps hold) and ends rolling forward, with the sign-in recount and journal-only migrations
 written down as operator steps. On the emulator, a DiDi card kept one row with its values across the reader switched
 off and on, both with DiDi in front and through Settings, and Uber, DiDi and Pon Tu Precio cards drew their chips at
-1.0 and 2.0 text (`.session-captures/v5-proud-20261217/emulator/fix2/`). Tests: 2,474 Android unit tests, none
+1.0 and 2.0 text. Tests: 2,474 Android unit tests, none
 failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
 ### Device checklist for 0.3.1 (S25)
