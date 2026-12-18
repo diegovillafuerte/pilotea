@@ -6,7 +6,7 @@ import { devices, drivers, fixtureReports, imports, otpCodes, subscriptions } fr
 import { requireBearer } from "../middleware/auth.js";
 import { effectiveTier } from "../subscriptions/status.js";
 import type { SubscriptionStatus } from "../subscriptions/verifier.js";
-import type { DriverProfile } from "../auth/otp.js";
+import { lockPhone, type DriverProfile } from "../auth/otp.js";
 import type { Database } from "../db/client.js";
 import type { StorageAdapter } from "../imports/storage.js";
 import { storageFromEnv } from "../imports/storage.js";
@@ -166,7 +166,8 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
   //      or stalled R2 call must not hold a DB connection or row lock). Fail closed: if any delete
   //      fails, Postgres is left untouched and the request 503s so the client can retry. Originals
   //      already deleted stay deleted (nothing reads them back), and deleteFile is idempotent.
-  //   2. Delete the driver row under a FOR UPDATE lock, unless an import landed after the
+  //   2. Take the phone's lock (shared with sign-in, so no code is issued or verified meanwhile),
+  //      then delete the driver row under a FOR UPDATE lock, unless an import landed after the
   //      snapshot (its originals weren't deleted): then 409, and the retry's snapshot includes it.
   //      While the lock is held, a racing import insert blocks on its FK check, then fails once
   //      the driver is gone, and POST /v1/imports removes that upload itself.
@@ -196,6 +197,13 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
 
     const cleared = new Set(snapshot.map((r) => r.id));
     const outcome = await db.transaction(async (tx) => {
+      // The phone's lock comes before any row lock, as in sign-in (lockPhone); a driver's phone never changes.
+      const [known] = await tx
+        .select({ phone: drivers.phone })
+        .from(drivers)
+        .where(eq(drivers.id, driverId));
+      if (!known) return "not_found" as const;
+      await lockPhone(tx, known.phone);
       const [driver] = await tx
         .select({ id: drivers.id, phone: drivers.phone })
         .from(drivers)

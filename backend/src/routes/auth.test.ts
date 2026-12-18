@@ -9,7 +9,9 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
 import { createApp } from "../app.js";
+import * as schema from "../db/schema.js";
 import { devices, drivers, otpCodes, otpSendCounts, sessions } from "../db/schema.js";
 import { OTP_GLOBAL_MAX_PER_HOUR, OTP_MAX_ATTEMPTS } from "../auth/tokens.js";
 import type { MessageSender } from "../auth/message-sender.js";
@@ -215,6 +217,46 @@ describe("one-time codes under concurrent requests", () => {
     await Promise.all(Array.from({ length: 10 }, () => post("/v1/auth/otp/request", { phone: PHONE })));
     expect(sender.sent).toHaveLength(3);
     expect(await db.select().from(otpCodes)).toHaveLength(3);
+  });
+});
+
+describe("one lock per phone", () => {
+  // pglite runs one transaction at a time, so two of these cannot be raced here (TD-V4-50 (1)). The statements each
+  // path sends show the order instead: the phone's lock first, then any row lock. Issuing, verifying and deleting
+  // the account therefore run one after another for a phone: a code issued during a verification is not consumed
+  // by it, a deletion and a verification never hold each other's rows, and no code lands unseen by a deletion.
+  const ROW_LOCK = /\bfor update\b|^\s*(insert into|update|delete from)\b/i;
+
+  it("issuing, verifying and deleting each take the phone's lock before any row lock", async () => {
+    const log: { query: string; params: unknown[] }[] = [];
+    const logged = drizzle(db.$client, {
+      schema,
+      logger: { logQuery: (query, params) => void log.push({ query, params }) },
+    });
+    const loggedApp = createApp(logged as unknown as Parameters<typeof createApp>[0], sender, storage);
+    const order = async (path: string, init: RequestInit) => {
+      log.length = 0;
+      const res = await loggedApp.request(path, init);
+      const lock = log.findIndex((s) => s.query.includes("pg_advisory_xact_lock"));
+      const rowLock = log.findIndex((s) => ROW_LOCK.test(s.query));
+      return { status: res.status, key: log[lock]?.params, first: lock >= 0 && lock < rowLock, res };
+    };
+    const json = { "content-type": "application/json" };
+
+    const issued = await order("/v1/auth/otp/request", {
+      method: "POST", headers: json, body: JSON.stringify({ phone: PHONE }),
+    });
+    const verified = await order("/v1/auth/otp/verify", {
+      method: "POST", headers: json, body: JSON.stringify({ phone: PHONE, code: sender.lastCodeFor(PHONE) }),
+    });
+    const token = ((await verified.res.json()) as { token: string }).token;
+    const deleted = await order("/v1/me", { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+
+    for (const path of [issued, verified, deleted]) {
+      expect({ status: path.status, key: path.key, first: path.first }).toEqual({
+        status: 200, key: [`otp|${PHONE}`], first: true,
+      });
+    }
   });
 });
 

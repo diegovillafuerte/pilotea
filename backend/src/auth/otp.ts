@@ -50,14 +50,24 @@ function profileOf(row: typeof drivers.$inferSelect): DriverProfile {
 }
 
 /**
+ * Take the phone's lock for the rest of the transaction. Issuing a code, verifying one and deleting the account take
+ * it first, before any row lock, so for one phone they run one after another: a code issued during a verification is
+ * not consumed by it, a deletion and a verification never wait on each other's rows, and no code is written while a
+ * deletion sweeps the phone's codes.
+ */
+export async function lockPhone(tx: Queryable, phone: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`otp|${phone}`}))`);
+}
+
+/**
  * Request an OTP for `phone`. Returns whether a code was actually sent; the route always responds
  * 200 regardless, to avoid phone-number enumeration. A code is sent only while both limits have room:
  * - per phone: {@link OTP_RATE_LIMIT_MAX} codes per {@link OTP_RATE_LIMIT_WINDOW_MINUTES}, counted
  *   from `otp_codes`;
  * - across every phone: {@link OTP_GLOBAL_MAX_PER_HOUR} sends per clock hour, counted in
  *   `otp_send_counts`, which account deletion does not touch.
- * The check and the insert run in one transaction holding a per-phone advisory lock, so concurrent
- * requests for a phone cannot all pass the same count. Codes older than {@link OTP_RETENTION_HOURS}
+ * The check and the insert run in one transaction holding the phone's lock ({@link lockPhone}), so
+ * concurrent requests for a phone cannot all pass the same count. Codes older than {@link OTP_RETENTION_HOURS}
  * are deleted on the way. The message itself is sent after the commit.
  */
 export async function requestOtp(
@@ -68,7 +78,7 @@ export async function requestOtp(
   const code = generateOtpCode();
 
   const admitted = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`otp|${phone}`}))`);
+    await lockPhone(tx, phone);
 
     const windowStart = new Date(Date.now() - OTP_RATE_LIMIT_WINDOW_MINUTES * 60 * 1000);
     const rows = await tx
@@ -114,8 +124,8 @@ export async function requestOtp(
  * the anonymous `deviceId` if no other account holds it, mints a 30-day
  * session, and returns the raw token plus the driver profile.
  *
- * Security properties (one transaction, the challenge row locked FOR UPDATE, so
- * concurrent verifications of a phone run one after another):
+ * Security properties (one transaction holding the phone's lock, {@link lockPhone}, so
+ * verifications, code requests and account deletion of a phone run one after another):
  * - Only the newest unconsumed, unexpired code for the phone is considered.
  * - A wrong guess increments `attempts` in SQL; once {@link OTP_MAX_ATTEMPTS} is
  *   hit the code is dead (treated as invalid) to bound brute force.
@@ -131,6 +141,8 @@ export async function verifyOtp(
   const now = new Date();
 
   return db.transaction(async (tx): Promise<VerifyResult> => {
+    await lockPhone(tx, phone);
+
     // Newest live challenge for this phone.
     const [challenge] = await tx
       .select()
