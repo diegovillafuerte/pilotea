@@ -65,8 +65,8 @@ class ReferralRepository @Inject constructor(
         if (trimmed.isEmpty()) {
             return ReferralResult.Failure(EMPTY_CODE_MESSAGE, status = null)
         }
-        val deviceId = deviceIdProvider.deviceId()
-        return runCall { api.redeemReferral(ReferralRedeemBody(code = trimmed, deviceId = deviceId)) }
+        // Inside runCall: a device id the Keystore cannot open now is a retryable failure, never a crash.
+        return runCall { api.redeemReferral(ReferralRedeemBody(code = trimmed, deviceId = deviceIdProvider.deviceId())) }
     }
 
     private suspend fun <T> runCall(block: suspend () -> T): ReferralResult<T> = try {
