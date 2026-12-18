@@ -74,10 +74,14 @@ class OnboardingViewModel @Inject constructor(
         if (saved.contains("entry")) { _loaded.value = true; refresh(); return }
         saved["entry"] = entry
         viewModelScope.launch {
-            val consent = settings.settings.first().readerDisclosureAccepted
+            // TD-V4-110: an answer that cannot be read is asked again, never skipped, and is neither given nor refused.
+            val consent = try { settings.settings.first().readerDisclosureAccepted } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
             go(when (entry) {
                 OnboardingEntry.FIRST_RUN -> OnboardingPage.PITCH
-                OnboardingEntry.RECOVERY -> if (consent) OnboardingPage.ACCESSIBILITY else OnboardingPage.DISCLOSURE
+                OnboardingEntry.RECOVERY -> if (consent == true) OnboardingPage.ACCESSIBILITY else OnboardingPage.DISCLOSURE
                 OnboardingEntry.BATTERY -> OnboardingPage.BATTERY
             })
             _loaded.value = true
