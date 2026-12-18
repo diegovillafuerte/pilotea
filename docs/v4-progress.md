@@ -915,20 +915,29 @@ Branch `chore/e011-debt` (from `feat/s025-ask-kompara`, still 0.3.1). Each entry
 - *TD-V4-79.* Tus costos reads the day from `clock.moments()`, as Ajustes does, so its rows and "En total" change at
   midnight. An open expense sheet updates its notice, Quitar and the removal dialog's date as the day changes and never
   resets the draft. The car sheet's dialog takes its date when it is shown.
-- *TD-V4-80.* `CarWeek.coveredOn` decides covered, "Te faltan" and "Tuyo" on both sides rounded to the centavo (half up),
-  and "Tuyo" never goes below zero. Trip contributions are unchanged. Codex's $200 week ($8,000 a year + $200 a month, one
-  $234.10 trip of 12 km) now reads covered through `weekSnapshot`; a week a centavo short still reads short.
+- *TD-V4-80 (narrowed, not closed).* `CarWeek.coveredOn` decides covered, "Te faltan" and "Tuyo" on both sides rounded to
+  the centavo (half up), and "Tuyo" never goes below zero. Trip contributions are unchanged. Codex's $200 week ($8,000 a
+  year + $200 a month, one $234.10 trip of 12 km) now reads covered through `weekSnapshot`; a week a centavo short still
+  reads short. Ties on a fraction of a centavo, and any week within 50 centavos under its bill, can still read "Te faltan
+  $0" (Codex's $200.125 week); what remains is in the entry.
 - *TD-V4-81.* `CarCharge` keeps the weekly amount and divides it once, so the unlinked day and month ledgers print "$243 ÷ 7
   días" for a $242.50 bill, not $242.
 - *TD-V4-82.* Gasolina / Eléctrico are radio buttons to TalkBack (`SettingsValueRow(selected = …)` in a `selectableGroup`).
   "Datos ilimitados" is still a checkbox.
 - *TD-V4-91.* The shell refreshes the app config when the app comes to the foreground, under its 6-hour TTL, and
-  `refresh()` runs one at a time, so start-up and the first foreground share one request. A 404 from `POST /v1/ask` hides
-  the icon at once (only the cached Ask flag is written), and the open screen shows "Por ahora no puedo contestar. Intenta
-  más tarde." once, then hides its field, Enviar and microphone. No connection and a 503 change nothing.
+  `refresh()` runs one at a time, so start-up and the first foreground share one request. A 404 on the question itself (not
+  on registering the device) is only a candidate: the phone fetches the config at once, under the same lock, and Ask is
+  switched off only if that fetch says `askEnabled = false`. That fetch is cached as any refresh is, the paywall flag and the
+  TTL's start included. Switched off, the icon goes and the open screen shows "Por ahora no puedo contestar. Intenta más
+  tarde." once, then hides its field, Enviar and microphone. An unconfirmed 404, no connection or a 503 is "unavailable" and
+  the driver can ask again. New debt: TD-V4-103, TD-V4-104.
+- *Codex re-review.* An open expense sheet whose midnight re-read fails keeps its fields and only adds the load error. Tests
+  were tightened where Codex showed a regression could pass: the refresh lock (explicit synchronisation instead of a delay;
+  with the lock removed, two tests now fail) and Quitar changing at midnight.
 - *TD-018 (backend).* PR-A had already made dry runs skip the storage write (`e168acbe`), so only the entry was closed. One
   test now also checks that storage holds only the real import's original.
 
 No string the driver sees is new or changed. No baseline moved. Gate (`verifyReadOnlyCapture assembleDebug
-testDebugUnitTest lintDebug lintRelease --rerun-tasks`): 2,590 unit tests, none failed or skipped. Backend `pnpm test`
+testDebugUnitTest lintDebug lintRelease --rerun-tasks`): 2,590 unit tests, none failed or skipped; after the Codex
+re-review, 2,595. Backend `pnpm test`
 (818) and `pnpm typecheck` are green.
