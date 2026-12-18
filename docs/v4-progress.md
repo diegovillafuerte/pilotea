@@ -701,9 +701,13 @@ to default settings, which would ask the driver again for consent and limits. Ca
 The screens behind the root read only after it succeeded, and DataStore then serves them from memory. The readers that
 run with no screen (start-up scheduling in `KomparaApplication`, the reader's readiness monitor, the watchdog, the
 overlay, `MainActivity`'s summary catch-up, the workers) cannot crash the process: each runs under an exception handler
-or a catch. But if the first read of the process fails, the readiness monitor and the watchdog stop until the process
-restarts (TD-V4-77). A corrupt file stays corrupt, so retrying cannot fix it (TD-V4-76). Tests: 2,497 Android unit
-tests, none failed or skipped; the gate above plus `lintRelease` passes.
+or a catch. The readiness monitor and the watchdog usually make the process's first read; after a failed one they read
+again (`retryReadFailures`: an `IOException` only, after 1, 2, 4, 8 and 16 s, then every 30 s) and recover on their own
+once the file reads, with no process restart (the accessibility service keeps the process alive). Meanwhile the stored
+answer stays unknown, the reader stays closed, and no outage notice is posted or taken down; the watchdog's channel
+migration writes are tried again the same way. A file that reads sees no extra read, wait or value. The overlay still
+stops for its service session on a failed read (TD-V4-96). A corrupt file stays corrupt, so retrying cannot fix it
+(TD-V4-95). Tests: 2,514 Android unit tests, none failed or skipped; the gate above plus `lintRelease` passes.
 
 ### Real cards replayed on the emulator (2026-12-17)
 
