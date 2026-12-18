@@ -839,7 +839,8 @@ Ganancias, Comparar, IMSS or Ajustes show. Nothing about a live offer is asked o
   trip; the wire bounds (id pattern, 150 facts, labels 160, values 60, 20 missing items) are enforced by dropping what would
   break them.
 - *No trips yet.* With no trip ever taken (`PeriodMoneyRepository.hasTakenTrip`, the same rule Ganancias counts trips by:
-  an accepted trip, one whose fare was never read included; offers seen, declined or left do not count), the phone answers
+  an accepted trip, one whose fare was never read included; offers seen, declined or left do not count; the ledger is read
+  newest first, 50 trips at a time, never all at once), the phone answers
   itself: "Todavía no tengo viajes tuyos. Cuando el semáforo lea las ofertas de tus primeros viajes, te podré contestar."
   No request is made.
 - *The check* (`sync/ask/AskAnswerCheck.kt`). The server's `validateAskAnswer` rule for rule and in the same order (shape,
@@ -854,11 +855,13 @@ Ganancias, Comparar, IMSS or Ajustes show. Nothing about a live offer is asked o
   who listens and reads aloud; "Acepto" stores it, "Ahora no" goes back. It is read from storage at the moment of asking.
   Tus datos shows "Pregúntale a Kompara" only once accepted; "Retirar" withdraws it and the next visit asks again; "Qué
   sale del teléfono" then lists it. The rest of the app is the same either way. Storage fails closed: settings that cannot
-  be read are no consent; an "Acepto" that cannot be saved keeps the consent up with "No pudimos guardar tu respuesta.
+  be read are no consent (read again once an "Acepto" is saved, so storage that recovers lands on the questions); an
+  "Acepto" that cannot be saved keeps the consent up with "No pudimos guardar tu respuesta.
   Inténtalo otra vez."; a config that cannot be read hides the icon. Nothing of it can crash the shell (`AskStorageTest`).
 - *Voice.* In: the system's speech activity (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`, `es-MX`), so no microphone
   permission; a phone without one shows no microphone. Out: `TextToSpeech` only with an installed Spanish voice that needs no
-  network (`isNetworkConnectionRequired` false, no `notInstalled` or network-synthesis feature), Mexican first, set with
+  network (`isNetworkConnectionRequired` false, its features known and with no `notInstalled` or network-synthesis
+  feature), Mexican first, set with
   `setVoice` and checked again before every utterance; with none, a null voice or a refused `setVoice`, the answer is shown
   and nothing is said (`TtsSpeakerTest`). The reply to a spoken question is read aloud (any reply, the error lines
   included), a typed one is not; speech stops when the driver asks again or the screen stops. The manifest adds two
@@ -902,5 +905,5 @@ direcciones ni datos de pasajeros."
 `AskStorageTest`, `TtsSpeakerTest`, `AskScreenTest`, `AskEntryTest` (`:ui`); `src/ask/ask.test.ts` (backend, the prompt's
 examples). Baselines: `ask_consent_*`, `ask_empty_*`, `ask_answers_*` (day 393 1× and night 360 2× each); the Codex round
 re-recorded `ask_consent_*` only (the new wording); no earlier baseline changed. Gate (`verifyReadOnlyCapture
-assembleDebug testDebugUnitTest lintDebug lintRelease`): 2,572 unit tests, none failed or skipped; the merged manifest's ten
-permissions are the same as before; backend `pnpm test` (818) and `pnpm typecheck` green. Open debt: TD-V4-83 to TD-V4-92.
+assembleDebug testDebugUnitTest lintDebug lintRelease`): 2,576 unit tests, none failed or skipped; the merged manifest's ten
+permissions are the same as before; backend `pnpm test` (818) and `pnpm typecheck` green. Open debt: TD-V4-83 to TD-V4-94.

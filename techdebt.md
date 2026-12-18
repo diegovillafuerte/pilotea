@@ -1321,3 +1321,18 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** S-025, Codex review. Kompara stores nothing of a question or a reply, but Android takes a thumbnail of the screen for Recents as it does for any app, so the conversation on screen when the driver leaves can show there until the task is replaced or closed.
 - **Why deferred:** it is the system's, as for every screen; the figures are the driver's own and on their own phone.
 - **When to fix:** if the founder wants it hidden: on API 33+ call `Activity.setRecentsScreenshotEnabled(false)` while the Ask screen is open (and back on when it closes); older versions would need `FLAG_SECURE`, which the app does not use (it would block the driver's own screenshots, `docs/play-compliance.md`).
+
+## TD-V4-93: takenTrips counts an accepted trip with a read fare and no distance, which Ganancias counts nowhere
+
+- **Date / severity:** 2026-12-18 / Low (no capture path writes that row today).
+- **Context:** S-025, Codex review. `takenTrips()` (`data/rollup/CapturedIncome.kt`, the rule `PeriodMoneyRepository.hasTakenTrip` uses for Ask Kompara's history) keeps every taken trip. Ganancias counts a taken trip either as money (`capturedIncomeRecords`, which also needs a distance, ~13-14) or as a missing fare (`unreadFareTrips`, which needs the fare unread, ~36, ~43-45). An accepted trip whose fare was read but whose distance is missing falls in neither, yet counts as history for Ask. Offer capture always freezes a distance with the fare, so no such row is written today.
+- **Why deferred:** no row of that shape exists; the fix is a decision on what such a trip is.
+- **When to fix:** if a path ever writes a trip with a fare and no distance (an import, a correction): decide whether Ganancias counts it, and keep `takenTrips` equal to the union of the two categories (a test over both).
+
+## TD-V4-94: an unreadable settings file crashes the app at start-up
+
+- **Date / severity:** 2026-12-18 / High. It predates E-011: it is in 0.3.1 (present at `2f618915`, before any Ask Kompara work). Codex found it while reviewing Ask Kompara.
+- **Context:** the root view model (`RootViewModel`, `ui/onboarding/OnboardingViewModel.kt` ~197-198) maps `SettingsRepository.settings` straight into `stateIn`. If the preferences file cannot be read (DataStore throws, for example on a corrupted file or a failed read), the exception ends that collection in `viewModelScope` and crashes the process before any screen shows, on every launch until the file is readable again.
+- **Why deferred:** outside S-025; the brief kept this round to Ask Kompara.
+- **When to fix:** before beta: handle the read failure before `stateIn` (rethrowing cancellation), and route to a start-up error with a retry instead of crashing; test it with a store whose read throws, as `AskStorageTest` does for Ask.
+
