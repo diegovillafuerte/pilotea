@@ -95,6 +95,16 @@ class CostsScreenTest {
         compose.onNodeWithText("Tu meta y tu mínimo pasan a $11.00 y $9.00.").assertExists()
         compose.onNode(hasText("Bruto") and isSelectable()).assertIsSelected()
     }
+    /** Costs loaded, settings not read yet (the state the screen starts in): no basis is shown as the driver's. */
+    @Test fun `a basis not read yet shows neither side chosen and cannot be tapped`() {
+        val read = settings.costs("J3")
+        val bases = mutableListOf<mx.kompara.data.settings.RateBasis>()
+        compose.setContent { KomparaTheme { CostProfileContent(CostEditorState(read.saved, read.draft, typical = false), {}, {},
+            choose = { bases += it }) } }
+        for (side in listOf("Neto", "Bruto"))
+            compose.onNode(hasText(side) and isSelectable()).performScrollTo().assertIsNotSelected().assertIsNotEnabled().performClick()
+        assertEquals(emptyList<mx.kompara.data.settings.RateBasis>(), bases)
+    }
     @Test fun `input sheets switch fuel retain values and accept direct numeric entry`() {
         var state by mutableStateOf(settings.costs("J3").copy(field = CostField.FUEL))
         var saves = 0

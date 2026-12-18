@@ -88,7 +88,7 @@ class SettingsFixture(context: Context) {
         var editor = CostProfileInputs.from(inputs)
         if (frame == "electric") editor = editor.copy(isEv = true, kwhPer100Km = "18", costPerKwhMxn = "3.50")
         if (frame == "direct") editor = editor.copy(direct = true, directPerKm = Formatters.formatMxn(cost).removePrefix("$"))
-        return CostEditorState(editor, editor, typical = false, car = "${Formatters.formatMxnWhole(car)} a la semana")
+        return CostEditorState(editor, editor, typical = false, basis = RateBasis.NET, car = "${Formatters.formatMxnWhole(car)} a la semana")
     }
 }
 

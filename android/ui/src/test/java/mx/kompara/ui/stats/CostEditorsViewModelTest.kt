@@ -249,15 +249,47 @@ class CostEditorsViewModelTest {
             val failed = withContext(Dispatchers.Default) { withTimeout(10_000) { vm.state.first { !it.switching && it.error != null } } }
             assertEquals("No pudimos guardar el ajuste. Inténtalo otra vez.", failed.error)
             assertEquals(RateBasis.GROSS, failed.basis); assertEquals(null, failed.basisResult)
+            assertEquals("nothing was written during the outage", writes, file.writes)
             file.readsAgain(withBasis(stored, RateBasis.NET))
+            // Storage is back but the screen still shows the basis it kept (Bruto): a tap on Neto, the stored basis already,
+            // converts nothing; the switch re-reads the stored basis in its own transaction.
+            vm.switchBasis(RateBasis.NET); runCurrent()
+            val between = h.prefs.settings.first()
+            assertEquals(RateBasis.NET, between.rateBasis)
+            assertEquals(PlatformThreshold(8.0, 200.0, 6.0, 150.0), between.effectiveThreshold)
             // The real-time wait above let the test's clock run the retries up to their 30 s cap: the next is 30 s away.
             advanceTimeBy(30_001)
             assertEquals(RateBasis.NET, vm.state.value.basis)
-            assertEquals("nothing was written during the outage", writes, file.writes)
             vm.switchBasis(RateBasis.GROSS)
-            val switched = withContext(Dispatchers.Default) { withTimeout(10_000) { vm.state.first { it.basisResult != null && !it.switching } } }
-            assertEquals(RateBasis.GROSS, switched.basis)
-            assertEquals(RateBasis.GROSS, h.prefs.settings.first().rateBasis)
+            val switched = withContext(Dispatchers.Default) { withTimeout(10_000) { vm.state.first { it.basis == RateBasis.GROSS && !it.switching } } }
+            assertEquals("Tu meta y tu mínimo pasan a $11.00 y $9.00.", switched.basisResult)
+            val after = h.prefs.settings.first()
+            assertEquals(RateBasis.GROSS, after.rateBasis)
+            assertEquals("converted once", PlatformThreshold(11.0, 280.0, 9.0, 230.0), after.effectiveThreshold)
+        }
+    }
+
+    /**
+     * Before the first good read the basis is unknown, never the default Neto shown as the driver's: neither side is
+     * chosen and a tap does nothing. Once the file reads, the stored Bruto shows.
+     */
+    @Test fun `J3's basis is unknown until the first good read, and a tap then does nothing`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            h.seed(); h.prefs.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 150.0), PreferredMetric.IPK, RateBasis.GROSS)
+            val stored = file.data.first()
+            file.failWriteThenReads(h.prefs)
+            val vm = h.costVm()
+            assertEquals("unknown, not Neto", null, vm.loaded().basis)
+            val writes = file.writes
+            vm.switchBasis(RateBasis.NET); vm.switchBasis(RateBasis.GROSS); runCurrent()
+            val tapped = vm.state.value
+            assertEquals(null, tapped.basis); assertFalse(tapped.switching); assertEquals(null, tapped.error); assertEquals(null, tapped.basisResult)
+            assertEquals(writes, file.writes)
+            file.readsAgain(stored)
+            advanceTimeBy(30_001)
+            assertEquals(RateBasis.GROSS, vm.state.value.basis)
         }
     }
 
