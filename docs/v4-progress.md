@@ -715,6 +715,8 @@ reading, chip, ledger).
 - *TD-V4-23, telemetry batch ids (the app half).* Each counter upload carries a UUID kept with the exact counts sent,
   in `telemetry_counters` itself (variant `_batch:<id>`, no migration). A lost answer is retried with the same body, a
   2xx deletes only that batch, and counts read meanwhile go in a later batch. The variant column stays open (server).
+- *TD-V4-25, debug node snapshots capped.* A debug build keeps the newest 1,500 node snapshots in `fixtures`, by the
+  OCR frames' rule (listed once per process, the oldest deleted after each write, a stuck file kept counted).
 
 ### Device checklist for 0.3.1 (S25)
 

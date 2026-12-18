@@ -999,12 +999,13 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Why deferred:** a visible ledger state is a product decision; replaying a signal needs `handle()` to be transactional, and `withTransaction` would deadlock against the recorder's mutex; a no-image deadline needs evidence that the host screen changed.
 - **When to fix:** any field log of "trip-ledger dropped one" or "presentation row dropped", or a projection-lane report of a silent gap with no reader-down.
 
-## TD-V4-25: debug node snapshots are not capped
+## TD-V4-25: debug node snapshots are not capped — RESOLVED (0.3.1)
 
 - **Date / severity:** 2026-12-17 / Low (debug builds only).
 - **Context:** 0.3.1 caps OCR recordings at 1,500 frames after every frame and erases both recording folders on "Borrar datos" and at a release start, but `FileSnapshotRecorder` still writes every offer-like accessibility snapshot to `fixtures` with no cap (one 0.2.20 run kept 766 of them).
 - **Why deferred:** debug only; erasure covers it.
 - **When to fix:** next time a recorder is touched: prune after each write, or record node snapshots only for hosts the node path owns.
+- **Resolved 2026-12-18 (0.3.1, `chore/v5-debt`):** `FileSnapshotRecorder` keeps the newest 1,500 snapshots (`MAX_SNAPSHOT_FILES`, the OCR cap's number) by the OCR recorder's rule (`FixtureFiles`): the `fixtures` folder is listed once, at the process's first write, oldest first by the milliseconds in the names, and each write then deletes only the oldest files over the cap; a file whose deletion fails stays counted and is tried again with the next write (`FileSnapshotRecorderTest`). What is recorded, and when, is unchanged; release builds still record nothing.
 
 ## TD-V4-26: missing fares are counted as trips, but some places still say less
 
