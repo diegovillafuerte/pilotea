@@ -18,17 +18,29 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import mx.kompara.sync.api.ApiClient
 import mx.kompara.sync.api.ApiException
 import mx.kompara.sync.api.SessionInvalidator
 import mx.kompara.sync.di.ApiModule
+import mx.kompara.sync.verification.VerificationStatusRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,64 +52,90 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.io.File
-import java.io.IOException
 import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.ProviderException
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.AEADBadTagException
 import kotlin.io.path.createTempDirectory
 
 /**
- * TD-009: the session token and the device id at rest, read and written through [AuthSecrets] with a software
- * [FakeSecretCipher] (no Android Keystore on the JVM). The Keystore cipher itself runs on the emulator in
- * `KeystoreSecretCipherTest` (androidTest).
+ * TD-009: the session token at rest, read and written through [AuthSecrets] with a software [FakeSecretCipher] (no
+ * Android Keystore on the JVM). The Keystore cipher itself runs on the emulator in `KeystoreSecretCipherTest`.
  *
- * The upgrade cases seed the store with the exact keys and plaintext values 0.3.1 wrote.
+ * Two rules: only the token is sealed (the device id stays exactly as 0.3.1 keeps it), and a cipher failure never
+ * destroys anything. The upgrade cases seed the store with the exact keys and plaintext values 0.3.1 wrote.
  */
 class AuthSecretsTest {
 
     private lateinit var tempDir: File
     private lateinit var authFile: File
-    private lateinit var dataStore: DataStore<Preferences>
+    private lateinit var store: CountingStore
     private lateinit var verificationStore: DataStore<Preferences>
     private val cipher = FakeSecretCipher()
     private val logs: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val recorded: MutableList<HttpRequestData> = Collections.synchronizedList(mutableListOf())
-    private var sessionsLost = 0
+    private val watchers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
     }
 
+    /** The real file store, counting writes so a test can show a recovery needed none. */
+    private class CountingStore(private val inner: DataStore<Preferences>) : DataStore<Preferences> {
+        val updates = AtomicInteger()
+        override val data: Flow<Preferences> = inner.data
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+            inner.updateData(transform).also { updates.incrementAndGet() }
+    }
+
+    /** One continuous collector of a session flow, as a screen holds it. */
+    private inner class Watcher(flow: Flow<SessionState>) {
+        val seen: MutableList<SessionState> = Collections.synchronizedList(mutableListOf())
+        private val latest = MutableStateFlow<SessionState?>(null)
+        init {
+            watchers.launch { flow.collect { seen += it; latest.value = it } }
+        }
+        suspend fun await(predicate: (SessionState) -> Boolean): SessionState =
+            withTimeout(5_000) { latest.filterNotNull().first(predicate) }
+    }
+
+    private class Wiring(val repo: AuthRepository, val api: ApiClient, val secrets: AuthSecrets)
+
     @Before
     fun setUp() {
         tempDir = createTempDirectory(prefix = "kompara-secrets-test").toFile()
         authFile = File(tempDir, "kompara_auth.preferences_pb")
-        dataStore = PreferenceDataStoreFactory.create(produceFile = { authFile })
+        store = CountingStore(PreferenceDataStoreFactory.create(produceFile = { authFile }))
         verificationStore = PreferenceDataStoreFactory.create(produceFile = { File(tempDir, "verification.preferences_pb") })
     }
 
     @After
     fun tearDown() {
+        watchers.cancel()
         tempDir.deleteRecursively()
     }
 
     /** A fresh [AuthSecrets] over the same store: what a new process sees (nothing opened in memory yet). */
-    private fun secrets() = AuthSecrets(dataStore, cipher, log = { logs += it }, onSessionLost = { sessionsLost++ })
+    private fun secrets(io: CoroutineDispatcher = Dispatchers.IO) = AuthSecrets(store, io, cipher, log = { logs += it })
 
-    /** The repository wired as Hilt wires it: its bearer and device-id providers read through the same [secrets]. */
-    private fun repo(
-        secrets: AuthSecrets = secrets(),
-        invalidator: SessionInvalidator = SessionInvalidator {},
-    ): AuthRepository {
+    /** The repository and client wired as Hilt wires them: the bearer provider reads through the same [secrets]. */
+    private fun wire(secrets: AuthSecrets = secrets(), invalidator: SessionInvalidator = SessionInvalidator {}): Wiring {
         val engine = MockEngine { req ->
             recorded += req
+            val path = req.url.encodedPath
             when {
-                req.url.encodedPath.endsWith("/v1/auth/otp/verify") ->
+                path.endsWith("/v1/auth/otp/verify") ->
                     respondJson("""{"token":"$TOKEN","driver":{"id":"d-1","phone":"+521","tier":"free"}}""")
-                req.url.encodedPath.endsWith("/v1/me") && req.method == HttpMethod.Get ->
+                path.endsWith("/v1/me") && req.method == HttpMethod.Get ->
                     respondJson("""{"error":"Invalid or expired session"}""", HttpStatusCode.Unauthorized)
+                path.endsWith("/v1/parser-configs/bundle") ->
+                    respondJson("""{"error":"unavailable"}""", HttpStatusCode.ServiceUnavailable)
                 else -> respondJson("""{"ok":true}""")
             }
         }
@@ -105,14 +143,8 @@ class AuthSecretsTest {
             expectSuccess = false
             install(ContentNegotiation) { json(json) }
         }
-        val api = ApiClient(
-            http,
-            "http://test.local",
-            ApiModule.provideTokenProvider(secrets),
-            ApiModule.provideDeviceIdProvider(secrets),
-            invalidator,
-        )
-        return AuthRepository(dataStore, api, json, devBypassEnabled = false, secrets = secrets)
+        val api = ApiClient(http, "http://test.local", ApiModule.provideTokenProvider(secrets), { "unused" }, invalidator)
+        return Wiring(AuthRepository(store, api, json, devBypassEnabled = false, secrets = secrets), api, secrets)
     }
 
     private fun MockRequestHandleScope.respondJson(
@@ -120,22 +152,25 @@ class AuthSecretsTest {
         status: HttpStatusCode = HttpStatusCode.OK,
     ): HttpResponseData = respond(ByteReadChannel(body), status, headersOf(HttpHeaders.ContentType, "application/json"))
 
-    private suspend fun raw(name: String): String? = dataStore.data.first()[stringPreferencesKey(name)]
+    private suspend fun raw(name: String): String? = store.data.first()[stringPreferencesKey(name)]
 
     /** What 0.3.1 left on disk: the same three keys, in plaintext. */
-    private suspend fun seedPlaintext(token: String = TOKEN) = dataStore.edit { prefs ->
+    private suspend fun seedPlaintext(token: String = TOKEN) = store.edit { prefs ->
         prefs[stringPreferencesKey("anonymous_device_id")] = DEVICE_ID
         prefs[stringPreferencesKey("session_token")] = token
         prefs[stringPreferencesKey("driver_profile_json")] = DRIVER
     }
+
+    /** An anonymous 0.3.1 install: only the device id. */
+    private suspend fun seedDeviceId() = store.edit { it[stringPreferencesKey("anonymous_device_id")] = DEVICE_ID }
 
     private fun fileText() = String(authFile.readBytes(), Charsets.ISO_8859_1)
 
     private fun registrations() = recorded.filter { it.url.encodedPath.endsWith("/v1/devices/register") }
 
     @Test
-    fun `a new session is stored sealed and reads back unchanged`() = runTest {
-        val repo = repo()
+    fun `a new session is stored sealed and reads back unchanged`() = runBlocking {
+        val repo = wire().repo
         repo.verifyOtp("+521", "123456")
 
         val stored = raw("session_token")!!
@@ -149,156 +184,190 @@ class AuthSecretsTest {
     }
 
     @Test
-    fun `once sealed the stored file holds neither the token nor the device id`() = runTest {
+    fun `an upgrade keeps the driver signed in, the start-up read seals the token, the device id is untouched`() = runBlocking {
         seedPlaintext()
-        // The check means something: 0.3.1's file has both in the clear.
-        assertTrue(fileText().contains(TOKEN))
-        assertTrue(fileText().contains(DEVICE_ID))
+        val wiring = wire()
+        val watcher = Watcher(wiring.repo.sessionState)
+        watcher.await { it is SessionState.Authenticated }
 
-        val secrets = secrets()
-        assertEquals(TOKEN, secrets.token())
-        assertEquals(DEVICE_ID, secrets.deviceId().value)
+        // What start-up does even when /v1/me is skipped: the parser-config refresh attaches the bearer.
+        runCatching { wiring.api.getParserConfigBundle() }
+
+        val bundle = recorded.single { it.url.encodedPath.endsWith("/v1/parser-configs/bundle") }
+        assertEquals("Bearer $TOKEN", bundle.headers[HttpHeaders.Authorization])
+        assertTrue(raw("session_token")!!.startsWith("ks1:"))
+        assertEquals(DRIVER, raw("driver_profile_json"))
+        // The collector reads the sealed token after that write and stays signed in throughout.
+        withTimeout(5_000) { while (watcher.seen.size < 2) delay(10) }
+        assertTrue(watcher.seen.all { it is SessionState.Authenticated })
+        // The device id is what 0.3.1 wrote, read and kept the same way: plaintext, not registered again.
+        assertEquals(DEVICE_ID, wiring.repo.deviceId())
+        assertEquals(DEVICE_ID, raw("anonymous_device_id"))
+        assertTrue(registrations().isEmpty())
+        // The next process opens the sealed token to the same one.
+        assertEquals(TOKEN, wire(secrets()).repo.currentToken())
+    }
+
+    @Test
+    fun `once sealed the stored file holds no token, and the device id stays as 0_3_1 wrote it`() = runBlocking {
+        seedPlaintext()
+        assertTrue(fileText().contains(TOKEN)) // the check means something: 0.3.1's file has it in the clear
+
+        val wiring = wire()
+        runCatching { wiring.api.getParserConfigBundle() }
+        wiring.repo.deviceId()
 
         val text = fileText()
         assertFalse(text.contains(TOKEN))
-        assertFalse(text.contains(DEVICE_ID))
         assertTrue(text.contains("ks1:"))
+        assertTrue(text.contains(DEVICE_ID))
     }
 
     @Test
-    fun `an upgrade from the plaintext store keeps the session and the device id`() = runTest {
-        seedPlaintext()
-        val repo = repo()
+    fun `a missing-alias read then a healthy one keeps the driver signed in with the same token, nothing deleted`() = runBlocking {
+        seedDeviceId()
+        wire().repo.verifyOtp("+521", "123456")
+        val token = raw("session_token")
+        val driver = raw("driver_profile_json")
+        val seals = cipher.seals.get()
 
-        // Readable before anything re-seals it: the driver is signed in from the first frame.
-        assertTrue(repo.sessionState.first() is SessionState.Authenticated)
-        assertEquals(TOKEN, repo.currentToken())
-        assertEquals(DEVICE_ID, repo.deviceId())
-        assertTrue(raw("session_token")!!.startsWith("ks1:"))
-        assertTrue(raw("anonymous_device_id")!!.startsWith("ks1:"))
-        assertEquals(DRIVER, raw("driver_profile_json"))
-        // The same install, not a new one: nothing is registered.
+        // A new process whose first bearer read meets a restarting Keystore (Android 11 and older answer
+        // "no such alias" for a key that exists).
+        cipher.missingAliasOnce = true
+        val wiring = wire(secrets())
+        assertNull(wiring.repo.currentToken())
+        assertEquals(token, raw("session_token"))
+        assertEquals(driver, raw("driver_profile_json"))
+        assertEquals(seals, cipher.seals.get()) // nothing was sealed over the alias
+        assertEquals(DEVICE_ID, wiring.repo.deviceId())
+
+        // The next read finds the key: same token, still signed in, still the same install.
+        assertEquals(TOKEN, wiring.repo.currentToken())
+        Watcher(wiring.repo.sessionState).await { it is SessionState.Authenticated }
+        assertEquals(token, raw("session_token"))
+        assertEquals(DEVICE_ID, raw("anonymous_device_id"))
         assertTrue(registrations().isEmpty())
-
-        // The next process opens the sealed values to the same ones.
-        val next = repo(secrets())
-        assertEquals(TOKEN, next.currentToken())
-        assertEquals(DEVICE_ID, next.deviceId())
-        assertEquals("d-1", (next.sessionState.first() as SessionState.Authenticated).driver.id)
-        assertTrue(registrations().isEmpty())
     }
 
     @Test
-    fun `reads accept both the plaintext and the sealed form`() = runTest {
-        seedPlaintext()
-        val secrets = secrets()
-        assertEquals(TOKEN, secrets.tokenIn(dataStore.data.first()))
-
-        secrets.token()
-        val sealed = dataStore.data.first()
-        assertTrue(sealed[AuthSecrets.TOKEN]!!.startsWith("ks1:"))
-        assertEquals(TOKEN, secrets().tokenIn(sealed))
-    }
-
-    @Test
-    fun `a token the key can never open signs the driver out without an exception`() = runTest {
-        repo().verifyOtp("+521", "123456")
-        cipher.loseKey() // a Keystore reset; the next process has nothing opened in memory
-        val repo = repo(secrets())
-
-        assertEquals(SessionState.Anonymous, repo.sessionState.first())
-        assertNull(repo.currentToken())
-        assertNull(raw("session_token"))
-        assertNull(raw("driver_profile_json"))
-        assertEquals(1, sessionsLost)
-        assertTrue(logs.any { it.contains("signed out") })
-
-        // Signing in again works, sealed with the new key.
-        repo.verifyOtp("+521", "123456")
-        assertEquals(TOKEN, repo.currentToken())
-        assertTrue(raw("session_token")!!.startsWith("ks1:"))
-        assertTrue(repo.sessionState.first() is SessionState.Authenticated)
-    }
-
-    @Test
-    fun `a sealed token that is not Base64 counts as lost`() = runTest {
-        dataStore.edit { prefs ->
-            prefs[stringPreferencesKey("session_token")] = "ks1:not base64!"
-            prefs[stringPreferencesKey("driver_profile_json")] = DRIVER
-        }
-        val secrets = secrets()
-
-        assertNull(secrets.tokenIn(dataStore.data.first()))
-        assertNull(secrets.token())
-        assertNull(raw("session_token"))
-        assertNull(raw("driver_profile_json"))
-    }
-
-    @Test
-    fun `a device id the key can never open is replaced by one new id, registered once`() = runTest {
-        val old = repo().deviceId()
-        assertEquals(1, registrations().size)
-        cipher.loseKey()
-        val repo = repo(secrets())
-
-        val replaced = repo.deviceId()
-        assertNotEquals(old, replaced)
-        UUID.fromString(replaced)
-        assertEquals(replaced, repo.deviceId())
-        assertEquals(replaced, repo(secrets()).deviceId())
-        // The server learns about the new install exactly once.
-        assertEquals(2, registrations().size)
-        assertTrue((registrations().last().body as io.ktor.http.content.TextContent).text.contains(replaced))
-        assertTrue(raw("anonymous_device_id")!!.startsWith("ks1:"))
-        assertTrue(logs.any { it.contains("a new one replaces it") })
-    }
-
-    @Test
-    fun `a device id the Keystore cannot open now is kept and the read fails as IO`() = runTest {
-        val original = secrets().deviceId().value
-        val stored = raw("anonymous_device_id")
-        cipher.openFailure = IllegalStateException("Keystore busy")
-        val secrets = secrets()
-
-        try {
-            secrets.deviceId()
-            fail("expected IOException")
-        } catch (expected: IOException) {
-        }
-        try {
-            ApiModule.provideDeviceIdProvider(secrets).deviceId()
-            fail("expected IOException")
-        } catch (expected: IOException) {
-        }
-        assertEquals(stored, raw("anonymous_device_id"))
-
-        cipher.openFailure = null
-        val again = secrets.deviceId()
-        assertEquals(original, again.value)
-        assertFalse(again.created)
-    }
-
-    @Test
-    fun `a token the Keystore cannot open now reads as signed out and nothing is removed`() = runTest {
-        repo().verifyOtp("+521", "123456")
+    fun `a collector that could not read the token recovers when any reader opens it, with no store change`() = runBlocking {
+        wire().repo.verifyOtp("+521", "123456")
         cipher.openFailure = ProviderException("Keystore operation failed")
-        val repo = repo(secrets())
+        val wiring = wire(secrets())
 
-        assertEquals(SessionState.Anonymous, repo.sessionState.first())
-        assertNull(repo.currentToken())
-        assertNotNull(raw("session_token"))
-        assertNotNull(raw("driver_profile_json"))
-        assertEquals(0, sessionsLost)
+        // Ajustes collects the session and, the token being unreadable, offers "Entrar con WhatsApp".
+        val watcher = Watcher(wiring.repo.sessionState)
+        watcher.await { it == SessionState.Anonymous }
+        val updates = store.updates.get()
 
+        // A bearer request then opens it.
         cipher.openFailure = null
-        assertEquals(TOKEN, repo.currentToken())
-        assertTrue(repo.sessionState.first() is SessionState.Authenticated)
+        assertEquals(TOKEN, ApiModule.provideTokenProvider(wiring.secrets).currentToken())
+
+        watcher.await { it is SessionState.Authenticated }
+        assertEquals(updates, store.updates.get())
     }
 
     @Test
-    fun `a cipher that cannot seal keeps the session in plaintext, and a later read or write seals it`() = runTest {
+    fun `a key that stays broken still lets the driver sign in again, and the device id reads throughout`() = runBlocking {
+        seedDeviceId()
+        wire().repo.verifyOtp("+521", "123456")
+        cipher.loseKey() // what was sealed never opens again
+        cipher.sealFailure = KeyStoreException("Keystore operation failed") // and nothing can be sealed
+        val wiring = wire(secrets())
+
+        assertEquals(DEVICE_ID, wiring.repo.deviceId())
+        assertEquals(SessionState.Anonymous, wiring.repo.sessionState.first())
+        assertNull(wiring.repo.currentToken())
+
+        wiring.repo.verifyOtp("+521", "123456")
+        assertEquals(TOKEN, raw("session_token")) // kept as before TD-009
+        assertTrue(wiring.repo.sessionState.first() is SessionState.Authenticated)
+        assertEquals(TOKEN, wiring.repo.currentToken())
+
+        // The Keystore works again (a new key): the next read seals the token with it.
+        cipher.sealFailure = null
+        assertEquals(TOKEN, wiring.repo.currentToken())
+        assertTrue(raw("session_token")!!.startsWith("ks1:"))
+        assertEquals(TOKEN, wire(secrets()).repo.currentToken())
+        assertEquals(DEVICE_ID, wiring.repo.deviceId())
+        assertEquals(DEVICE_ID, raw("anonymous_device_id"))
+        assertTrue(registrations().isEmpty())
+    }
+
+    @Test
+    fun `no cipher error leaves the session flow or the token provider, and nothing is deleted`() = runBlocking {
+        wire().repo.verifyOtp("+521", "123456")
+        val token = raw("session_token")
+        val failures = listOf(
+            RuntimeException("x"),
+            IllegalStateException("Keystore not initialized"),
+            InvalidKeyException("Keystore operation failed"),
+            KeyStoreException("No key under the alias"),
+            AEADBadTagException(),
+            ProviderException("Keystore operation failed"),
+        )
+        for (failure in failures) {
+            cipher.openFailure = failure
+            val secrets = secrets()
+            assertEquals(SessionState.Anonymous, wire(secrets).repo.sessionState.first())
+            assertNull(ApiModule.provideTokenProvider(secrets).currentToken())
+            assertEquals(token, raw("session_token"))
+            assertNotNull(raw("driver_profile_json"))
+        }
+        cipher.openFailure = null
+
+        // A sealed value that is not even Base64 is not readable either, and stays.
+        store.edit { it[stringPreferencesKey("session_token")] = "ks1:not base64!" }
+        assertNull(secrets().token())
+        assertEquals("ks1:not base64!", raw("session_token"))
+    }
+
+    @Test
+    fun `cipher work runs on the injected dispatcher, never on the caller's thread`() = runBlocking {
+        val io = Executors.newSingleThreadExecutor { Thread(it, "kompara-test-io") }.asCoroutineDispatcher()
+        val main = Executors.newSingleThreadExecutor { Thread(it, "kompara-test-main") }.asCoroutineDispatcher()
+        try {
+            seedPlaintext()
+            val upgraded = wire(secrets(io))
+            withContext(main) {
+                upgraded.repo.sessionState.first() // plaintext: no cipher
+                upgraded.repo.currentToken() // seals it in place
+            }
+            val next = wire(secrets(io))
+            withContext(main) {
+                next.repo.sessionState.first() // opens the sealed token
+                next.repo.verifyOtp("+521", "123456") // seals a new session
+            }
+            assertTrue(cipher.threads.size >= 3)
+            assertEquals(setOf("kompara-test-io"), cipher.threads.toSet())
+        } finally {
+            io.close()
+            main.close()
+        }
+    }
+
+    @Test
+    fun `concurrent cold reads share one decryption`() = runBlocking {
+        wire().repo.verifyOtp("+521", "123456")
+        val opensBefore = cipher.opens.get()
+        val gate = CountDownLatch(1)
+        cipher.openGate = gate
+        val secrets = secrets() // a new process: nothing opened yet
+
+        val reads = List(6) { async(Dispatchers.Default) { secrets.token() } }
+        assertTrue(cipher.openStarted.await(5, TimeUnit.SECONDS))
+        delay(300) // the other readers arrive while the first decryption is held
+        gate.countDown()
+
+        assertEquals(List(6) { TOKEN }, reads.awaitAll())
+        assertEquals(1, cipher.opens.get() - opensBefore)
+    }
+
+    @Test
+    fun `a cipher that cannot seal keeps the session in plaintext, and a later read or write seals it`() = runBlocking {
         cipher.sealFailure = KeyStoreException("AndroidKeyStore not found")
-        val repo = repo()
+        val repo = wire().repo
         repo.verifyOtp("+521", "123456")
 
         assertEquals(TOKEN, raw("session_token"))
@@ -312,97 +381,24 @@ class AuthSecretsTest {
         assertTrue(raw("session_token")!!.startsWith("ks1:"))
         repo.verifyOtp("+521", "123456")
         assertTrue(raw("session_token")!!.startsWith("ks1:"))
-        assertTrue(raw("anonymous_device_id")!!.startsWith("ks1:"))
         assertEquals(TOKEN, repo.currentToken())
     }
 
     @Test
-    fun `without a Keystore the production cipher keeps the plaintext behaviour`() = runTest {
+    fun `without a Keystore the production cipher keeps the plaintext behaviour`() = runBlocking {
         // The JVM has no AndroidKeyStore provider, as Robolectric has none: every seal fails, nothing breaks.
-        val secrets = AuthSecrets(dataStore)
+        val secrets = AuthSecrets(store, Dispatchers.IO)
         secrets.writeSession(TOKEN, DRIVER)
 
         assertEquals(TOKEN, raw("session_token"))
         assertEquals(TOKEN, secrets.token())
-        assertTrue(secrets.deviceId().created)
-        UUID.fromString(raw("anonymous_device_id"))
     }
 
     @Test
-    fun `no cipher error escapes the session flow or the token provider`() = runTest {
-        repo().verifyOtp("+521", "123456")
-        val failures = listOf(
-            RuntimeException("x"),
-            IllegalStateException("Keystore not initialized"),
-            InvalidKeyException("Keystore operation failed"),
-            SecretLostException("gone"),
-        )
-        for (failure in failures) {
-            cipher.openFailure = failure
-            val secrets = secrets()
-            assertEquals(SessionState.Anonymous, repo(secrets).sessionState.first())
-            assertNull(ApiModule.provideTokenProvider(secrets).currentToken())
-        }
-    }
-
-    @Test
-    fun `logout clears the sealed session and keeps the device id`() = runTest {
-        val repo = repo()
-        val deviceId = repo.deviceId()
-        repo.verifyOtp("+521", "123456")
-        val storedDevice = raw("anonymous_device_id")
-
-        repo.logout()
-
-        assertEquals(SessionState.Anonymous, repo.sessionState.first())
-        assertNull(repo.currentToken())
-        assertNull(raw("session_token"))
-        assertNull(raw("driver_profile_json"))
-        assertEquals(storedDevice, raw("anonymous_device_id"))
-        assertEquals(deviceId, repo.deviceId())
-        val logoutReq = recorded.last { it.url.encodedPath.endsWith("/v1/auth/logout") }
-        assertEquals("Bearer $TOKEN", logoutReq.headers[HttpHeaders.Authorization])
-    }
-
-    @Test
-    fun `account deletion clears the sealed session and keeps the device id`() = runTest {
-        val repo = repo()
-        val deviceId = repo.deviceId()
-        repo.verifyOtp("+521", "123456")
-        val storedDevice = raw("anonymous_device_id")
-
-        repo.deleteAccount()
-
-        assertEquals(SessionState.Anonymous, repo.sessionState.first())
-        assertNull(raw("session_token"))
-        assertNull(raw("driver_profile_json"))
-        assertEquals(storedDevice, raw("anonymous_device_id"))
-        assertEquals(deviceId, repo.deviceId())
-        val deleteReq = recorded.last { it.method == HttpMethod.Delete }
-        assertEquals("Bearer $TOKEN", deleteReq.headers[HttpHeaders.Authorization])
-    }
-
-    @Test
-    fun `a 401 clears a sealed session through the invalidator`() = runTest {
-        val repo = repo(invalidator = ApiModule.provideSessionInvalidator(dataStore, verificationStore))
-        repo.verifyOtp("+521", "123456")
-
-        try {
-            repo.refreshProfile()
-            fail("expected ApiException")
-        } catch (e: ApiException) {
-            assertEquals(401, e.status)
-        }
-        assertEquals(SessionState.Anonymous, repo.sessionState.first())
-        assertNull(raw("session_token"))
-        assertNotNull(raw("anonymous_device_id"))
-    }
-
-    @Test
-    fun `a re-seal never overwrites a session written after the read`() = runTest {
+    fun `a re-seal never overwrites a session written after the read`() = runBlocking {
         seedPlaintext(token = "old-token")
         cipher.beforeSeal = {
-            runBlocking { dataStore.edit { it[stringPreferencesKey("session_token")] = "new-token" } }
+            runBlocking { store.edit { it[stringPreferencesKey("session_token")] = "new-token" } }
         }
         val secrets = secrets()
 
@@ -413,12 +409,89 @@ class AuthSecretsTest {
     }
 
     @Test
-    fun `concurrent first reads agree on one device id`() = runBlocking {
-        val ids = List(8) { async(Dispatchers.Default) { secrets().deviceId() } }.awaitAll()
+    fun `logout clears the sealed session and keeps the device id as it was`() = runBlocking {
+        val repo = wire().repo
+        val deviceId = repo.deviceId()
+        repo.verifyOtp("+521", "123456")
 
-        assertEquals(1, ids.map { it.value }.toSet().size)
-        assertEquals(1, ids.count { it.created })
-        assertEquals(ids.first().value, secrets().deviceId().value)
+        repo.logout()
+
+        assertEquals(SessionState.Anonymous, repo.sessionState.first())
+        assertNull(repo.currentToken())
+        assertNull(raw("session_token"))
+        assertNull(raw("driver_profile_json"))
+        assertEquals(deviceId, raw("anonymous_device_id"))
+        UUID.fromString(raw("anonymous_device_id"))
+        assertEquals(deviceId, repo.deviceId())
+        val logoutReq = recorded.last { it.url.encodedPath.endsWith("/v1/auth/logout") }
+        assertEquals("Bearer $TOKEN", logoutReq.headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun `account deletion clears the sealed session and keeps the device id as it was`() = runBlocking {
+        val repo = wire().repo
+        val deviceId = repo.deviceId()
+        repo.verifyOtp("+521", "123456")
+
+        repo.deleteAccount()
+
+        assertEquals(SessionState.Anonymous, repo.sessionState.first())
+        assertNull(raw("session_token"))
+        assertNull(raw("driver_profile_json"))
+        assertEquals(deviceId, raw("anonymous_device_id"))
+        assertEquals(deviceId, repo.deviceId())
+        val deleteReq = recorded.last { it.method == HttpMethod.Delete }
+        assertEquals("Bearer $TOKEN", deleteReq.headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun `a 401 for the stored token clears it and the cached verification`() = runBlocking {
+        verificationStore.edit { it[VerificationStatusRepository.KEY_VERIFIED] = true }
+        val secrets = secrets()
+        val repo = wire(secrets, ApiModule.provideSessionInvalidator(secrets, verificationStore)).repo
+        repo.verifyOtp("+521", "123456")
+
+        try {
+            repo.refreshProfile()
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(401, e.status)
+        }
+        assertEquals(SessionState.Anonymous, repo.sessionState.first())
+        assertNull(raw("session_token"))
+        assertNull(verificationStore.data.first()[VerificationStatusRepository.KEY_VERIFIED])
+        assertNotNull(raw("anonymous_device_id"))
+    }
+
+    @Test
+    fun `a 401 for token A leaves session B, written meanwhile, and its verification`() = runBlocking {
+        val secrets = secrets()
+        val invalidator = ApiModule.provideSessionInvalidator(secrets, verificationStore)
+        secrets.writeSession("token-A", DRIVER)
+        secrets.writeSession("token-B", DRIVER) // B signs in while A's request is in flight
+        verificationStore.edit { it[VerificationStatusRepository.KEY_VERIFIED] = true }
+
+        invalidator.onSessionExpired("token-A")
+
+        assertEquals("token-B", secrets.token())
+        assertEquals(DRIVER, raw("driver_profile_json"))
+        assertEquals(true, verificationStore.data.first()[VerificationStatusRepository.KEY_VERIFIED])
+
+        invalidator.onSessionExpired("token-B")
+
+        assertNull(raw("session_token"))
+        assertNull(raw("driver_profile_json"))
+        assertNull(verificationStore.data.first()[VerificationStatusRepository.KEY_VERIFIED])
+    }
+
+    @Test
+    fun `a 401 clears a token 0_3_1 stored in plaintext when it is the rejected one`() = runBlocking {
+        seedPlaintext()
+        ApiModule.provideSessionInvalidator(secrets(), verificationStore).onSessionExpired(TOKEN)
+
+        assertNull(raw("session_token"))
+        assertNull(raw("driver_profile_json"))
+        assertEquals(DEVICE_ID, raw("anonymous_device_id"))
     }
 
     private companion object {

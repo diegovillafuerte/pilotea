@@ -1,10 +1,10 @@
 package mx.kompara.sync.auth
 
 import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import java.security.GeneralSecurityException
 import java.security.KeyStore
-import javax.crypto.AEADBadTagException
+import java.security.KeyStoreException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -13,13 +13,17 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * [SecretCipher] over one AES-256-GCM key in the Android Keystore (TD-009).
  *
- * The key is generated on the first seal under [alias] and never leaves the Keystore (no exportable material;
- * in secure hardware where the phone has it). It needs no screen lock or biometrics, because background
- * uploads read the token while the phone is locked. Randomized encryption is required, so the Keystore picks
- * a fresh 12-byte IV for every seal and no IV can be reused. Sealed form: IV (12) ‖ ciphertext ‖ GCM tag (16).
+ * The key never leaves the Keystore (no exportable material; in secure hardware where the phone has it). It needs
+ * no screen lock or biometrics, because background uploads read the token while the phone is locked. Randomized
+ * encryption is required, so the Keystore picks a fresh 12-byte IV for every seal and no IV can be reused. Sealed
+ * form: IV (12) ‖ ciphertext ‖ GCM tag (16).
+ *
+ * A seal that finds no key under [alias] generates one. That is safe even if an older value was sealed with a key
+ * the lookup could not see: only the session token is sealed, and the value being sealed replaces it.
+ * [open] never generates a key.
  *
  * On the JVM (unit tests, Robolectric) there is no `AndroidKeyStore` provider: [seal] and [open] throw, which
- * [AuthSecrets] treats as "Keystore unavailable".
+ * [AuthSecrets] treats as "the Keystore cannot be used now".
  */
 class KeystoreSecretCipher(private val alias: String = DEFAULT_ALIAS) : SecretCipher {
 
@@ -32,18 +36,13 @@ class KeystoreSecretCipher(private val alias: String = DEFAULT_ALIAS) : SecretCi
     }
 
     override fun open(sealed: ByteArray): ByteArray {
-        if (sealed.size < IV_BYTES + TAG_BYTES) throw SecretLostException("Sealed value too short")
-        // getKey answers null only when the alias does not exist; a Keystore it cannot reach throws.
-        val key = keyStore().getKey(alias, null) as? SecretKey ?: throw SecretLostException("No key under the alias")
+        if (sealed.size < IV_BYTES + TAG_BYTES) throw GeneralSecurityException("Sealed value too short")
+        // On Android 11 and older a restarting Keystore answers "no such alias" for a key that exists, so a
+        // missing key is only ever "cannot open it now".
+        val key = keyStore().getKey(alias, null) as? SecretKey ?: throw KeyStoreException("No key under the alias")
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        try {
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BYTES * 8, sealed, 0, IV_BYTES))
-            return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
-        } catch (e: AEADBadTagException) {
-            throw SecretLostException("Not sealed by this key, or altered", e)
-        } catch (e: KeyPermanentlyInvalidatedException) {
-            throw SecretLostException("Key permanently invalidated", e)
-        }
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BYTES * 8, sealed, 0, IV_BYTES))
+        return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
     }
 
     /** The existing key, or a new one. Serialized so two first seals cannot each generate (and so replace) it. */

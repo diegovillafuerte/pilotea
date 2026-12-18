@@ -5,8 +5,10 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import mx.kompara.sync.auth.AuthSecrets
 import mx.kompara.sync.verification.VerificationStatusRepository
 import org.junit.After
 import org.junit.Assert.assertNull
@@ -47,7 +49,7 @@ class SessionInvalidatorTest {
         }
         verifDs.edit { it[VerificationStatusRepository.KEY_VERIFIED] = true }
 
-        ApiModule.provideSessionInvalidator(authDs, verifDs).onSessionExpired()
+        ApiModule.provideSessionInvalidator(AuthSecrets(authDs, Dispatchers.Unconfined), verifDs).onSessionExpired("a-token")
 
         assertNull(authDs.data.first()[stringPreferencesKey("session_token")])
         assertNull(authDs.data.first()[stringPreferencesKey("driver_profile_json")])

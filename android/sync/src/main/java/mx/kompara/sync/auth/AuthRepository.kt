@@ -3,8 +3,11 @@ package mx.kompara.sync.auth
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import mx.kompara.sync.BuildConfig
 import mx.kompara.sync.api.ApiClient
@@ -13,6 +16,7 @@ import mx.kompara.sync.api.UpdateProfileBody
 import mx.kompara.sync.di.AuthDataStore
 import mx.kompara.sync.di.DevAuthBypass
 import mx.kompara.sync.verification.VerificationSignals
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,8 +26,7 @@ import javax.inject.Singleton
  * Responsibilities:
  *  - Generate + persist a stable anonymous device UUID on first run (so the
  *    reader works with zero signup and local data can later merge into an
- *    account). The id never changes for an install, unless the Keystore
- *    loses the key that sealed it ([AuthSecrets]).
+ *    account). The id never changes for an install.
  *  - Drive the WhatsApp OTP flow ([requestOtp] / [verifyOtp]) and persist the
  *    session token + cached driver profile.
  *  - Expose [sessionState] as a [Flow] for UI to react to (Unknown → Anonymous
@@ -31,8 +34,9 @@ import javax.inject.Singleton
  *  - [logout] revokes the server session and clears local auth (the device id
  *    is intentionally retained so the install identity is stable).
  *
- * The session token and the device id are read and written only through [AuthSecrets], which keeps
- * them sealed with an Android Keystore key and owns the rules for every Keystore failure (TD-009).
+ * The session token is read and written only through [AuthSecrets], which keeps it sealed with an
+ * Android Keystore key and owns the rule for every Keystore failure (TD-009). The device id and the
+ * cached profile stay plaintext: identifiers, not replayable credentials.
  *
  * Debug builds enable an offline login bypass ([devBypassEnabled]): entering the
  * fixed [DEV_OTP_CODE] mints a local-only session with no backend call, so the
@@ -48,17 +52,21 @@ class AuthRepository @Inject constructor(
     @DevAuthBypass private val devBypassEnabled: Boolean = BuildConfig.DEBUG,
     private val verification: VerificationSignals = VerificationSignals.NONE,
     private val uploads: mx.kompara.sync.privacy.AccountUploadControl = mx.kompara.sync.privacy.AccountUploadControl.NONE,
-    private val secrets: AuthSecrets = AuthSecrets(dataStore),
+    // Hilt injects the shared instance, whose cipher work runs on the IO dispatcher. A hand-built
+    // repository (tests: no Keystore there, every seal falls back to plaintext) runs it where it is called.
+    private val secrets: AuthSecrets = AuthSecrets(dataStore, Dispatchers.Unconfined),
 ) {
+    private val deviceIdKey = stringPreferencesKey(KEY_DEVICE_ID)
     private val driverKey = AuthSecrets.DRIVER_JSON
 
     /**
      * Reactive auth state. Emits [SessionState.Authenticated] when a readable token and a
      * cached driver are present, otherwise [SessionState.Anonymous]. (The
      * [SessionState.Unknown] state is reserved for callers that want to model
-     * the pre-load moment explicitly; the flow itself resolves eagerly.)
+     * the pre-load moment explicitly; the flow itself resolves eagerly.) Also re-reads
+     * when any reader opens the token, so a moment the Keystore could not is not kept.
      */
-    val sessionState: Flow<SessionState> = dataStore.data.map { prefs ->
+    val sessionState: Flow<SessionState> = combine(dataStore.data, secrets.opened) { prefs, _ ->
         val token = secrets.tokenIn(prefs)
         val driverJson = prefs[driverKey]
         if (token != null && driverJson != null) {
@@ -81,15 +89,16 @@ class AuthRepository @Inject constructor(
      * The stable anonymous device id for this install, generated + persisted on
      * first call. Subsequent calls return the same value. Also (re)registers the
      * device with the backend so anonymous telemetry/config can be associated.
-     * A new id is also made, and registered, when the stored one can never be
-     * opened again; an id the Keystore cannot open right now throws an
-     * IOException instead (see [AuthSecrets]).
      */
     suspend fun deviceId(): String {
-        val id = secrets.deviceId()
+        val existing = dataStore.data.first()[deviceIdKey]
+        if (existing != null) return existing
+
+        val generated = UUID.randomUUID().toString()
+        dataStore.edit { it[deviceIdKey] = generated }
         // Best-effort anonymous registration; failures must not block first run.
-        if (id.created) runCatching { api.registerDevice(id.value) }
-        return id.value
+        runCatching { api.registerDevice(generated) }
+        return generated
     }
 
     /** Request a WhatsApp OTP for [phone]. Backend always returns 200. */
@@ -202,6 +211,8 @@ class AuthRepository @Inject constructor(
     )
 
     private companion object {
+        const val KEY_DEVICE_ID = "anonymous_device_id"
+
         /** Fixed code that triggers the debug-only offline login bypass. See [verifyOtp]. */
         const val DEV_OTP_CODE = "000000"
         const val DEV_SESSION_TOKEN = "dev-bypass-session"

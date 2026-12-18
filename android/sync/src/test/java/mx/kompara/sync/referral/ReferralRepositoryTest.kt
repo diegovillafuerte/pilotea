@@ -153,24 +153,6 @@ class ReferralRepositoryTest {
     }
 
     @Test
-    fun `redeem maps a device id the Keystore cannot open now to the retryable message (TD-009)`() = runTest {
-        val requests = mutableListOf<HttpRequestData>()
-        val repo = ReferralRepository(
-            api = api(requests) { okJson("{}") },
-            session = SessionGate { true },
-            deviceIdProvider = DeviceIdProvider { throw java.io.IOException("The device id cannot be opened now") },
-        )
-
-        val result = repo.redeem("ABCD2345")
-
-        assertTrue(result is ReferralResult.Failure)
-        val failure = result as ReferralResult.Failure
-        assertNull(failure.status)
-        assertTrue(failure.message.contains("conexión"))
-        assertTrue(requests.isEmpty())
-    }
-
-    @Test
     fun `isSignedIn reflects the session gate`() = runTest {
         assertTrue(repo(api { okJson("{}") }, signedIn = true).isSignedIn())
         assertTrue(!repo(api { okJson("{}") }, signedIn = false).isSignedIn())
