@@ -725,17 +725,13 @@ reading, chip, ledger).
 Gate: `verifyReadOnlyCapture assembleDebug testDebugUnitTest lintDebug lintRelease --rerun-tasks` passes; 2,486
 Android unit tests (9 added, 10 removed with the dead code), none failed or skipped.
 
-*Codex review of the batch (2026-12-18).* Counts waiting behind a telemetry batch when a flush begins go in that same
-flush once it is acknowledged (no longer one scheduled upload later, where they could pass the server's 30-day
-window); "Borrar datos del teléfono" and account deletion cancel an upload still on its way and wait for it, so
-nothing they erase is sent afterwards (older than batches); the debug snapshot recorder retries a failed first listing
-and drains a large excess 10 deletions per write; the day rows' order test no longer passes by id order. Same gate:
-2,491 Android unit tests, none failed or skipped.
-
-*Codex narrow check (2026-12-18).* The follow-up for counts waiting behind a batch now goes right after that bucket's
-batch is acknowledged and prepares that bucket alone, so another bucket's failure cannot hold it back and a count just
-read for another bucket is not frozen into a batch; flushes run one at a time. Same gate: 2,495 Android unit tests,
-none failed or skipped.
+*Codex reviews of the batch (2026-12-18).* "Borrar datos del teléfono" and account deletion cancel a telemetry upload
+still on its way and wait for it, so nothing they erase is sent afterwards (older than batches); flushes run one at a
+time; the debug snapshot recorder retries a failed first listing and drains a large excess 10 deletions per write; the
+day rows' order test no longer passes by id order. A flush sends at most one batch per bucket: counts recorded while a
+batch waits go one upload later, and can be refused if they are already on the server's last accepted day (30 days
+back). A same-flush follow-up for them was tried and removed after three review rounds kept finding ordering cases
+(TD-V4-23). Gate as above: 2,491 Android unit tests, none failed or skipped.
 
 ### Device checklist for 0.3.1 (S25)
 
