@@ -283,9 +283,14 @@ fun OemSurvivalScreen(permissionGranted: Boolean, onOpenBattery: () -> Unit, onC
     }
 }
 
-/** [RootRoute.UNREADABLE]: the settings file could not be read at start-up. Nothing was changed or erased. */
-@Composable fun StartupErrorScreen(retry: () -> Unit) {
-    OnboardingFrame(null, brand = true, footer = { PrimaryButton("Reintentar", retry) }) {
+/**
+ * [RootRoute.UNREADABLE]: the settings file could not be read at start-up. Nothing was changed or erased. While the
+ * retry's read is in progress the button says so and cannot be tapped.
+ */
+@Composable fun StartupErrorScreen(retrying: Boolean, retry: () -> Unit) {
+    OnboardingFrame(null, brand = true, footer = {
+        PrimaryButton(if (retrying) "Reintentando…" else "Reintentar", retry, enabled = !retrying)
+    }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Title("No pudimos abrir tus ajustes")
             Subtitle("No se borró nada. Inténtalo otra vez.")

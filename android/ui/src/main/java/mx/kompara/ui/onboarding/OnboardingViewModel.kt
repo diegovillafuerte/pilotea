@@ -195,14 +195,28 @@ class OnboardingViewModel @Inject constructor(
 @HiltViewModel
 class RootViewModel @Inject constructor(settingsRepository: SettingsRepository) : ViewModel() {
     private val reads = MutableStateFlow(0)
+    private val _retrying = MutableStateFlow(false)
+    /** A read asked for by [retry] is in progress: the button waits for it, so a second tap never cancels it. */
+    val retrying = _retrying.asStateFlow()
     /** Reads the settings again after [RootRoute.UNREADABLE]. */
-    fun retry() { reads.value++ }
-    // A failed read (an unreadable or corrupt file) ends here, before stateIn: it would crash the app before any screen.
+    fun retry() {
+        if (_retrying.value) return
+        _retrying.value = true
+        reads.value++
+    }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val route = reads.flatMapLatest {
-        settingsRepository.settings.map { RootRouter.route(it.onboardingCompleted, null) }.catch { e ->
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            emit(RootRoute.UNREADABLE)
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RootRoute.LOADING)
+    val route = reads.flatMapLatest { routes(settingsRepository.settings).onEach { _retrying.value = false } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RootRoute.LOADING)
+
+    companion object {
+        /**
+         * One read's routes. A failed read (an unreadable or corrupt file) ends here, before stateIn, as
+         * [RootRoute.UNREADABLE]: it would crash the app before any screen. Cancellation is rethrown.
+         */
+        internal fun routes(settings: Flow<mx.kompara.data.settings.Settings>): Flow<RootRoute> =
+            settings.map { RootRouter.route(it.onboardingCompleted, null) }.catch { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emit(RootRoute.UNREADABLE)
+            }
+    }
 }

@@ -8,12 +8,14 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -22,6 +24,8 @@ import kotlinx.coroutines.test.setMain
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.data.settings.SettingsSerialization
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -33,8 +37,10 @@ class RootViewModelTest {
     internal class Store : DataStore<Preferences> {
         var failure: Throwable? = null
         var reads = 0
+        /** While set, a read waits for it: a read in progress. */
+        var gate: CompletableDeferred<Unit>? = null
         val prefs = MutableStateFlow(emptyPreferences())
-        override val data: Flow<Preferences> = flow { reads++; failure?.let { throw it }; emitAll(prefs) }
+        override val data: Flow<Preferences> = flow { reads++; gate?.await(); failure?.let { throw it }; emitAll(prefs) }
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(prefs.value).also { prefs.value = it }
     }
 
@@ -70,6 +76,21 @@ class RootViewModelTest {
         vm.retry()
         assertEquals(2, store.reads)
         assertEquals(RootRoute.UNREADABLE, vm.route.value)
+        assertFalse(vm.retrying.value)
+    }
+
+    @Test fun `a retry in progress says so, and a second tap does not cancel it`() = observe(IOException("unreadable")) { vm, store ->
+        assertFalse(vm.retrying.value)
+        val held = CompletableDeferred<Unit>().also { store.gate = it }
+        vm.retry()
+        assertTrue(vm.retrying.value)
+        assertEquals(RootRoute.UNREADABLE, vm.route.value)
+        vm.retry()
+        assertEquals("the second tap neither cancels the read nor starts another", 2, store.reads)
+        store.failure = null
+        held.complete(Unit)
+        assertEquals(RootRoute.MAIN, vm.route.value)
+        assertFalse(vm.retrying.value)
     }
 
     @Test fun `a corrupt file is the same start-up error, never onboarding`() =
@@ -77,7 +98,13 @@ class RootViewModelTest {
             assertEquals(RootRoute.UNREADABLE, vm.route.value)
         }
 
-    @Test fun `cancellation is not a failed read`() = observe(CancellationException("cancelled")) { vm, _ ->
+    @Test fun `cancellation is never shown as a failed read`() = observe(CancellationException("cancelled")) { vm, _ ->
         assertEquals(RootRoute.LOADING, vm.route.value)
+    }
+
+    /** A read's own flow: rethrown, the cancellation reaches the collector; swallowed, the flow would end with no route. */
+    @Test fun `a read's cancellation is rethrown, not swallowed`() = runTest {
+        val thrown = runCatching { RootViewModel.routes(flow { throw CancellationException("cancelled") }).toList() }.exceptionOrNull()
+        assertTrue("$thrown", thrown is CancellationException && thrown.message == "cancelled")
     }
 }

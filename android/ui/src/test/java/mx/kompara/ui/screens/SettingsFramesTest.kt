@@ -35,7 +35,8 @@ class SettingsFramesTest {
     private val states = mapOf("hour" to "limits", "electric" to "costs", "direct" to "costs", "off" to "semaforo",
         "prepared" to "semaforo", "stopped" to "semaforo", "signed-out" to "datos", "erased" to "datos", "missing" to "firstrun",
         "granted" to "firstrun", "battery-first" to "firstrun", "attention" to "semaforo", "avisos" to "semaforo",
-        "colores" to "ayuda", "declined" to "semaforo", "unreadable" to "startup")
+        "colores" to "ayuda", "declined" to "semaforo", "unreadable" to "startup",
+        "retrying" to "startup")
 
     private data class Case(val frame: String, val screen: String, val dark: Boolean, val scale: Float, val width: Int)
 
