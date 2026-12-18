@@ -168,6 +168,8 @@ internal class OcrOfferSessionTracker {
     private var acceptanceVetoLatched = false
     /** F2: the stopped reader's offer, which this tracker's first complete frame may continue; dropped at any boundary. */
     var resume: SessionHandoff? = null
+    /** F2: the last frame showed no card (or the card was seen gone): the held offer is not clean to hand over. */
+    private var cardMissed = false
 
     fun isPresent() = presence.isPresent()
 
@@ -179,7 +181,7 @@ internal class OcrOfferSessionTracker {
         val card = baseline ?: return null
         val session = id ?: return null
         val trip = OcrOfferIdentity.from(card)?.tripKey ?: return null
-        if (payment?.sessionId != session || !presence.isPresent() || replacementPending || pendingTrip != null ||
+        if (payment?.sessionId != session || !presence.isPresent() || cardMissed || replacementPending || pendingTrip != null ||
             pendingVote != null || contradictionLatched || acceptanceVetoLatched || tripDisagreement != null) return null
         return SessionHandoff(card.platform, session, startedAt, trip, payment, outliers, presence.lastParsedAtMs)
     }
@@ -221,7 +223,8 @@ internal class OcrOfferSessionTracker {
      * spanning 1.8 s, the 15 s no-parse ceiling or positive absence retire the session.
      */
     fun miss(cardLike: Boolean, nowMs: Long, observedGone: Boolean = false): Boolean {
-        if (!cardLike || observedGone) resume = null // the card was seen gone: a later one is not the held one
+        // The card was seen gone: a later one is not the held one, and the held one is not handed over.
+        if (!cardLike || observedGone) { resume = null; cardMissed = true }
         votes = emptyMap()
         pendingTrip = null
         pendingVote = null
@@ -250,6 +253,7 @@ internal class OcrOfferSessionTracker {
      */
     fun update(card: OfferCard, atMs: Long, nowMs: Long = atMs, guardAccepted: Boolean = true,
         shownFare: Double? = null): Decision {
+        cardMissed = false
         val old = baseline
         val route = OcrOfferIdentity.from(card)
         val extractionCertain = extractionCertain(card)

@@ -417,6 +417,50 @@ class OfferInstanceLedgerReplayTest {
         }
     }
 
+    // Codex final review, Part 2 finding 2: a driver switches the reader off and on in Android Settings. Settings comes
+    // forward first, so the reader ends capture before it stops, and the hand-over was empty: the card had two rows
+    // again. The offer held when capture ended now waits for the next reader, until a ride app's frame is read.
+    @Test fun `a card left up while the reader is switched off and on in Settings keeps its one row`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            leave(1_500)
+            restart(12_000)
+            frame(fixture(), 23_900); frame(fixture(), 24_800)
+            frame(listOf(OcrBlock("Buscando viajes", OcrBounds(240, 1940, 840, 2030))), 25_700, chip = null)
+        }
+        assertEquals(1, result.parsed.map { it.card.sessionId }.distinct().size)
+        val row = result.offers.all().single()
+        assertEquals("NOT_TAKEN", row.outcome)
+        assertEquals(result.epochStart, row.seenAt)
+    }
+
+    // What waits across Settings expires as the direct hand-over does: past the 30 s window, on a card-free frame of the
+    // ride app, or on another ride app's frame. The card read next is then a new row.
+    @Test fun `the offer held across Settings expires on the window, a card-free frame or another ride app`() {
+        val idle = listOf(OcrBlock("Buscando viajes", OcrBounds(240, 1940, 840, 2030)))
+        val cases = mapOf<String, suspend Replay.() -> Unit>(
+            "past the window" to { restart(12_000); frame(fixture(), 31_000); frame(fixture(), 31_900) },
+            "a card-free frame" to {
+                frame(emptyList(), 5_000, chip = null); leave(6_000)
+                restart(12_000); frame(fixture(), 23_900); frame(fixture(), 24_800)
+            },
+            "another ride app" to {
+                frame(emptyList(), 5_000, chip = null, host = RealGeometryFixtures.DIDI); leave(6_000)
+                restart(12_000); frame(fixture(), 23_900); frame(fixture(), 24_800)
+            },
+        )
+        for ((case, after) in cases) {
+            val result = replay {
+                frame(fixture(), 0); frame(fixture(), 900)
+                leave(1_500)
+                after()
+                frame(idle, 40_000, chip = null)
+            }
+            assertEquals(case, 2, result.offers.all().size)
+            assertEquals(case, 2, result.parsed.map { it.card.sessionId }.distinct().size)
+        }
+    }
+
     // F2 must not book what a new row would not: card B over trip A's screen is continued across a restart, then
     // declined, and A's screen comes back. The restarted reader saw nothing under B, as on a new row: B is not booked.
     @Test fun `a card over a trip screen continued across a reader restart is still not booked`() {

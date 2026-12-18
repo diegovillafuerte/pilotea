@@ -71,6 +71,12 @@ class OfferFramePipeline(
     private val lifecycleClassifier get() = active.lifecycle
     private var lastOfferKey: String? = null
     private var lastOfferPackage: String? = null
+    /**
+     * F2 (Codex final review, Part 2 finding 2): the offer held when capture last ended, for a reader that stops before
+     * capture resumes. Switching the reader off in Android Settings ends capture first (Settings comes forward), which
+     * left the hand-over empty. Dropped by the next ride app frame read, whatever it shows: the live session then decides.
+     */
+    private var suspended: SessionHandoff? = null
     private val diagnostics = OcrDiagnostics()
     private var lastCapturedAtMs: Long? = null
     /** TEMP DIAG: last recorded signature-free, session-free lookalike frame (monotonic). */
@@ -127,6 +133,7 @@ class OfferFramePipeline(
         }
         if (currentHost != null && currentHost != hostPackage) onCaptureEnd(capturedAtMs)
         currentHost = hostPackage
+        suspended = null
         hosts.getOrPut(hostPackage) { HostSession().also { it.offers.resume = resume?.takeIf { held -> held.host == hostPackage } } }
         resume = null
         val sessionAtStart = sessions.isPresent()
@@ -575,8 +582,10 @@ class OfferFramePipeline(
         }
     }
 
-    /** F2: the offer on screen when this reader stops, for the next reader to continue; call before [onCaptureEnd]. */
-    fun heldOffer(): SessionHandoff? = currentHost?.let { hosts[it] }?.let { it.offers.held(it.fare.held(), it.outliers.window()) }
+    /** F2: the offer on screen when this reader stops, or when capture last ended, for the next reader to continue. */
+    fun heldOffer(): SessionHandoff? = currentHost?.let { host ->
+        hosts[host]?.let { it.offers.held(it.fare.held(), it.outliers.window()) }
+    } ?: suspended
 
     /**
      * End visibility, not the offer. Departure/lock/capture interruption hides immediately and
@@ -584,6 +593,7 @@ class OfferFramePipeline(
      * durable session; observed absence, corroborated replacement or the ceiling (A-09) retires it.
      */
     fun onCaptureEnd(nowWallMs: Long) {
+        suspended = heldOffer()
         currentHost?.let { host ->
             OfferEventBus.tryEmit(OfferEvent.NoCard(host, nowWallMs, OfferEvent.Reason.NOT_VISIBLE))
             fareStabilizer.breakCandidateAgreement()
