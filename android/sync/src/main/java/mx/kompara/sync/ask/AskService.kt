@@ -28,12 +28,11 @@ class AskService @Inject constructor(private val api: ApiClient, private val con
             return when {
                 e.status == 429 && e.message == "daily_limit" -> AskOutcome.DailyLimit
                 e.status == 400 -> AskOutcome.Rejected
-                // TD-V4-91: the route is not mounted, Ask is off on the server: hide the entry now (best effort).
-                e.status == 404 -> AskOutcome.SwitchedOff.also {
-                    try { config.askSwitchedOff() } catch (c: CancellationException) { throw c } catch (_: Exception) { }
-                }
                 else -> AskOutcome.Unavailable
             }
+        } catch (_: AskNotFoundException) {
+            // TD-V4-91: a 404 on the question only switches Ask off when the app config, fetched now, says it is off.
+            return if (config.confirmAskOff()) AskOutcome.SwitchedOff else AskOutcome.Unavailable
         } catch (_: IOException) {
             // No network, a dropped connection or a timeout (Ktor's timeouts are IOExceptions too).
             return AskOutcome.NoConnection

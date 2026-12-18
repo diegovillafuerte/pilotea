@@ -26,6 +26,12 @@ data class AskFact(val id: String, val label: String, val value: String) {
 @Serializable
 internal data class AskRequestBody(val question: String, val facts: List<AskFact>, val missing: List<String>)
 
+/**
+ * TD-V4-91: the question itself (the final `POST /v1/ask`, after any registration) answered 404. Only a candidate for
+ * "switched off"; a 404 from registering the device stays an ordinary [mx.kompara.sync.api.ApiException].
+ */
+internal class AskNotFoundException : Exception("POST /v1/ask answered 404")
+
 /** The three kinds of reply the server words (`ASK_KINDS`). */
 enum class AskKind(val wire: String) { ANSWER("answer"), MISSING_DATA("missing_data"), OUT_OF_SCOPE("out_of_scope") }
 
@@ -39,7 +45,10 @@ sealed interface AskOutcome {
     data object DailyLimit : AskOutcome
     /** 503, 401 after registering, or any other server error. */
     data object Unavailable : AskOutcome
-    /** TD-V4-91: 404, the server has Ask switched off (the route is not mounted). Its entry is hidden. */
+    /**
+     * TD-V4-91: the question got a 404 and the app config, fetched then, says Ask is off (the server does not mount the
+     * route). Its entry is hidden. A 404 the config does not confirm is [Unavailable].
+     */
     data object SwitchedOff : AskOutcome
     /** The request never got an answer: no network, or a timeout. */
     data object NoConnection : AskOutcome

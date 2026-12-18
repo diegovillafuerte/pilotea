@@ -379,6 +379,8 @@ class ApiClient @Inject constructor(
             registerDevice(device)
             res = send()
         }
+        // TD-V4-91: only the question's own 404 may mean Ask is off; the caller confirms it against the app config.
+        if (res.status.value == HttpStatusCode.NotFound.value) throw mx.kompara.sync.ask.AskNotFoundException()
         ensureOk(res)
         return kotlinx.serialization.json.Json.parseToJsonElement(res.bodyAsText())
     }

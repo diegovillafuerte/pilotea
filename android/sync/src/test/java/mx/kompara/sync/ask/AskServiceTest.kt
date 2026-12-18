@@ -17,9 +17,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import mx.kompara.sync.api.ApiClient
@@ -43,7 +47,16 @@ class AskServiceTest {
         override val data = MutableStateFlow(preferencesOf(booleanPreferencesKey("ask_enabled") to true))
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
     }
-    private val config = PaywallConfigRepository(store, ApiClient(HttpClient(MockEngine { error("not called") }), "http://test.local", { null }, { "device" }))
+    /** `GET /v1/config/app`, asked only to confirm a 404 (TD-V4-91). */
+    private var configReply: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { error("config not expected") }
+    private val configRequests = mutableListOf<HttpRequestData>()
+    private val config = PaywallConfigRepository(store, ApiClient(HttpClient(MockEngine { request ->
+        configRequests += request
+        configReply(this, request)
+    }) { expectSuccess = false; install(ContentNegotiation) { json(json) } }, "http://test.local", { null }, { "device" }))
+    private val askOn = """{"paywallEnabled":true,"askEnabled":true}"""
+    private val askOff = """{"paywallEnabled":false,"askEnabled":false}"""
+    private val notFound = reply(HttpStatusCode.NotFound, """{"error":"Not found"}""")
 
     private fun service(vararg replies: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData): AskService {
         var next = 0
@@ -105,20 +118,83 @@ class AskServiceTest {
         assertEquals(AskOutcome.NoConnection, ask(service({ throw IOException("sin red") })))
     }
 
-    /**
-     * TD-V4-91: a 404 is the server with Ask switched off (the route is not mounted): the entry icon is hidden from the cached
-     * config at once. A network failure, a 503 or any other error leaves it as it was.
-     */
-    @Test fun `a 404 means Ask is switched off and hides its entry, nothing else does`() = runBlocking {
+    /** TD-V4-91: no answer but a 404 on the question asks the config, and none of them hides Ask. */
+    @Test fun `nothing but a 404 on the question asks the config or hides Ask`() = runBlocking {
         for (other in listOf<suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData>(reply(HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}"""), reply(HttpStatusCode.InternalServerError, "{}"),
                 reply(HttpStatusCode.TooManyRequests, """{"error":"daily_limit"}"""), reply(HttpStatusCode.BadRequest, """{"error":"invalid_request"}"""),
                 { throw IOException("sin red") })) {
             ask(service(other))
             assertEquals(true, config.askEnabled.first())
         }
-        assertEquals(AskOutcome.SwitchedOff, ask(service(reply(HttpStatusCode.NotFound, """{"error":"Not found"}"""))))
+        assertEquals(emptyList<HttpRequestData>(), configRequests)
+    }
+
+    /**
+     * TD-V4-91, Codex: a 404 on the question is only a candidate (a proxy or an HTML page can answer 404 too). Ask is switched
+     * off only when the config, fetched then past its TTL, says `askEnabled = false`, and that fetch is what is cached, as
+     * any refresh caches it. Said on, or not fetched, it is an ordinary "unavailable": nothing hidden, the next question goes.
+     */
+    @Test fun `a 404 on the question switches Ask off only when the config fetched then says off`() = runBlocking {
+        for ((label, configSays) in listOf<Pair<String, suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData>>(
+                "config on" to reply(HttpStatusCode.OK, askOn),
+                "config unreachable" to { throw IOException("sin red") },
+                "config failing" to reply(HttpStatusCode.ServiceUnavailable, "{}"))) {
+            configReply = configSays
+            assertEquals(label, AskOutcome.Unavailable, ask(service(notFound)))
+            assertEquals(label, true, config.askEnabled.first())
+        }
+        // An HTML 404 from a proxy is a candidate too, and the config decides it the same way.
+        configReply = reply(HttpStatusCode.OK, askOn)
+        assertEquals(AskOutcome.Unavailable, ask(service({ respond("<html>Not Found</html>", HttpStatusCode.NotFound,
+            headersOf(HttpHeaders.ContentType, "text/html")) })))
+        // Still usable: the next question goes out and is answered.
+        assertEquals(AskOutcome.Answered(AskKind.ANSWER, "Llevas 5 viajes."),
+            ask(service(reply(HttpStatusCode.OK, """{"kind":"answer","answer":"Llevas {hoy.viajes}."}"""))))
+        // The server says off: switched off, and that fetch is what is cached, its paywall flag and time included.
+        configReply = reply(HttpStatusCode.OK, askOff)
+        assertEquals(AskOutcome.SwitchedOff, ask(service(notFound)))
+        assertEquals(false, config.askEnabled.first()); assertEquals(false, config.paywallEnabled.first())
+        assertEquals(PaywallConfigRepository.RefreshResult.FRESH_CACHE, config.refresh()) // the fetch restarted the TTL
+        assertEquals(5, configRequests.size) // one fetch per 404, none for the answered question
+    }
+
+    /** TD-V4-91, Codex: only the final `POST /v1/ask` is a candidate; a 404 from registering the device is an ordinary failure. */
+    @Test fun `a 404 from registering the device is an ordinary failure`() = runBlocking {
+        configReply = reply(HttpStatusCode.OK, askOff)
+        val service = service(reply(HttpStatusCode.Unauthorized, "Unregistered device"), notFound)
+        assertEquals(AskOutcome.Unavailable, ask(service))
+        assertEquals(listOf("/v1/ask", "/v1/devices/register"), requests.map { it.url.encodedPath })
+        assertEquals(emptyList<HttpRequestData>(), configRequests); assertEquals(true, config.askEnabled.first())
+        // Registered, the question sent again and answered 404: that one is a candidate.
+        requests.clear()
+        assertEquals(AskOutcome.SwitchedOff, ask(service(reply(HttpStatusCode.Unauthorized, "Unregistered device"),
+            reply(HttpStatusCode.OK, """{"ok":true}"""), notFound)))
+        assertEquals(listOf("/v1/ask", "/v1/devices/register", "/v1/ask"), requests.map { it.url.encodedPath })
+        assertEquals(1, configRequests.size)
+    }
+
+    /**
+     * TD-V4-91, Codex: a refresh already under way when a 404 is confirmed cannot turn Ask back on after it. The older fetch
+     * answers "on" slowly: it waits up to a second for an "off" to be cached first, which happens only if the confirming fetch
+     * could overtake it. Under the refresh lock the confirmation waits for the older fetch, and its "off" is cached last.
+     */
+    @Test fun `an older refresh still under way cannot turn Ask back on after a confirmed switch-off`() = runBlocking {
+        val olderEntered = CompletableDeferred<Unit>()
+        var calls = 0
+        configReply = { request ->
+            if (calls++ == 0) {
+                olderEntered.complete(Unit)
+                withTimeoutOrNull(1_000) { store.data.first { it[booleanPreferencesKey("ask_enabled")] == false } }
+                reply(HttpStatusCode.OK, askOn)(this, request)
+            } else reply(HttpStatusCode.OK, askOff)(this, request)
+        }
+        val older = async(Dispatchers.Default) { config.refresh() }
+        olderEntered.await()
+        val asked = async(Dispatchers.Default) { ask(service(notFound)) }
+        assertEquals(PaywallConfigRepository.RefreshResult.FETCHED, older.await())
+        assertEquals(AskOutcome.SwitchedOff, asked.await())
         assertEquals(false, config.askEnabled.first())
-        assertEquals("the paywall flag is not touched", null, store.data.value[booleanPreferencesKey("paywall_enabled")])
+        assertEquals(2, configRequests.size)
     }
 
     @Test fun `an unknown device is registered and the question sent once more`() = runBlocking {
