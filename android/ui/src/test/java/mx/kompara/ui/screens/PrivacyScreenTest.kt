@@ -97,6 +97,7 @@ class PrivacyScreenTest {
         compose.onNodeWithText("Cancelar").performClick(); assertEquals(0, remote)
         compose.onNodeWithText("Borrar datos del teléfono").performClick()
         compose.onNodeWithText("pausa", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("No se puede deshacer.", substring = true).assertExists() // F12
         compose.onNodeWithText("Borrar").performClick(); assertEquals(1, local); assertEquals(0, remote)
         compose.onNodeWithText("Eliminar mi cuenta").performClick(); compose.onNodeWithText("Eliminar").performClick()
         assertEquals(1, remote)
