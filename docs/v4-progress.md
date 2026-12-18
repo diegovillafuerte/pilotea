@@ -684,8 +684,12 @@ same way (F9 above), the screen-sharing dialog says "tus ofertas", the WhatsApp 
 then the parser version apps hold) and ends rolling forward, with the sign-in recount and journal-only migrations
 written down as operator steps. On the emulator, a DiDi card kept one row with its values across the reader switched
 off and on, both with DiDi in front and through Settings, and Uber, DiDi and Pon Tu Precio cards drew their chips at
-1.0 and 2.0 text. Tests: 2,474 Android unit tests, none
-failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
+1.0 and 2.0 text. Three of its leftovers followed, each with a test that failed first: "Borrar datos del teléfono"
+also ends the reader's live offer sessions and its hand-overs, so a card still up after the erase is a new offer, never
+the erased row written back with its old id, time or values; a restarted reader whose first readings are outliers to
+the held offer's shows that offer's confirmed values instead of no chip; and the screen-sharing lane compares only the
+display's size before its throttle, reading the window list only for a frame it reads. Tests: 2,476 Android unit tests,
+none failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
 ### Device checklist for 0.3.1 (S25)
 
