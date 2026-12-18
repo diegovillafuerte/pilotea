@@ -1331,7 +1331,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 
 ## TD-V4-94: an unreadable settings file crashes the app at start-up
 
-- **Date / severity:** 2026-12-18 / High. It predates E-011: it is in 0.3.1 (present at `2f618915`, before any Ask Kompara work). Codex found it while reviewing Ask Kompara.
+- **Date / severity:** 2026-12-18 / High. It predates E-011: it is in 0.3.1 (present at `345621fd`, the 0.3.1 head, before any E-011 work). Codex found it while reviewing Ask Kompara.
 - **Context:** the root view model (`RootViewModel`, `ui/onboarding/OnboardingViewModel.kt` ~197-198) maps `SettingsRepository.settings` straight into `stateIn`. If the preferences file cannot be read (DataStore throws, for example on a corrupted file or a failed read), the exception ends that collection in `viewModelScope` and crashes the process before any screen shows, on every launch until the file is readable again.
 - **Why deferred:** outside S-025; the brief kept this round to Ask Kompara.
 - **When to fix:** before beta: handle the read failure before `stateIn` (rethrowing cancellation), and route to a start-up error with a retry instead of crashing; test it with a store whose read throws, as `AskStorageTest` does for Ask.
