@@ -33,6 +33,7 @@ class ReaderReadinessRepository(
     private var memory = store.load()
     private var signals = ReaderSignals()
     private var generation = 0L
+    private var erasures = 0L
     private val mutable = MutableStateFlow(project())
     val state: StateFlow<ReaderReadiness> = mutable.asStateFlow()
 
@@ -47,6 +48,8 @@ class ReaderReadinessRepository(
         if (wasPaused != mutable.value.paused) generation++
     }
     @Synchronized fun captureToken(): Long = generation
+    /** Each [forgetHistory] of this process: no offer read before one is continued after it (OfferFramePipeline). */
+    @Synchronized fun erasures(): Long = erasures
     @Synchronized fun canRead(app: String? = null, token: Long = generation): Boolean {
         refresh()
         return token == generation && state.value.canRead && (app == null || app in signals.supportedApps)
@@ -151,6 +154,7 @@ class ReaderReadinessRepository(
      */
     @Synchronized fun forgetHistory() {
         generation++
+        erasures++
         publish(memory.copy(lastRead = emptyMap(), suppressionCount = 0, suppressionDate = null, lastUnread = null))
     }
     @Synchronized fun resume() {

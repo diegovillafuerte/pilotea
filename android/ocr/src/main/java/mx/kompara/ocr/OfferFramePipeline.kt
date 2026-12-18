@@ -77,6 +77,11 @@ class OfferFramePipeline(
      * left the hand-over empty. Dropped by the next ride app frame read, whatever it shows: the live session then decides.
      */
     private var suspended: SessionHandoff? = null
+    /**
+     * Codex final review, leftover A: the reader's erase count ([mx.kompara.data.service.ReaderReadinessRepository.erasures])
+     * this pipeline's sessions and hand-overs belong to; a pipeline built to continue a hand-over, the one it was held under.
+     */
+    private var erasures = resume?.erasures ?: readiness?.erasures() ?: 0L
     private val diagnostics = OcrDiagnostics()
     private var lastCapturedAtMs: Long? = null
     /** TEMP DIAG: last recorded signature-free, session-free lookalike frame (monotonic). */
@@ -118,6 +123,16 @@ class OfferFramePipeline(
             // The frame's host is not resolved yet; a notice can only be the current host's (every host change ends it).
             endNotice("READINESS", hideFor = currentHost, atMs = capturedAtMs)
             return
+        }
+        // Codex final review, leftover A: "Borrar datos del teléfono" ends every offer read before it, live or held for a
+        // restart or a suspension. A card still up is a new offer, never the erased row written back with its old id,
+        // first-seen time or values.
+        readiness?.erasures()?.takeIf { it != erasures }?.let {
+            if (currentHost != null) onCaptureEnd(capturedAtMs)
+            hosts.clear()
+            suspended = null
+            resume = null
+            erasures = it
         }
         // Monotonic clock for presence/outlier math (a wall-clock jump must not hide a live card or pin
         // a stale one); wall clock only for event timestamps and fixture filenames.
@@ -584,7 +599,7 @@ class OfferFramePipeline(
 
     /** F2: the offer on screen when this reader stops, or when capture last ended, for the next reader to continue. */
     fun heldOffer(): SessionHandoff? = currentHost?.let { host ->
-        hosts[host]?.let { it.offers.held(it.fare.held(), it.outliers.window()) }
+        hosts[host]?.let { it.offers.held(it.fare.held(), it.outliers.window())?.copy(erasures = erasures) }
     } ?: suspended
 
     /**

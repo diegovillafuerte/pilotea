@@ -24,6 +24,9 @@ import mx.kompara.data.db.dao.*
 import mx.kompara.data.db.entity.*
 import mx.kompara.data.service.ScreenRect
 import mx.kompara.data.service.ScreenReaderState
+import mx.kompara.data.service.ReaderMemory
+import mx.kompara.data.service.ReaderMemoryStore
+import mx.kompara.data.service.ReaderReadinessReducer
 import mx.kompara.data.service.ReaderReadinessRepository
 import mx.kompara.data.settings.CostProfileRepository
 import mx.kompara.data.settings.SettingsRepository
@@ -60,8 +63,9 @@ class OfferInstanceLedgerReplayTest {
         }
     }
 
-    private class Replay {
-        var pipeline = OfferFramePipeline()
+    /** [reader]: the readiness the pipelines read under, for "Borrar datos del teléfono" ([erase]); none by default. */
+    private class Replay(val reader: ReaderReadinessRepository? = null) {
+        var pipeline = OfferFramePipeline(reader)
         val offers = ReplayOfferDao()
         val trips = ReplayTripDao(offers)
         val shifts = ReplayShiftDao()
@@ -102,7 +106,7 @@ class OfferInstanceLedgerReplayTest {
             val parsedBefore = parsed.size
             ScreenReaderState.setForegroundHost(host, SystemClock.elapsedRealtime())
             pipeline.processOwnedFrame(blocks, chip, null, capturedAtMs = epochStart + atMs,
-                displayBounds = HostRect(0, 0, 1080, 2340), density = 3f)
+                token = reader?.captureToken() ?: 0L, displayBounds = HostRect(0, 0, 1080, 2340), density = 3f)
             yield()
             // The overlay records every parsed event and the lifecycle independently records
             // OfferSeen signals. Both real consumers must converge on one durable session row.
@@ -124,12 +128,17 @@ class OfferInstanceLedgerReplayTest {
         suspend fun restart(atMs: Long) {
             val held = pipeline.heldOffer()
             leave(atMs)
-            pipeline = OfferFramePipeline(resume = held)
+            pipeline = OfferFramePipeline(reader, resume = held)
+        }
+        /** "Borrar datos del teléfono" as LocalHistoryEraser does it: the reader forgets, then the ledger is emptied. */
+        fun erase() {
+            requireNotNull(reader).forgetHistory()
+            offers.erase(); trips.erase(); shifts.erase()
         }
     }
 
-    private fun replay(body: suspend Replay.() -> Unit): Replay = runBlocking {
-        val replay = Replay()
+    private fun replay(reader: ReaderReadinessRepository? = null, body: suspend Replay.() -> Unit): Replay = runBlocking {
+        val replay = Replay(reader)
         val parsed = launch(Dispatchers.Unconfined) {
             OfferEventBus.events.collect { if (it is OfferEvent.Parsed) replay.parsed += it }
         }
@@ -534,6 +543,51 @@ class OfferInstanceLedgerReplayTest {
             assertEquals(label, 0.6, row.pickupKm!!, 0.001)
             assertEquals(label, 5.1, row.tripKm!!, 0.001)
         }
+    }
+
+    // Codex final review, leftover A: "Borrar datos del teléfono" with an offer held. The live session, a capture's end
+    // and a stopped reader's hand-over all outlived the erase, so the card still up (or back within 30 s) was written
+    // back with its old id, first-seen time and values. After the erase it is a new offer.
+    @Test fun `an offer read before Borrar datos del telefono is never written back after it`() {
+        val didi = RealGeometryFixtures.DIDI
+        val card = RealGeometryFixtures.didiNext()
+        val cases = mapOf<String, suspend Replay.() -> Unit>(
+            "the live session" to { erase() },
+            "a capture's end" to { leave(2_000); erase() },
+            "a suspension handed to a restarted reader" to { leave(2_000); erase(); restart(3_000) },
+            "a restart's hand-over" to { restart(2_000); erase() },
+        )
+        val written = cases.mapNotNull { (case, between) ->
+            var erased = emptyList<String?>()
+            val result = replay(reader()) {
+                repeat(3) { frame(card, it * 850L, chip = null, host = didi) }
+                erased = parsed.map { it.card.sessionId }.distinct()
+                between()
+                repeat(3) { frame(card, 10_000 + it * 850L, chip = null, host = didi) }
+            }
+            assertEquals(case, 1, erased.size)
+            val rows = result.offers.all()
+            val after = result.parsed.filter { it.timestampMs >= result.epochStart + 10_000 }
+            // The card still up is one new offer: a new id, first seen after the erase, its own values.
+            "$case: ${rows.map { "${it.sessionId?.takeLast(4)}@${it.seenAt - result.epochStart} ${it.fareMxn}" }}".takeUnless {
+                rows.size == 1 && rows.single().sessionId !in erased && rows.single().seenAt >= result.epochStart + 10_000 &&
+                    rows.single().fareMxn == 61.20 && after.isNotEmpty() && after.none { it.card.sessionId in erased }
+            }
+        }
+        assertEquals("Written back after the erase", emptyList<String>(), written)
+    }
+
+    /** A reader that may read both ride apps, as after the disclosure, the grant and a capture start. */
+    private fun reader() = ReaderReadinessRepository(object : ReaderMemoryStore {
+        private var memory = ReaderMemory()
+        override fun load() = memory
+        override fun save(memory: ReaderMemory) { this.memory = memory }
+    }, java.time.Clock.systemDefaultZone()).apply {
+        disclosure(true)
+        observeEnvironment(permission = true, batteryRestricted = false)
+        supportedApps(ReaderReadinessReducer.apps)
+        bound()
+        captureRunning(true)
     }
 
     // These four to-pickup anchors are transcribed from the device capture in B-084, 2026-06-15.
@@ -1541,6 +1595,7 @@ private class ReplayOfferDao : OfferDao {
     private var nextId = 1L
 
     fun all(): List<OfferEntity> = rows.values.sortedBy { it.id }
+    fun erase() = rows.clear()
 
     override suspend fun insert(offer: OfferEntity): Long {
         if (offer.sessionId != null && rows.values.any { it.sessionId == offer.sessionId }) return -1L
@@ -1589,6 +1644,7 @@ private class ReplayTripDao(private val offers: ReplayOfferDao? = null) : TripDa
     private var nextId = 1L
 
     fun all(): List<TripEntity> = rows.values.sortedBy { it.id }
+    fun erase() = rows.clear()
 
     override suspend fun insert(trip: TripEntity): Long {
         val id = if (trip.id == 0L) nextId++ else trip.id
@@ -1637,6 +1693,7 @@ private class ReplayShiftDao : ShiftDao {
     private var nextId = 1L
 
     fun all(): List<ShiftEntity> = rows.values.sortedBy { it.id }
+    fun erase() = rows.clear()
 
     override suspend fun insert(shift: ShiftEntity): Long {
         val id = if (shift.id == 0L) nextId++ else shift.id

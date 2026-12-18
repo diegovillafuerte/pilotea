@@ -59,7 +59,9 @@ internal data class TripReading(val min: Int?, val km: String?) {
  * (Codex final review, Part 2 finding 1).
  */
 data class SessionHandoff(val host: String, val sessionId: String, val startedAt: Long, val tripKey: String,
-    val payment: FareStabilizer.Held, val outliers: List<FrameOutlierGuard.Sample>, val lastParsedAtMs: Long) {
+    val payment: FareStabilizer.Held, val outliers: List<FrameOutlierGuard.Sample>, val lastParsedAtMs: Long,
+    /** The reader's erase count when it was held: an erase since voids it ([OfferFramePipeline]). */
+    val erasures: Long = 0L) {
     internal fun continuedBy(card: OfferCard, trip: String?, nowMs: Long) = card.platform == host && trip == tripKey &&
         card.fare == payment.fare && nowMs - lastParsedAtMs in 0..RESUME_MS
 
