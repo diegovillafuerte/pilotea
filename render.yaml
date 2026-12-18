@@ -61,9 +61,10 @@ services:
         fromDatabase:
           name: kompara-backend-db
           property: connectionString
-      # WhatsApp OTP delivery. TWILIO_TEMPLATE_SID (an approved Authentication
-      # template) is REQUIRED for production — without it sends fail with 63016
-      # for anyone outside the Twilio sandbox. See docs/whatsapp-otp-setup.md.
+      # WhatsApp OTP delivery. TWILIO_WHATSAPP_FROM (the approved sender, not
+      # the Twilio sandbox's) and TWILIO_TEMPLATE_SID (an approved Authentication
+      # template) are REQUIRED: the service refuses to start without them.
+      # See docs/whatsapp-otp-setup.md.
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN

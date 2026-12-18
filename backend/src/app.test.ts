@@ -221,7 +221,7 @@ describe("request body bounds", () => {
 });
 
 describe("production configuration", () => {
-  it("refuses to build the app on development sign-in or storage", () => {
+  it("refuses to build the app on development or sandbox sign-in, or development storage", () => {
     const saved = { ...process.env };
     try {
       for (const key of Object.keys(process.env)) {
@@ -231,6 +231,11 @@ describe("production configuration", () => {
       expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(/TWILIO_/);
       process.env.TWILIO_ACCOUNT_SID = "AC123";
       process.env.TWILIO_AUTH_TOKEN = "tok";
+      expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(
+        /TWILIO_WHATSAPP_FROM, TWILIO_TEMPLATE_SID/,
+      );
+      process.env.TWILIO_WHATSAPP_FROM = "whatsapp:+1";
+      process.env.TWILIO_TEMPLATE_SID = "HXapproved";
       expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(/R2_/);
     } finally {
       process.env = saved;

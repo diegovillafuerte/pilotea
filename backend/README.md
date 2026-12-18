@@ -50,6 +50,13 @@ pnpm install
 cp .env.example .env   # set DATABASE_URL, PORT
 ```
 
+With `NODE_ENV=production` the server refuses to start rather than run on a
+development stand-in. Sign-in needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+the approved sender `TWILIO_WHATSAPP_FROM` (Twilio's shared sandbox sender is
+refused: it reaches only opted-in testers) and the approved template
+`TWILIO_TEMPLATE_SID`; a blank value counts as unset. Storage needs all four
+`R2_*` variables. See `.env.example` and `../docs/whatsapp-otp-setup.md`.
+
 ## Commands
 
 ```bash

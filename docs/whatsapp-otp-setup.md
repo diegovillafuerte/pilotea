@@ -76,7 +76,8 @@ production path below.
   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` (approved
   sender), `TWILIO_TEMPLATE_SID` (approved template), plus `ANTHROPIC_API_KEY`,
   `R2_*`, `ADMIN_TOKEN`, `SPEC_SIGNING_PRIVATE_KEY` (replace the committed dev
-  key — TD-013).
+  key — TD-013). With `NODE_ENV=production` the backend refuses to start if a
+  `TWILIO_*` value is blank or the sender is the sandbox's.
 - `DATABASE_URL` is injected from `kompara-backend-db`. Migrations run in the
   build (`pnpm db:migrate`); seed once via Render Shell:
   ```bash

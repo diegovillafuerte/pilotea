@@ -90,28 +90,39 @@ export class TwilioWhatsAppSender implements MessageSender {
   }
 }
 
+/** Twilio's shared WhatsApp sandbox sender: the development default, refused in production. */
+const SANDBOX_FROM = "whatsapp:+14155238886";
+
 /**
  * Pick the message sender from the environment: Twilio when fully configured,
- * otherwise the dev logger. The WhatsApp "from" number defaults to Twilio's
- * shared sandbox sender, the same default the web client used. TWILIO_TEMPLATE_SID
- * (an approved Authentication template) is required for production delivery; when
- * unset the sender only works for the sandbox / opted-in testers (see error 63016).
+ * otherwise the dev logger. Outside production the WhatsApp "from" number
+ * defaults to Twilio's shared sandbox sender, the same default the web client
+ * used, and without TWILIO_TEMPLATE_SID codes go out as a freeform body that
+ * only the sandbox's opted-in testers receive (see error 63016).
  *
- * With NODE_ENV=production a missing credential throws instead: the dev logger
- * would answer every sign-in request as sent and print the code to the logs, so
- * the server refuses to start rather than run on it.
+ * With NODE_ENV=production the server refuses to start instead of running on
+ * either: every TWILIO_* variable must be set (blank counts as unset), and the
+ * sender must not be the sandbox's. The dev logger would answer every sign-in
+ * request as sent and print the code to the logs; the sandbox sender and the
+ * freeform body never reach a driver who has not joined the sandbox.
  */
 export function senderFromEnv(env: NodeJS.ProcessEnv = process.env): MessageSender {
-  const sid = env.TWILIO_ACCOUNT_SID;
-  const token = env.TWILIO_AUTH_TOKEN;
-  if (sid && token) {
-    const from = env.TWILIO_WHATSAPP_FROM ?? "whatsapp:+14155238886";
-    const templateSid = env.TWILIO_TEMPLATE_SID;
-    return new TwilioWhatsAppSender(sid, token, from, templateSid);
-  }
+  const value = (name: string) => env[name]?.trim() || undefined;
+  const sid = value("TWILIO_ACCOUNT_SID");
+  const token = value("TWILIO_AUTH_TOKEN");
+  const from = value("TWILIO_WHATSAPP_FROM");
+  const templateSid = value("TWILIO_TEMPLATE_SID");
   if (env.NODE_ENV === "production") {
-    const missing = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"].filter((name) => !env[name]);
-    throw new Error(`Production needs WhatsApp delivery; not set: ${missing.join(", ")}`);
+    const required = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM", "TWILIO_TEMPLATE_SID"];
+    const missing = required.filter((name) => !value(name));
+    if (missing.length > 0) {
+      throw new Error(`Production needs WhatsApp delivery; not set: ${missing.join(", ")}`);
+    }
+    const number = (sender: string) => sender.replace(/^whatsapp:/, "");
+    if (number(from!) === number(SANDBOX_FROM)) {
+      throw new Error("TWILIO_WHATSAPP_FROM is Twilio's shared sandbox sender; production needs the approved sender");
+    }
   }
+  if (sid && token) return new TwilioWhatsAppSender(sid, token, from ?? SANDBOX_FROM, templateSid);
   return new DevLogSender();
 }
