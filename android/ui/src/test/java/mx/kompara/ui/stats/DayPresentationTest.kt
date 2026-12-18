@@ -163,6 +163,22 @@ class DayPresentationTest {
         assertEquals(offer.why + " a esa hora", gross.offer(day.at("14:32"))!!.why)
     }
 
+    /** F9 (emulator, 2026-12-17): $185.40 over 8.3 km at $2.8417 leaves $161.81; the sheet said $185 − $24 and Te deja $162. */
+    @Test fun `the offer sheet's whole pesos add up to the amount it shows`() {
+        val day = fixture.dayPresentation("L1")
+        val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
+        val perKm = day.snapshot.runningCosts.first { it.id == raw.evaluation!!.costVersionId }.inputs.costPerKm!!
+        val cost = perKm.multiply(java.math.BigDecimal("8.3"))
+        val left = java.math.BigDecimal("185.40").subtract(cost)
+        val offer = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map {
+            if (it.id == raw.id) it.copy(fareMxn = 185.40, distanceKm = 8.3, evaluation = it.evaluation!!.copy(contribution = left.toPlainString()))
+            else it }), day.settings).offer(raw.id)!!
+        assertEquals("$185", offer.fare.value)
+        assertEquals("$162", offer.amount)
+        assertEquals("185 − 23 = 162", "−$23", offer.running.value)
+        assertEquals("the exact multiplication stays under it", "8.3 km × $2.84", visible(offer.running.detail))
+    }
+
     @Test fun `a row judged in bruto or per hour explains itself in that basis and unit`() {
         val day = fixture.dayPresentation("L1")
         val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
