@@ -9,13 +9,14 @@ import { telemetryBatches, telemetryCounters } from "../db/schema.js";
 import { computeAlerts } from "../telemetry/alerts.js";
 import type { Database } from "../db/client.js";
 
-/** Most any one count in one upload may carry; a phone records far fewer offers per day. */
+/** Most one upload adds to any count; a phone reads far fewer offers per day. */
 const MAX_COUNT_PER_UPLOAD = 10_000;
 /** Days a bucket may lie behind the server's UTC day (offline phones) or ahead of it (clock skew). */
 const DAYS_BACK = 30;
 const DAYS_AHEAD = 1;
-/** The counters are `integer` columns; an addition stops here rather than overflowing. */
-const COUNTER_MAX = 2_147_483_647;
+/** Postgres `integer`'s maximum: a counter addition stops here rather than overflowing, and a spec
+ * version past it is refused. */
+const INTEGER_MAX = 2_147_483_647;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function utcDay(offsetDays: number): string {
@@ -27,13 +28,13 @@ function isCalendarDay(day: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
 }
 
-const count = z.number().int().nonnegative().max(MAX_COUNT_PER_UPLOAD).default(0);
+const count = z.number().int().nonnegative().default(0);
 
 const telemetryInput = z
   .object({
     hostPackage: z.string().min(1).max(255),
     hostVersion: z.string().min(1).max(100),
-    specVersion: z.number().int().nonnegative(),
+    specVersion: z.number().int().nonnegative().max(INTEGER_MAX),
     attempts: count,
     successes: count,
     failures: count,
@@ -50,20 +51,29 @@ const telemetryInput = z
   })
   .refine((b) => b.successes + b.failures <= b.attempts, {
     message: "successes + failures must not exceed attempts",
+  })
+  // Android 0.3.0 counts every screen it looks at, offers or not, so a long shift's bucket can pass
+  // the cap, and it drops for good a bucket the server refuses. Clamping keeps that bucket, adding
+  // no more than the cap lets any upload add, with successes and failures within attempts.
+  .transform((b) => {
+    const attempts = Math.min(b.attempts, MAX_COUNT_PER_UPLOAD);
+    const successes = Math.min(b.successes, attempts);
+    return { ...b, attempts, successes, failures: Math.min(b.failures, attempts - successes) };
   });
 
-/** `column + amount`, stopping at {@link COUNTER_MAX}. */
+/** `column + amount`, stopping at {@link INTEGER_MAX}. */
 function saturatingAdd(column: AnyPgColumn, amount: number) {
-  return sql`least(${column}::bigint + ${amount}, ${COUNTER_MAX})`;
+  return sql`least(${column}::bigint + ${amount}, ${INTEGER_MAX})`;
 }
 
 /**
  * Build the telemetry router. Ingests parser-health counters and accumulates
  * them per host package × version × spec × day so regressions surface fast.
  *
- * The intake is public, so each upload is bounded: every count at most
- * {@link MAX_COUNT_PER_UPLOAD}, successes plus failures no more than attempts,
- * and the day within {@link DAYS_BACK} days back and {@link DAYS_AHEAD} ahead.
+ * The intake is public, so each upload is bounded: it adds at most
+ * {@link MAX_COUNT_PER_UPLOAD} to any count (a larger count is clamped to it),
+ * successes plus failures no more than attempts, the spec version within
+ * `integer`, and the day within {@link DAYS_BACK} days back and {@link DAYS_AHEAD} ahead.
  * An upload that carries a `batchId` is added once: a retry of a batch already
  * added answers 200 with the stored counter and adds nothing.
  */

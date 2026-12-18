@@ -50,7 +50,7 @@ beforeEach(async () => {
 
 describe("POST /v1/telemetry bounds", () => {
   it.each([
-    ["a count above the per-upload cap", { attempts: 10_001, successes: 10_001, failures: 0 }],
+    ["a spec version past the 32-bit range", { specVersion: 2_147_483_648 }],
     ["more outcomes than attempts", { attempts: 5, successes: 4, failures: 2 }],
     ["a day more than one day ahead", { day: dayString(2) }],
     ["a day more than 30 days back", { day: dayString(-31) }],
@@ -59,6 +59,14 @@ describe("POST /v1/telemetry bounds", () => {
     const res = await upload(bucket(over));
     expect(res.status).toBe(400);
     expect(await stored()).toHaveLength(0);
+  });
+
+  it("clamps a bucket above the per-upload cap, as a 0.3.0 phone sends after a long shift", async () => {
+    // 0.3.0 counts every screen it looked at; three hours at one a second is 10,800 attempts.
+    const res = await upload(bucket({ attempts: 10_800, successes: 300, failures: 10_500 }));
+    expect(res.status).toBe(200);
+    const [row] = await stored();
+    expect([row!.attempts, row!.successes, row!.failures]).toEqual([10_000, 300, 9_700]);
   });
 
   it("accepts tomorrow (a phone ahead of the server) and 30 days back", async () => {
