@@ -183,15 +183,22 @@ class AuthRepository @Inject constructor(
     }
 
     private suspend fun clearLocalAuth(expectedToken: String?) {
-        // An older request must not log out a different account opened while it was in flight.
-        val removed = secrets.clearSession(expectedToken)
+        // Forgets the stored session even if the Keystore could not read it (or could not when [expectedToken]
+        // was read); an older request still must not log out a different account opened while it was in flight.
+        val removed = secrets.forgetSession(expectedToken)
         // Reset cached import/data verification so it can't survive into another account's session on
         // this device (a resale vector; account-onboarding design §0.5). Re-proven on the next import.
         if (removed) verification.reset()
     }
 
     private suspend fun persistSession(token: String, driver: DriverDto) {
+        val previous = dataStore.data.first()[driverKey]
         secrets.writeSession(token, json.encodeToString(DriverDto.serializer(), driver))
+        // Another driver signing in over a session never cleared (its token unreadable, say): the cached
+        // verification is the other account's, so it goes before the refresh (PR-E resale guard).
+        if (previous != null && runCatching { json.decodeFromString(DriverDto.serializer(), previous).id }.getOrNull() != driver.id) {
+            verification.reset()
+        }
     }
 
     private suspend fun cacheDriver(driver: DriverDto) {

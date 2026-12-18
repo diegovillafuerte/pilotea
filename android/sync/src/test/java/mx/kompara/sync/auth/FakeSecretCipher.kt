@@ -2,6 +2,7 @@ package mx.kompara.sync.auth
 
 import java.security.KeyStoreException
 import java.util.Collections
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -22,8 +23,15 @@ class FakeSecretCipher : SecretCipher {
     /** The next open finds no key under the alias, as a restarting Keystore answers on Android 11 and older. */
     @Volatile var missingAliasOnce = false
 
-    /** Runs once at the start of the next seal: lets a test write to the store between a read and its re-seal. */
-    @Volatile var beforeSeal: (() -> Unit)? = null
+    /** Each seal runs the next of these (after taking its key): lets a test act between a read and its re-seal. */
+    val sealHooks = ConcurrentLinkedQueue<() -> Unit>()
+
+    /**
+     * Every seal from now on meets a false "no such alias" and generates a key over it, as [KeystoreSecretCipher]
+     * does on Android 11 and older while the Keystore restarts: whatever the old key sealed can no longer be opened.
+     */
+    @Volatile var regenerateOnSeal = false
+    val sealCalls = AtomicInteger()
 
     /** When set, every open waits for it: lets a test hold a decryption while other readers arrive. */
     @Volatile var openGate: CountDownLatch? = null
@@ -39,11 +47,14 @@ class FakeSecretCipher : SecretCipher {
 
     override fun seal(plaintext: ByteArray): ByteArray {
         threads += Thread.currentThread().name.substringBefore(" @") // without the coroutine debug suffix
-        beforeSeal?.let { beforeSeal = null; it() }
+        sealCalls.incrementAndGet()
+        if (regenerateOnSeal) key = newKey()
+        val sealingKey = key
+        sealHooks.poll()?.invoke()
         sealFailure?.let { throw it }
         seals.incrementAndGet()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.init(Cipher.ENCRYPT_MODE, sealingKey)
         return cipher.iv + cipher.doFinal(plaintext)
     }
 

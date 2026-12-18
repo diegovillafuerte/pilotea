@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Base64
@@ -50,6 +52,9 @@ class AuthSecrets(
     private val decryptions = CoroutineScope(SupervisorJob() + io)
     private val inFlight = ConcurrentHashMap<String, Deferred<String?>>()
 
+    /** Serializes every seal (a re-seal or a new session), so no seal can generate a key under another's value. */
+    private val sealing = Mutex()
+
     /** The last token opened or sealed (stored form → plaintext), so a read does not reach the Keystore every time. */
     @Volatile private var known: Pair<String, String>? = null
 
@@ -69,21 +74,45 @@ class AuthSecrets(
         return plain
     }
 
-    /** Stores a new session: the sealed token and the cached profile JSON, in one write. */
+    /**
+     * Stores a new session: the sealed token and the cached profile JSON, in one write. It may generate a key (the
+     * value it writes replaces the only one sealed under the old key), but never while a re-seal runs.
+     */
     internal suspend fun writeSession(token: String, driverJson: String) {
-        val toStore = withContext(io) { trySeal(token) } ?: token
-        dataStore.edit { prefs ->
-            prefs[TOKEN] = toStore
-            prefs[DRIVER_JSON] = driverJson
+        sealing.withLock {
+            val toStore = withContext(io) { trySeal(token) } ?: token
+            dataStore.edit { prefs ->
+                prefs[TOKEN] = toStore
+                prefs[DRIVER_JSON] = driverJson
+            }
         }
     }
 
     /**
-     * Removes the token and the cached profile, in one edit, only if the stored token (plaintext or sealed) reads
-     * as [expected]; null means "no readable token". So a stale 401 or an older logout cannot end a newer session,
-     * and a token that cannot be read is never matched to a real one. True when they were removed.
+     * Logout and account deletion: forgets the stored session whatever its form, readable or not, so a Keystore
+     * outage cannot leave it behind. The only session kept is a readable one other than [confirmed], the token
+     * the caller read (a sign-in that happened meanwhile); with [confirmed] null nothing is kept. True when removed.
      */
-    internal suspend fun clearSession(expected: String?): Boolean {
+    internal suspend fun forgetSession(confirmed: String?): Boolean {
+        var removed = false
+        dataStore.edit { prefs ->
+            val newer = confirmed != null && tokenIn(prefs).let { it != null && it != confirmed }
+            if (!newer) {
+                prefs.remove(TOKEN)
+                prefs.remove(DRIVER_JSON)
+                removed = true
+            }
+        }
+        if (removed) known = null
+        return removed
+    }
+
+    /**
+     * The 401 path: removes the token and the cached profile, in one edit, only if the stored token (plaintext or
+     * sealed) reads as [expected]. So a stale 401 cannot end a newer session, and a token that cannot be read is
+     * never matched to a real one. True when they were removed.
+     */
+    internal suspend fun clearSession(expected: String): Boolean {
         var removed = false
         dataStore.edit { prefs ->
             if (tokenIn(prefs) == expected) {
@@ -99,13 +128,20 @@ class AuthSecrets(
     private suspend fun open(stored: String): String? {
         if (!isSealed(stored)) return stored
         known?.let { (seen, plain) -> if (seen == stored) return plain }
-        val started = decryptions.async(start = CoroutineStart.LAZY) { decrypt(stored) }
-        val decryption = inFlight.putIfAbsent(stored, started)?.also { started.cancel() } ?: started.also { it.start() }
-        return try {
-            decryption.await()
-        } finally {
-            inFlight.remove(stored, decryption)
+        // The shared decryption leaves the map only when it completes, so a waiter that is cancelled does not let
+        // a later reader start another; one that starts just after it completes finds the result in [known].
+        val started = decryptions.async(start = CoroutineStart.LAZY) {
+            known?.let { (seen, plain) -> if (seen == stored) return@async plain }
+            decrypt(stored)
         }
+        val running = inFlight.putIfAbsent(stored, started)
+        if (running != null) {
+            started.cancel()
+            return running.await()
+        }
+        started.invokeOnCompletion { inFlight.remove(stored, started) }
+        started.start()
+        return started.await()
     }
 
     /** Runs on [io]. Null when the token cannot be read now; the stored value is left as it is. */
@@ -129,13 +165,21 @@ class AuthSecrets(
         null
     }
 
-    /** Seals a plaintext token in place, unless it changed since it was read. Best effort: the read stands. */
+    /**
+     * Seals a plaintext token in place, unless it changed since it was read. Best effort: the read stands.
+     * One at a time, and the cipher is not called at all once the stored value is no longer the plaintext read
+     * (another request sealed or replaced it): a second seal that met a restarting Keystore (Android 11 and older
+     * answer "no such alias") would generate a key over the one that sealed the stored token.
+     */
     private suspend fun reseal(stored: String, plain: String) {
-        val sealed = withContext(io) { trySeal(plain) } ?: return
-        try {
-            dataStore.edit { prefs -> if (prefs[TOKEN] == stored) prefs[TOKEN] = sealed }
-        } catch (e: IOException) {
-            log("The session token could not be stored sealed (${e.javaClass.simpleName})")
+        sealing.withLock {
+            try {
+                if (dataStore.data.first()[TOKEN] != stored) return
+                val sealed = withContext(io) { trySeal(plain) } ?: return
+                dataStore.edit { prefs -> if (prefs[TOKEN] == stored) prefs[TOKEN] = sealed }
+            } catch (e: IOException) {
+                log("The session token could not be stored sealed (${e.javaClass.simpleName})")
+            }
         }
     }
 

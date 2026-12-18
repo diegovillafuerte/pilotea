@@ -40,6 +40,7 @@ import mx.kompara.sync.api.ApiClient
 import mx.kompara.sync.api.ApiException
 import mx.kompara.sync.api.SessionInvalidator
 import mx.kompara.sync.di.ApiModule
+import mx.kompara.sync.verification.VerificationSignals
 import mx.kompara.sync.verification.VerificationStatusRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -81,6 +82,12 @@ class AuthSecretsTest {
     private val logs: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val recorded: MutableList<HttpRequestData> = Collections.synchronizedList(mutableListOf())
     private val watchers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The driver the backend signs in next. */
+    @Volatile private var driverId = "d-1"
+
+    /** When set, the logout request runs it and then fails, as with no network. */
+    @Volatile private var onLogout: (() -> Unit)? = null
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -125,13 +132,21 @@ class AuthSecretsTest {
     private fun secrets(io: CoroutineDispatcher = Dispatchers.IO) = AuthSecrets(store, io, cipher, log = { logs += it })
 
     /** The repository and client wired as Hilt wires them: the bearer provider reads through the same [secrets]. */
-    private fun wire(secrets: AuthSecrets = secrets(), invalidator: SessionInvalidator = SessionInvalidator {}): Wiring {
+    private fun wire(
+        secrets: AuthSecrets = secrets(),
+        invalidator: SessionInvalidator = SessionInvalidator {},
+        verification: VerificationSignals = VerificationSignals.NONE,
+    ): Wiring {
         val engine = MockEngine { req ->
             recorded += req
             val path = req.url.encodedPath
             when {
                 path.endsWith("/v1/auth/otp/verify") ->
-                    respondJson("""{"token":"$TOKEN","driver":{"id":"d-1","phone":"+521","tier":"free"}}""")
+                    respondJson("""{"token":"$TOKEN","driver":{"id":"$driverId","phone":"+521","tier":"free"}}""")
+                path.endsWith("/v1/auth/logout") && onLogout != null -> {
+                    onLogout?.invoke()
+                    respondJson("""{"error":"offline"}""", HttpStatusCode.ServiceUnavailable)
+                }
                 path.endsWith("/v1/me") && req.method == HttpMethod.Get ->
                     respondJson("""{"error":"Invalid or expired session"}""", HttpStatusCode.Unauthorized)
                 path.endsWith("/v1/parser-configs/bundle") ->
@@ -144,7 +159,8 @@ class AuthSecretsTest {
             install(ContentNegotiation) { json(json) }
         }
         val api = ApiClient(http, "http://test.local", ApiModule.provideTokenProvider(secrets), { "unused" }, invalidator)
-        return Wiring(AuthRepository(store, api, json, devBypassEnabled = false, secrets = secrets), api, secrets)
+        val repo = AuthRepository(store, api, json, devBypassEnabled = false, verification = verification, secrets = secrets)
+        return Wiring(repo, api, secrets)
     }
 
     private fun MockRequestHandleScope.respondJson(
@@ -348,20 +364,101 @@ class AuthSecretsTest {
     }
 
     @Test
-    fun `concurrent cold reads share one decryption`() = runBlocking {
+    fun `concurrent cold reads share one decryption, even when a waiter is cancelled`() = runBlocking {
         wire().repo.verifyOtp("+521", "123456")
         val opensBefore = cipher.opens.get()
         val gate = CountDownLatch(1)
         cipher.openGate = gate
         val secrets = secrets() // a new process: nothing opened yet
 
-        val reads = List(6) { async(Dispatchers.Default) { secrets.token() } }
+        val cancelled = async(Dispatchers.Default) { secrets.token() }
         assertTrue(cipher.openStarted.await(5, TimeUnit.SECONDS))
+        val reads = List(5) { async(Dispatchers.Default) { secrets.token() } }
         delay(300) // the other readers arrive while the first decryption is held
+        cancelled.cancel() // one waiter gives up (its screen closed)
+        delay(100)
+        val late = async(Dispatchers.Default) { secrets.token() } // a third reader after that
+        delay(300)
         gate.countDown()
 
-        assertEquals(List(6) { TOKEN }, reads.awaitAll())
+        assertEquals(List(5) { TOKEN }, reads.awaitAll())
+        assertEquals(TOKEN, late.await())
         assertEquals(1, cipher.opens.get() - opensBefore)
+    }
+
+    @Test
+    fun `a second start-up re-seal never reaches the cipher once the first has sealed`() = runBlocking {
+        seedPlaintext()
+        val secrets = secrets()
+        val firstHeld = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val firstCommitted = CountDownLatch(1)
+        cipher.sealHooks += { firstHeld.countDown(); releaseFirst.await(5, TimeUnit.SECONDS) }
+        cipher.sealHooks += { firstCommitted.await(5, TimeUnit.SECONDS) } // reached only by an unserialized re-seal
+
+        // Two start-up requests read the same 0.3.1 plaintext token.
+        val first = async(Dispatchers.Default) { secrets.token() }
+        assertTrue(firstHeld.await(5, TimeUnit.SECONDS)) // the first is sealing with key A
+        cipher.regenerateOnSeal = true // the Keystore restarts: a later seal would generate key B over A
+        val second = async(Dispatchers.Default) { secrets.token() }
+        delay(300) // the second has read the plaintext too
+        releaseFirst.countDown()
+        // Fresh reads: a collector started just as the write lands can miss it.
+        withTimeout(5_000) { while (raw("session_token")?.startsWith("ks1:") != true) delay(10) }
+        firstCommitted.countDown()
+
+        assertEquals(TOKEN, first.await())
+        assertEquals(TOKEN, second.await())
+        assertEquals(1, cipher.sealCalls.get())
+        assertEquals(TOKEN, secrets().token()) // the next process still opens the migrated token
+    }
+
+    @Test
+    fun `logout during a Keystore outage forgets the session even if the token is readable again by then`() = runBlocking {
+        wire().repo.verifyOtp("+521", "123456")
+        cipher.openFailure = ProviderException("Keystore operation failed") // an outage at logout's read
+        val repo = wire(secrets()).repo
+        onLogout = { cipher.openFailure = null } // the server call fails; meanwhile the Keystore comes back
+
+        repo.logout()
+
+        assertNull(raw("session_token"))
+        assertNull(raw("driver_profile_json"))
+        assertEquals(SessionState.Anonymous, repo.sessionState.first())
+        assertNotNull(raw("anonymous_device_id"))
+    }
+
+    @Test
+    fun `another driver signing in over an unreadable session resets the cached verification first`() = runBlocking {
+        val verification = RecordingVerification()
+        wire(verification = verification).repo.verifyOtp("+521", "123456") // driver d-1
+        verification.events.clear()
+
+        // d-1's token cannot be read: that alone resets nothing.
+        cipher.openFailure = ProviderException("Keystore operation failed")
+        val repo = wire(secrets(), verification = verification).repo
+        assertEquals(SessionState.Anonymous, repo.sessionState.first())
+        assertNull(repo.currentToken())
+        assertTrue(verification.events.isEmpty())
+
+        // The same driver signs in again: the cached verification stays and is refreshed.
+        repo.verifyOtp("+521", "123456")
+        assertEquals(listOf("sync"), verification.events.toList())
+
+        // Another driver signs in over it, with no logout or 401: reset before the refresh.
+        verification.events.clear()
+        driverId = "d-2"
+        repo.verifyOtp("+521", "123456")
+        assertEquals(listOf("reset", "sync"), verification.events.toList())
+    }
+
+    /** Records the verification side effects of the auth lifecycle (PR-E). */
+    private class RecordingVerification : VerificationSignals {
+        val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        override suspend fun sessionGeneration() = 0
+        override suspend fun markVerified(generation: Int) = Unit
+        override suspend fun reset() { events += "reset" }
+        override suspend fun syncFromServer() { events += "sync" }
     }
 
     @Test
@@ -397,7 +494,7 @@ class AuthSecretsTest {
     @Test
     fun `a re-seal never overwrites a session written after the read`() = runBlocking {
         seedPlaintext(token = "old-token")
-        cipher.beforeSeal = {
+        cipher.sealHooks += {
             runBlocking { store.edit { it[stringPreferencesKey("session_token")] = "new-token" } }
         }
         val secrets = secrets()
