@@ -174,6 +174,9 @@ class OfferFramePipeline(
         val validation = parsed?.validation
         val contradictory = validation?.grade == ConsistencyGrade.CONTRADICTORY
         val identityAdmitted = validation?.identityValidated == true && validation.selectionCertain
+        // F2: a frame that continues the stopped reader's offer is judged by that offer's recent readings too, as it would
+        // be after the same pause without a restart (Codex final review, Part 2 finding 1).
+        parsed?.takeUnless { contradictory }?.let { sessions.continuing(it, now) }?.let { frameOutlierGuard.restore(it.outliers) }
         // The outlier guard judges this frame against the CURRENT instance's window before the
         // frame can vote for a new one (its KDoc; main's order). A rejected frame may only vote.
         val guardVerdict = parsed?.takeUnless { contradictory }?.let { frameOutlierGuard.accept(it, now) }
@@ -183,6 +186,8 @@ class OfferFramePipeline(
             if (contradictory) sessions.contradicted(it)
             else sessions.update(it, capturedAtMs, now, guardAccepted = guardOk, shownFare = fareStabilizer.confirmedFare())
         }
+        // F2: the continued session keeps the stopped reader's confirmed fare and pickup; its first frame is no reveal.
+        decision?.continued?.let { fareStabilizer.resume(it.payment) }
         val newInstance = decision?.replaced == true
         if (newInstance) {
             fareStabilizer.reset()
@@ -571,7 +576,7 @@ class OfferFramePipeline(
     }
 
     /** F2: the offer on screen when this reader stops, for the next reader to continue; call before [onCaptureEnd]. */
-    fun heldOffer(): SessionHandoff? = currentHost?.let { hosts[it] }?.let { it.offers.held(it.fare.confirmedFare()) }
+    fun heldOffer(): SessionHandoff? = currentHost?.let { hosts[it] }?.let { it.offers.held(it.fare.held(), it.outliers.window()) }
 
     /**
      * End visibility, not the offer. Departure/lock/capture interruption hides immediately and

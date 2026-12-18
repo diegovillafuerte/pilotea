@@ -438,6 +438,60 @@ class OfferInstanceLedgerReplayTest {
         assertNull(a.endedAt)
     }
 
+    // Codex final review, Part 2 finding 1: DiDi's $61.20 card (0.6 km to the pickup, 5.1 km trip) is read and stored.
+    // The reader restarts with the card up, and its first frame loses the pickup's decimal (6 km), the reading the burst
+    // replay models. Fare and trip leg match, so the session continues; the fresh stabilizer took that one reading as the
+    // pickup's first reveal and the row was revised to 6 km. The driver accepts at once: the trip booked 11.1 km, not 5.7.
+    @Test fun `a single misread pickup right after a reader restart never revises the stored row`() {
+        val didi = RealGeometryFixtures.DIDI
+        val card = RealGeometryFixtures.didiNext()
+        val lost = RealGeometryFixtures.retext(card, "3min (0.6km)" to "3min (6km)")
+        val accepted = listOf(OcrBlock("Viaje aceptado", OcrBounds(100, 140, 980, 220)))
+        val result = replay {
+            repeat(3) { frame(card, it * 850L, chip = null, host = didi) }
+            restart(2_000)
+            frame(lost, 25_000, chip = null, host = didi)
+            frame(accepted, 25_850, chip = null, host = didi)
+            frame(accepted, 26_700, chip = null, host = didi)
+        }
+        assertTrue(result.parsed.joinToString { "${it.card.fare}/${it.card.pickupDistanceKm}" },
+            result.parsed.none { it.card.fare != null && it.card.pickupDistanceKm == 6.0 })
+        val row = result.offers.all().single()
+        assertEquals("ACCEPTED", row.outcome)
+        assertEquals(0.6, row.pickupKm!!, 0.001)
+        assertEquals(5.7, row.distanceKm!!, 0.001)
+        val trip = result.trips.all().single()
+        assertEquals(row.id, trip.offerId)
+        assertEquals(61.20, trip.grossMxn!!, 0.001)
+        assertEquals(5.7, trip.distanceKm!!, 0.001)
+    }
+
+    // The same rule for every stored value: across a restart the held row is revised only as it would be over the same
+    // pause without one. Two decimal-lost pickups 1.3 s after the last frame are outliers to the offer's recent readings
+    // (the guard's 3 s window) with or without a restart; one misread fare or trip leg never revises the row either.
+    @Test fun `a reader restart makes no revision of the stored row easier than the same pause without one`() {
+        val didi = RealGeometryFixtures.DIDI
+        val card = RealGeometryFixtures.didiNext()
+        val lost = RealGeometryFixtures.retext(card, "3min (0.6km)" to "3min (6km)")
+        val cases = mapOf(
+            "two decimal-lost pickups" to listOf(lost, lost, card, card),
+            "one misread fare" to listOf(RealGeometryFixtures.retext(card, "$61.20" to "$51.20"), card, card),
+            "one misread trip leg" to listOf(RealGeometryFixtures.retext(card, "14min (5.1km)" to "14min (51km)"), card, card),
+        )
+        for (restart in listOf(false, true)) for ((case, after) in cases) {
+            val result = replay {
+                repeat(3) { frame(card, it * 850L, chip = null, host = didi) }
+                if (restart) restart(1_800) else leave(1_800)
+                after.forEachIndexed { i, blocks -> frame(blocks, 3_000 + i * 850L, chip = null, host = didi) }
+            }
+            val row = result.offers.all().first()
+            val label = "restart=$restart $case: ${result.offers.all().map { "${it.fareMxn}/${it.pickupKm}+${it.tripKm}" }}"
+            assertEquals(label, 61.20, row.fareMxn!!, 0.001)
+            assertEquals(label, 0.6, row.pickupKm!!, 0.001)
+            assertEquals(label, 5.1, row.tripKm!!, 0.001)
+        }
+    }
+
     // These four to-pickup anchors are transcribed from the device capture in B-084, 2026-06-15.
     private fun didiOffer() = listOf(
         OcrBlock("DiDi", OcrBounds(96, 650, 400, 740)),

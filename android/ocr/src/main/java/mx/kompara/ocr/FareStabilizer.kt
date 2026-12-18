@@ -134,6 +134,31 @@ class FareStabilizer(private val windowMs: Long = WINDOW_MS) {
     /** The payment currently shown for this instance, for contradiction checks only. */
     internal fun confirmedFare(): Double? = confirmed?.fare
 
+    /** F2: what one instance has confirmed, handed to the next reader with its session ([SessionHandoff]). */
+    data class Held(val sessionId: String, val fare: Double, val paymentBasis: String, val rawFare: String?,
+        val pickupKm: Double, val pickupMin: Double)
+
+    /** F2: this instance's confirmed fare and pickup leg, when both are confirmed. */
+    fun held(): Held? {
+        val session = instanceId ?: return null
+        val fare = confirmed ?: return null
+        val pickup = confirmedPickup ?: return null
+        return Held(session, fare.fare, fare.paymentBasis, fare.rawFare, pickup.km, pickup.min)
+    }
+
+    /**
+     * F2 (Codex final review, Part 2 finding 1): a restarted reader continues [held]'s instance with its confirmed
+     * economics, not a first reveal: as without the restart, every change of the fare or the pickup leg needs two
+     * consecutive agreeing readings. A fresh stabilizer took the new reader's first frame as the reveal, and a single
+     * decimal-lost pickup overwrote the stored row.
+     */
+    fun resume(held: Held) {
+        reset()
+        instanceId = held.sessionId
+        confirm(Sample(held.fare, 0L, held.paymentBasis, held.rawFare))
+        confirmedPickup = Pickup(held.pickupKm, held.pickupMin, 0L)
+    }
+
     /** Clear payment only when reset ends or replaces the owning session. */
     private fun invalidatePayment() {
         confirmed = null

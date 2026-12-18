@@ -54,11 +54,14 @@ internal data class TripReading(val min: Int?, val km: String?) {
  * host). The money of such a frame is the held card's, so whether it is that very card or the same trip offered again,
  * one row is right; the new pipeline's lifecycle still starts knowing nothing, so it books nothing it would not have
  * booked on a new row. A different reading, a later frame or any boundary mints a new session as before (A-09).
+ * The continued session keeps what the stopped reader had confirmed ([payment]) and judges its frames by that reader's
+ * recent readings ([outliers]): a restart never makes revising the stored row easier than the same pause without one
+ * (Codex final review, Part 2 finding 1).
  */
 data class SessionHandoff(val host: String, val sessionId: String, val startedAt: Long, val tripKey: String,
-    val fare: Double, val lastParsedAtMs: Long) {
+    val payment: FareStabilizer.Held, val outliers: List<FrameOutlierGuard.Sample>, val lastParsedAtMs: Long) {
     internal fun continuedBy(card: OfferCard, trip: String?, nowMs: Long) = card.platform == host && trip == tripKey &&
-        card.fare == fare && nowMs - lastParsedAtMs in 0..RESUME_MS
+        card.fare == payment.fare && nowMs - lastParsedAtMs in 0..RESUME_MS
 
     companion object {
         /** Switching the accessibility service off and on by hand took 23 s on the emulator. */
@@ -119,7 +122,9 @@ internal class OcrOfferSessionTracker {
         val admitted: OfferCard? = null,
         /** Diagnostics only: consecutive votes per replacement key. */
         val votes: Map<String, Int> = emptyMap(),
-        val acceptanceVetoed: Boolean = identityUnresolved)
+        val acceptanceVetoed: Boolean = identityUnresolved,
+        /** F2: this frame continued the stopped reader's session, whose confirmed payment this session keeps. */
+        val continued: SessionHandoff? = null)
     /** A frame voting for a replacement (another trip leg, or non-route keys on identical legs),
      *  kept with its trip key and guard verdict until the next frame confirms or breaks it. */
     private data class PendingTrip(val key: String, val card: OfferCard, val guardAccepted: Boolean)
@@ -166,14 +171,43 @@ internal class OcrOfferSessionTracker {
 
     fun isPresent() = presence.isPresent()
 
-    /** F2: the held offer for the next reader, with the fare it shows, if nothing about its identity is in doubt. */
-    fun held(shownFare: Double?): SessionHandoff? {
+    /**
+     * F2: the held offer for the next reader, with what its stabilizer confirmed and its outlier guard's readings, if
+     * nothing about its identity is in doubt.
+     */
+    fun held(payment: FareStabilizer.Held?, outliers: List<FrameOutlierGuard.Sample>): SessionHandoff? {
         val card = baseline ?: return null
         val session = id ?: return null
         val trip = OcrOfferIdentity.from(card)?.tripKey ?: return null
-        if (shownFare == null || !presence.isPresent() || replacementPending || pendingTrip != null || pendingVote != null ||
-            contradictionLatched || acceptanceVetoLatched || tripDisagreement != null) return null
-        return SessionHandoff(card.platform, session, startedAt, trip, shownFare, presence.lastParsedAtMs)
+        if (payment?.sessionId != session || !presence.isPresent() || replacementPending || pendingTrip != null ||
+            pendingVote != null || contradictionLatched || acceptanceVetoLatched || tripDisagreement != null) return null
+        return SessionHandoff(card.platform, session, startedAt, trip, payment, outliers, presence.lastParsedAtMs)
+    }
+
+    /** F2: the stopped reader's offer that [card], as this tracker's first session, continues ([update]'s rules). */
+    fun continuing(card: OfferCard, nowMs: Long): SessionHandoff? {
+        if (baseline != null) return null
+        return resume?.takeIf { firstFrameRejection(card) == null && it.continuedBy(card, tripOf(card), nowMs) }
+    }
+
+    private fun extractionCertain(card: OfferCard) = card.instanceEvidence?.routeWellFormed != false &&
+        card.instanceEvidence?.selectionCertain != false
+
+    /** From this frame's own visible, well-formed legs, before any mask clause. */
+    private fun tripOf(card: OfferCard) = OcrOfferIdentity.from(card)?.takeIf { extractionCertain(card) }?.tripKey
+
+    /** An unread/partial first frame cannot mint a ledger ID or spend first-payment allowance. */
+    private fun firstFrameRejection(card: OfferCard): OcrPublicationRejectionReason? {
+        // A missing heading is not masked evidence: real DiDi cards print none.
+        val mask = card.hostGeometry?.ocrEvidence?.overlayMask
+        val maskedEvidence = mask != null && (card.hostGeometry?.offerCard?.overlaps(mask) == true ||
+            card.instanceEvidence?.cardBands.orEmpty().any(mask::overlaps))
+        return when {
+            OcrOfferIdentity.from(card) == null -> OcrPublicationRejectionReason.PARSED_ROUTE_INCOMPLETE
+            maskedEvidence -> OcrPublicationRejectionReason.PARSED_CARD_MASKED
+            !extractionCertain(card) -> OcrPublicationRejectionReason.PARSED_EXTRACTION_UNCERTAIN
+            else -> null
+        }
     }
     fun obscuredBy(mask: HostRect?): Boolean {
         if (mask == null) return false
@@ -218,26 +252,15 @@ internal class OcrOfferSessionTracker {
         shownFare: Double? = null): Decision {
         val old = baseline
         val route = OcrOfferIdentity.from(card)
-        val extractionCertain = card.instanceEvidence?.routeWellFormed != false &&
-            card.instanceEvidence?.selectionCertain != false
-        // From this frame's own visible, well-formed legs, before any mask clause.
-        val trip = route?.takeIf { extractionCertain }?.tripKey
+        val extractionCertain = extractionCertain(card)
+        val trip = tripOf(card)
         if (old == null) {
-            // An unread/partial first frame cannot mint a ledger ID or spend first-payment allowance.
-            // A missing heading is not masked evidence: real DiDi cards print none.
-            val mask = card.hostGeometry?.ocrEvidence?.overlayMask
-            val maskedEvidence = mask != null && (card.hostGeometry?.offerCard?.overlaps(mask) == true ||
-                card.instanceEvidence?.cardBands.orEmpty().any(mask::overlaps))
-            val rejection = when {
-                route == null -> OcrPublicationRejectionReason.PARSED_ROUTE_INCOMPLETE
-                maskedEvidence -> OcrPublicationRejectionReason.PARSED_CARD_MASKED
-                !extractionCertain -> OcrPublicationRejectionReason.PARSED_EXTRACTION_UNCERTAIN
-                else -> null
-            }
+            val rejection = firstFrameRejection(card)
             if (rejection != null) return Decision(null, Confidence.UNCERTAIN, rejection = rejection)
-            start(card, atMs, nowMs, resume?.takeIf { it.continuedBy(card, trip, nowMs) })
+            val continued = continuing(card, nowMs)
+            start(card, atMs, nowMs, continued)
             resume = null
-            return Decision(stamped(card), Confidence.CONFIDENT)
+            return Decision(stamped(card), Confidence.CONFIDENT, continued = continued)
         }
         // Platform transitions are OS/capture boundaries, handled before parsing in the pipeline.
         if (old.platform != card.platform) {
