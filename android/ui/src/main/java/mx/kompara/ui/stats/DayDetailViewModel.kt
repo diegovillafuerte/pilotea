@@ -33,7 +33,7 @@ class DayDetailViewModel @Inject constructor(
     private val _actionError = MutableStateFlow<String?>(null)
     val actionError = _actionError.asStateFlow()
 
-    val uiState: StateFlow<DayDetailUiState> = combine(snapshots.state, selectedDay, settings.settings) { result, date, prefs -> Triple(result, date, prefs) }
+    val uiState: StateFlow<DayDetailUiState> = combine(snapshots.state, selectedDay, settings.settings.retryDisplayReads()) { result, date, prefs -> Triple(result, date, prefs) }
         .mapLatest { (result, selected, prefs) ->
             val current = result.getOrNull() ?: return@mapLatest DayDetailUiState.Error(selected.orEmpty())
             val window = current.today.money.window

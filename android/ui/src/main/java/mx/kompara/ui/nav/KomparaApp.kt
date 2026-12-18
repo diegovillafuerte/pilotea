@@ -55,6 +55,7 @@ import mx.kompara.ui.screens.WeekScreen
 import mx.kompara.ui.share.ShareCardScreen
 import mx.kompara.ui.stats.DayDetailViewModel
 import mx.kompara.ui.stats.GananciasViewModel
+import mx.kompara.ui.stats.ImssViewModel
 import mx.kompara.ui.theme.KomparaTheme
 
 /**
@@ -172,6 +173,16 @@ internal fun NavigationHeader(title: String, onBack: (() -> Unit)?, onSettings: 
     }
 }
 
+/**
+ * IMSS, and IMSS on a month notice's month (NoticeNavigation, TD-V4-100): the same screen, the month route's argument in
+ * the key ImssViewModel keeps its month under. [screen] is the IMSS screen; tests pass their own.
+ */
+internal fun NavGraphBuilder.imssDestinations(screen: @Composable () -> Unit = { ImssScreen() }) {
+    composable(KomparaDestination.IMSS.route) { screen() }
+    composable("${KomparaDestination.IMSS.route}/{${ImssViewModel.ARG_MONTH}}",
+        arguments = listOf(navArgument(ImssViewModel.ARG_MONTH) { type = NavType.StringType })) { screen() }
+}
+
 /** Registers the three tab roots, the Semáforo screen and Ajustes. */
 private fun NavGraphBuilder.tabScreens(navController: NavController) {
     composable(KomparaDestination.GANANCIAS.route) {
@@ -185,7 +196,7 @@ private fun NavGraphBuilder.tabScreens(navController: NavController) {
         )
     }
     composable(KomparaDestination.COMPARAR.route) { CompararScreen() }
-    composable(KomparaDestination.IMSS.route) { ImssScreen() }
+    imssDestinations()
     composable(KomparaDestination.SEMAFORO.route) {
         LectorScreen(
             onBack = { navController.popBackStack() },

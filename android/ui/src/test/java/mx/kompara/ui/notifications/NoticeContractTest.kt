@@ -71,9 +71,10 @@ class NoticeContractTest {
         assertEquals("ganancias", NoticeNavigation.destination(NoticeTarget(NoticeKind.READER)))
         assertEquals("day/2026-10-19", NoticeNavigation.destination(NoticeTarget(NoticeKind.DAY, "2026-10-19")))
         assertEquals("week/2026-10-12", NoticeNavigation.destination(NoticeTarget(NoticeKind.WEEK, "2026-10-12")))
+        // TD-V4-100: the month travels in the route, as the week does.
+        assertEquals("imss/2026-09", NoticeNavigation.destination(NoticeTarget(NoticeKind.MONTH, "2026-09")))
         // Statement import waits until after launch: a 0.2.x import reminder still in the shade opens Ganancias.
         assertEquals("ganancias", NoticeNavigation.destination(NoticeTarget(NoticeKind.IMPORT, "2026-10-12")))
-        assertEquals("imss", NoticeNavigation.destination(NoticeTarget(NoticeKind.MONTH, "2026-09")))
     }
     @Test fun `channel migration renames in place and preserves blocks and disabled monthly preference`() = runTest {
         manager.createNotificationChannel(NotificationChannel(NoticeChannels.READER, "Estado del lector", NotificationManager.IMPORTANCE_NONE))
@@ -105,10 +106,13 @@ class NoticeContractTest {
         assertFalse(poster.post(target, "Resumen", "", 1))
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
-    @Test fun `month route updates shared selection before opening its own month`() = runTest {
-        val selected = mx.kompara.ui.stats.SelectedPeriod(settings)
-        val dispatcher = NoticeNavigation(selected, mx.kompara.ui.stats.AppClock { Instant.parse("2026-11-02T18:00:00Z").toEpochMilli() }, ZoneId.of("America/Mexico_City"))
-        assertEquals("imss", dispatcher.route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
-        assertEquals("2026-09", settings.selectedMonth.first())
+    /**
+     * TD-V4-100: a month notice's route carries its month, and a malformed one still fails before any navigation. The
+     * dispatcher takes no repository, so it cannot store a month; ImssMonthRouteTest follows the route through the
+     * registered destinations.
+     */
+    @Test fun `a month notice routes to IMSS on its month and a malformed month still fails`() = runTest {
+        assertEquals("imss/2026-09", NoticeNavigation().route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
+        assertTrue(runCatching { NoticeNavigation().route(NoticeTarget(NoticeKind.MONTH, "2026-13")) }.exceptionOrNull() is java.time.DateTimeException)
     }
 }

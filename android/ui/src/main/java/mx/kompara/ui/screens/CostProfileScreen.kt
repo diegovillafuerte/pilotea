@@ -73,8 +73,9 @@ fun CostProfileContent(state: CostEditorState, back: () -> Unit, open: (CostFiel
         Text("Manejar te cuesta", style = KomparaType.meaning, color = KomparaTheme.colors.inkSecondary)
         CostRate(cost?.let(Formatters::formatMxn) ?: "Sin confirmar")
         Spacer(Modifier.height(10.dp))
-        SettingsChoice("El semáforo muestra", listOf("Neto", "Bruto"), state.basis.ordinal, { choose(RateBasis.entries[it]) },
-            labelWidth = 0.dp, enabled = cost != null && !state.switching)
+        // Until the settings are read neither side is chosen and the choice waits (never the default as the driver's).
+        SettingsChoice("El semáforo muestra", listOf("Neto", "Bruto"), state.basis?.ordinal ?: -1, { choose(RateBasis.entries[it]) },
+            labelWidth = 0.dp, enabled = cost != null && !state.switching && state.basis != null)
         Text("Neto resta este costo en el semáforo. Bruto no.", Modifier.padding(top = 8.dp), style = RowDetail, color = KomparaTheme.colors.inkSecondary)
         state.basisResult?.let { Text(it, Modifier.padding(top = 4.dp), style = RowDetail, color = KomparaTheme.colors.ink) }
         Spacer(Modifier.height(8.dp))

@@ -21,6 +21,7 @@ fun OnboardingNavGraph(onComplete: () -> Unit, modifier: Modifier = Modifier,
     val permission by viewModel.permissionReturn.collectAsStateWithLifecycle()
     val readiness by viewModel.readiness.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val savingConsent by viewModel.savingConsent.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val done by rememberUpdatedState(onComplete)
@@ -39,7 +40,8 @@ fun OnboardingNavGraph(onComplete: () -> Unit, modifier: Modifier = Modifier,
     if (!loaded) return
     when (page) {
         OnboardingPage.PITCH, OnboardingPage.SIGNIN -> PitchScreen(viewModel::begin, modifier)
-        OnboardingPage.DISCLOSURE -> DisclosureScreen({ viewModel.consent(true) }, { viewModel.consent(false) }, modifier, viewModel::back, error)
+        OnboardingPage.DISCLOSURE -> DisclosureScreen({ viewModel.consent(true) }, { viewModel.consent(false) }, modifier, viewModel::back, error,
+            savingConsent)
         OnboardingPage.ACCESSIBILITY -> AccessibilityGrantScreen(permission, viewModel::openSettings, viewModel::finish, modifier, viewModel::back, error)
         OnboardingPage.BATTERY -> OemSurvivalScreen(readiness.permission == true, viewModel::openSettings, viewModel::finish,
             modifier, viewModel::back, recovered = entry != OnboardingEntry.FIRST_RUN, error = error,

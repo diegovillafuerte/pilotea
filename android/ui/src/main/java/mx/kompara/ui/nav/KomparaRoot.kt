@@ -19,9 +19,11 @@ fun KomparaRoot(modifier: Modifier = Modifier,
     registerExtraDestinations: NavGraphBuilder.(NavController) -> Unit = {},
     rootViewModel: RootViewModel = hiltViewModel()) {
     val route by rootViewModel.route.collectAsStateWithLifecycle()
+    val retrying by rootViewModel.retrying.collectAsStateWithLifecycle()
     Surface(modifier.fillMaxSize()) {
         when (route) {
             RootRoute.LOADING -> Box(Modifier.fillMaxSize())
+            RootRoute.UNREADABLE -> StartupErrorScreen(retrying, rootViewModel::retry)
             RootRoute.ONBOARDING -> OnboardingNavGraph(onComplete = {})
             // Auth is contextual in the navigation stack, never a root gate.
             RootRoute.MAIN, RootRoute.AUTH -> KomparaApp(notification = notification, onNotificationConsumed = onNotificationConsumed,

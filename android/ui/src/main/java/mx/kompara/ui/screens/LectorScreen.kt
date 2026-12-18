@@ -49,7 +49,7 @@ class LectorViewModel @Inject constructor(
     /** "Encender el semáforo": clears a stored pause (the screen-capture fallback's own stop). */
     fun resume() = reader.resume()
     /** S6: a stored no to the outage notice or the Monday summary (0.2.x's Avisos row; the launch set has none). */
-    val noticesOff = settings.settings.map { !it.readerAlertsEnabled || !it.shareWeeklyReminderEnabled }
+    val noticesOff = settings.settings.retryDisplayReads().map { !it.readerAlertsEnabled || !it.shareWeeklyReminderEnabled }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     /** Its way back: the driver's tap on "Activar avisos" turns both on again. A failed write leaves the row to tap. */
     fun allowNotices() {

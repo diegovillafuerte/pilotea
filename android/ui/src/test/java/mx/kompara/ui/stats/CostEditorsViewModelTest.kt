@@ -24,7 +24,7 @@ import java.time.*
 class CostEditorsViewModelTest {
     @Before fun before() = Dispatchers.setMain(Dispatchers.Unconfined)
     @After fun after() = Dispatchers.resetMain()
-    private class Harness : AutoCloseable {
+    private class Harness(store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>? = null) : AutoCloseable {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
         var failSave = false
         val costs = CostProfileRepository(object : mx.kompara.data.db.dao.CostProfileDao by db.costProfileDao() {
@@ -48,7 +48,7 @@ class CostEditorsViewModelTest {
         val store = ViewModelStore()
         val jobs = mutableListOf<Job>()
         fun <T : ViewModel> track(vm: T) = vm.also { store.put(jobs.size.toString(), it); jobs += it.viewModelScope.coroutineContext[Job]!! }
-        val prefs = SettingsRepository(object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+        val prefs = SettingsRepository(store ?: object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
             override val data = MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
             override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) -> androidx.datastore.preferences.core.Preferences) =
                 transform(data.value).also { data.value = it }
@@ -130,6 +130,7 @@ class CostEditorsViewModelTest {
         Harness().use { h ->
             h.seed(); val handle = SavedStateHandle(); val vm = h.carVm(handle); vm.open()
             withTimeout(10000) { vm.state.first { it.open } }
+            assertEquals(true, handle.get<Boolean>("carOpen"))
             assertFalse(vm.state.value.canRemove); assertEquals("", vm.state.value.amount)
             vm.amount("1500"); vm.date(LocalDate.parse("2026-09-28"))
             val restored = h.carVm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
@@ -204,6 +205,95 @@ class CostEditorsViewModelTest {
             assertEquals(PlatformThreshold(8.0, 200.0, 6.0, 150.0), h.prefs.settings.first().effectiveThreshold)
         }
     }
+    /** The costs screen loads from Room on its own threads: wait in real time, never in the test's virtual time. */
+    private suspend fun CostProfileViewModel.loaded() =
+        withContext(Dispatchers.Default) { withTimeout(10_000) { state.first { it.saved != null } } }
+    private fun withBasis(prefs: androidx.datastore.preferences.core.Preferences, basis: RateBasis) = prefs.toMutablePreferences()
+        .apply { set(androidx.datastore.preferences.core.stringPreferencesKey(SettingsSerialization.KEY_RATE_BASIS), basis.name) }
+
+    /** TD-V4-110: "El semáforo muestra" keeps the basis it showed through a failed write and read, and recovers on its own. */
+    @Test fun `J3's basis keeps what it showed through a failed write and read and recovers`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            h.seed(); h.prefs.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 150.0), PreferredMetric.IPK, RateBasis.GROSS)
+            val vm = h.costVm()
+            assertEquals(RateBasis.GROSS, vm.loaded().basis)
+            val stored = file.data.first()
+            file.failWriteThenReads(h.prefs)
+            advanceTimeBy(10_000)
+            assertEquals("keeps the basis it showed", RateBasis.GROSS, vm.state.value.basis)
+            file.readsAgain(withBasis(stored, RateBasis.NET))
+            advanceTimeBy(30_000)
+            assertEquals(RateBasis.NET, vm.state.value.basis)
+        }
+    }
+
+    /**
+     * TD-V4-110: during the outage the shown basis may be stale, and a tap writes nothing wrong: on the side shown nothing
+     * happens, on the other the save fails with its error. Once the file reads, a tap switches as usual.
+     */
+    @Test fun `J3's taps during the outage write nothing and switch again after recovery`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            h.seed(); h.prefs.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 150.0), PreferredMetric.IPK, RateBasis.GROSS)
+            val vm = h.costVm()
+            assertEquals(RateBasis.GROSS, vm.loaded().basis)
+            val stored = file.data.first()
+            val writes = file.writes
+            file.failWriteThenReads(h.prefs)
+            advanceTimeBy(10_000)
+            vm.switchBasis(RateBasis.GROSS); runCurrent()
+            assertEquals(null, vm.state.value.error); assertEquals(null, vm.state.value.basisResult)
+            vm.switchBasis(RateBasis.NET)
+            val failed = withContext(Dispatchers.Default) { withTimeout(10_000) { vm.state.first { !it.switching && it.error != null } } }
+            assertEquals("No pudimos guardar el ajuste. Inténtalo otra vez.", failed.error)
+            assertEquals(RateBasis.GROSS, failed.basis); assertEquals(null, failed.basisResult)
+            assertEquals("nothing was written during the outage", writes, file.writes)
+            file.readsAgain(withBasis(stored, RateBasis.NET))
+            // Storage is back but the screen still shows the basis it kept (Bruto): a tap on Neto, the stored basis already,
+            // converts nothing; the switch re-reads the stored basis in its own transaction.
+            vm.switchBasis(RateBasis.NET); runCurrent()
+            val between = h.prefs.settings.first()
+            assertEquals(RateBasis.NET, between.rateBasis)
+            assertEquals(PlatformThreshold(8.0, 200.0, 6.0, 150.0), between.effectiveThreshold)
+            // The real-time wait above let the test's clock run the retries up to their 30 s cap: the next is 30 s away.
+            advanceTimeBy(30_001)
+            assertEquals(RateBasis.NET, vm.state.value.basis)
+            vm.switchBasis(RateBasis.GROSS)
+            val switched = withContext(Dispatchers.Default) { withTimeout(10_000) { vm.state.first { it.basis == RateBasis.GROSS && !it.switching } } }
+            assertEquals("Tu meta y tu mínimo pasan a $11.00 y $9.00.", switched.basisResult)
+            val after = h.prefs.settings.first()
+            assertEquals(RateBasis.GROSS, after.rateBasis)
+            assertEquals("converted once", PlatformThreshold(11.0, 280.0, 9.0, 230.0), after.effectiveThreshold)
+        }
+    }
+
+    /**
+     * Before the first good read the basis is unknown, never the default Neto shown as the driver's: neither side is
+     * chosen and a tap does nothing. Once the file reads, the stored Bruto shows.
+     */
+    @Test fun `J3's basis is unknown until the first good read, and a tap then does nothing`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            h.seed(); h.prefs.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 150.0), PreferredMetric.IPK, RateBasis.GROSS)
+            val stored = file.data.first()
+            file.failWriteThenReads(h.prefs)
+            val vm = h.costVm()
+            assertEquals("unknown, not Neto", null, vm.loaded().basis)
+            val writes = file.writes
+            vm.switchBasis(RateBasis.NET); vm.switchBasis(RateBasis.GROSS); runCurrent()
+            val tapped = vm.state.value
+            assertEquals(null, tapped.basis); assertFalse(tapped.switching); assertEquals(null, tapped.error); assertEquals(null, tapped.basisResult)
+            assertEquals(writes, file.writes)
+            file.readsAgain(stored)
+            advanceTimeBy(30_001)
+            assertEquals(RateBasis.GROSS, vm.state.value.basis)
+        }
+    }
+
     @Test fun `J3's car row follows the weekly amount in force`() = runBlocking {
         Harness().use { h ->
             h.seed(); val vm = h.costVm(); vm.ready()
