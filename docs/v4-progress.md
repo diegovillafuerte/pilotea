@@ -691,6 +691,25 @@ the held offer's shows that offer's confirmed values instead of no chip; and the
 display's size before its throttle, reading the window list only for a frame it reads. Tests: 2,476 Android unit tests,
 none failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
+### Real cards replayed on the emulator (2026-12-17)
+
+The saved full-size captures from the November device runs (606 frames, 47 distinct offers: 32 Uber, 15 DiDi)
+were shown full screen on the emulator and read by the final 0.3.1 build through the whole path (capture, text
+reading, chip, ledger).
+
+- 46 of 47 offers: the chip's number and colour equal the value worked out from the card, and every "Desde"
+  amount is right. Run twice: with the old chip painted out of the picture, and with it left in.
+- The 47th is a DiDi card with the other app's floating bubble on its corner. Flattened into one picture it
+  shows nothing; with the bubble as its own window, as on the phone, it reads right. Unknown window ownership
+  already stops the frame (`OfferFramePipeline`), so no change was made.
+- The 11 offers the November builds missed (unread trip leg, whole-peso fare, chip logged but not drawn) are
+  all read and drawn.
+- Time to chip: median 0.59 s for a fresh offer; 0.9–1.7 s when the previous offer is still open.
+- The chip never covered the fare, the legs, the close control, the accept buttons, the counter-prices or the
+  decline pill.
+- Not covered: live animation, the phone's own speed and battery behaviour, an accepted trip, a trip in
+  progress, a DiDi carousel (none was ever captured).
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the
