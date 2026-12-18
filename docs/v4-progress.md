@@ -691,23 +691,25 @@ the held offer's shows that offer's confirmed values instead of no chip; and the
 display's size before its throttle, reading the window list only for a frame it reads. Tests: 2,476 Android unit tests,
 none failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
-**Settings that cannot be read (2026-12-18).** Found by Codex: in 0.3.1 a settings file that could not be read
-(`kompara_settings.preferences_pb`) crashed the app on every start, before any screen. The DataStore has no corruption
-handler, so an unreadable file throws an `IOException` and a corrupt one a `CorruptionException` (also an
+**Settings that cannot be read or saved (2026-12-18).** Found by Codex: in 0.3.1 a settings file that could not be
+read (`kompara_settings.preferences_pb`) crashed the app on every start, before any screen. The DataStore has no
+corruption handler, so an unreadable file throws an `IOException` and a corrupt one a `CorruptionException` (also an
 `IOException`); neither writes anything. The root (`RootViewModel`) now catches a failed read before `stateIn` and shows
 one start-up screen: "No pudimos abrir tus ajustes", "No se borró nada. Inténtalo otra vez." and "Reintentar", which
-reads the file again and goes on to onboarding or the tabs, whichever the settings say. A failed read never falls back
-to default settings, which would ask the driver again for consent and limits. Cancellation is not a failed read.
-The screens behind the root read only after it succeeded, and DataStore then serves them from memory. The readers that
-run with no screen (start-up scheduling in `KomparaApplication`, the reader's readiness monitor, the watchdog, the
-overlay, `MainActivity`'s summary catch-up, the workers) cannot crash the process: each runs under an exception handler
-or a catch. The readiness monitor and the watchdog usually make the process's first read; after a failed one they read
-again (`retryReadFailures`: an `IOException` only, after 1, 2, 4, 8 and 16 s, then every 30 s) and recover on their own
-once the file reads, with no process restart (the accessibility service keeps the process alive). Meanwhile the stored
-answer stays unknown, the reader stays closed, and no outage notice is posted or taken down; the watchdog's channel
-migration writes are tried again the same way. A file that reads sees no extra read, wait or value. The overlay still
-stops for its service session on a failed read (TD-V4-96). A corrupt file stays corrupt, so retrying cannot fix it
-(TD-V4-95). Tests: 2,514 Android unit tests, none failed or skipped; the gate above plus `lintRelease` passes.
+reads the file again and goes on to onboarding or the tabs, whichever the settings say. While that read is in progress
+the button says "Reintentando…" and cannot be tapped, so a second tap never cancels the first. A failed read never
+falls back to default settings, which would ask the driver again for consent and limits; cancellation is rethrown.
+DataStore serves a reader from memory after a good read only until a write fails: a failed write leaves its cache
+invalid and the next read goes to the file. Settings writes that fail (a full phone is enough) no longer crash the
+app: the onboarding and paywall funnel counts are dropped, the notification dialog's answer is asked again later, and
+a month notice still opens IMSS. Every other answer or setting already keeps its screen's "No pudimos guardar", and
+consent is unchanged: a failed "Acepto" is never accepted, a failed "No acepto" still closes the reader for this
+process. The readers that run with no screen (`KomparaApplication`'s scheduling, the readiness monitor, the watchdog,
+the overlay, `MainActivity`'s catch-up, the workers) cannot crash the process, but after a failed first read the
+readiness monitor and the watchdog stay down, closed and silent, until the process restarts (TD-V4-97; a retry was
+built and reverted: it could open the reader on a stored yes after a later refusal). Open: TD-V4-95 (a corrupt file),
+TD-V4-96 (the overlay), TD-V4-98 (screen collectors after a failed write). Tests: 2,506 Android unit tests, none
+failed or skipped; the gate above plus `lintRelease` passes.
 
 ### Real cards replayed on the emulator (2026-12-17)
 
