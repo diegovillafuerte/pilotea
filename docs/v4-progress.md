@@ -734,3 +734,62 @@ session to audit: debug builds keep only the newest 1,500 frames.
 12. Semana, one week back, then close Kompara from recent apps and open it again. Success: the week in progress.
     Then one week back, another app for a minute and back (Success: the week chosen), and for 5 minutes or more and
     back (Success: the week in progress).
+
+## S-026 part 1 (2026-12-18): the driver's fixed expenses
+
+Branch `feat/s026-driver-expenses` (from `feat/v5-quality`, still 0.3.1). Tasks B-092 (storage and the weekly bill) and
+B-093 (rows and sheets in Tus costos). Room version 11. No device run yet; no kit frame exists for the new rows and
+sheets, so they are built from J3's own components.
+
+**What the driver records.** Three fixed expenses, one entry each: rent or financing ("Renta o crédito"), insurance
+("Seguro") and cell phone ("Celular"). An entry is an amount and how often it is paid (cada semana, quincena, mes o año),
+both required; then, optional, who is paid and the type of plan: renta or crédito; the insurance's coverage (amplia,
+limitada, responsabilidad civil) and whether it covers trips for apps (sí, no, no sé); prepago or plan mensual and the
+phone's data (GB, or ilimitados). Provider and plan never stop a save: a name is cut at 40 characters, an unreadable GB
+figure is dropped.
+
+**The rules as built.**
+- *One bill.* `CostSchedule.billAt(date)` (`data/accounting/Costs.kt`) is the only answer to "what is the weekly bill
+  on this date": the earlier weekly amount in force ("Renta, crédito o seguro", `car_cost_versions`, unchanged) plus,
+  for each category, the weekly equivalent of the entry in force, amount × payments per year ÷ 52 (52, 24, 12, 1),
+  exact in `MONEY_CONTEXT` (`ExpenseVersion.weekly`), rounded only when shown. Semana (`CarWeek.of`, the bill on the
+  week's last elapsed day), the older per-day ledger (`PeriodAccounting`, the bill ÷ 7 for the share card, the IMSS
+  PDF and the old month ledger), Ajustes' Tus costos row, Tus costos' total and the debug fixtures all read it.
+- *Dated and append-only.* `fixed_expense_versions` has inserts only. A save is dated today (no date to pick); Quitar
+  appends a dated removal (and stops any later row of that category). Past weeks keep the bill they had; the week under
+  way takes the bill in force on its last elapsed day, as the car amount always has.
+- *The earlier amount stays.* Migration 10 → 11 only creates the new table. `car_cost_versions` and its sheet are as they
+  were, and a driver who updates has the same bill to the centavo (`V11MigrationTest`). Its row shows in Tus costos only
+  for a driver who has something there: an amount in force or scheduled, or the older per-day amounts that sheet offers
+  to confirm (`earlierCar`, shared with the sheet).
+- *Rates and verdicts.* Nothing about the expenses reaches a rate, a verdict, the chip or a peso figure of the launch
+  screens: the offer is judged with the running cost per km alone, and the bill is drawn on Semana's bar. Proven on a real
+  database: the same offer gets the same verdict, rate and counter-offers with every expense saved, and the days and the
+  week keep their figures (`V4RepositoriesTest`).
+- *On the phone only.* Nothing reads the table for an upload, a sync or telemetry. "Borrar datos del teléfono" keeps the
+  entries exactly as it keeps the car amount (`LocalDataDao.eraseHistory` erases history, not costs; its dialog says
+  "Tu cuenta, tus costos y tus límites se conservan"). Backup and device transfer exclude the whole database. Saving does
+  not go through `RollupRecomputer.editCosts`: the rollups that summaries and uploads read use the running cost only, and
+  every screen of the bill observes the table.
+
+**What the driver sees.**
+- Tus costos: the section is now "Tus gastos fijos": "Renta o crédito", "Seguro", "Celular", each with "$900 al mes ·
+  Qualitas" or "Agregar"; then "Renta, crédito o seguro" (only as above); then, when the bill today is above zero, "En
+  total: $1,754 a la semana", and "Lo ves en tu semana. No cambia el semáforo."
+- Each sheet: "Cuánto pagas", "Cada" semana · quincena · mes · año, "Opcional", the provider ("A quién le pagas",
+  "Aseguradora", "Compañía"), the plan ("Tipo" Renta · Crédito; "Cobertura" Amplia · Limitada · Responsabilidad civil and
+  "¿Cubre viajes por app?" Sí · No · No sé; "Tipo" Prepago · Plan mensual, "Datos, en GB", "Datos ilimitados"; a chosen
+  word tapped again is cleared), "Lo ves en tu semana. No cambia el semáforo.", Guardar, and Quitar once saved ("¿Quitar
+  el seguro?" · "Deja de aparecer en tu semana desde hoy, lunes 14 dic. Lo anterior se conserva."). While an earlier
+  amount is in force, rent and insurance say: "Tu monto de Renta, crédito o seguro ($1,500 a la semana) sigue contando.
+  Si ya incluye este gasto, quítalo ahí para no contarlo dos veces." The draft survives process death.
+- Semana and Ajustes name the bill by what it holds (`billName`): "El coche" (the earlier amount, rent, insurance), "El
+  celular", "El coche y el celular" ("…, cubiertos el martes"); in Ajustes "coche", "celular", "coche y celular".
+
+**Proof.** `FixedExpensesTest`, `V11MigrationTest` (`:data`); `CarWeekTest`, `V4RepositoriesTest` (`:metrics`);
+`FixedExpenseViewModelTest`, `CostEditorsViewModelTest`, `AjustesViewModelTest`, `WeekPresentationTest`,
+`GananciasViewModelTest`, `PrivacyViewModelsTest`, `CostsScreenTest`, `SettingsFramesTest` (`:ui`); the instrumented
+`KomparaDatabaseMigrationTest` has 10 → 11 and 1 → 11 (not run: no device). Baselines re-recorded: `costs_J3_*` (4),
+`costs_electric_day_393_1.0`, `costs_direct_day_393_1.0`; new: `costs_gastos_*` (2), `costs_renta_day_393_1.0`,
+`costs_seguro_*` (2), `costs_celular_*` (2, the sheets at 2× on 360 dp). Gate (`verifyReadOnlyCapture assembleDebug
+testDebugUnitTest lintDebug lintRelease`): 2,511 unit tests, none failed or skipped. Open debt: TD-V4-76 to TD-V4-78.

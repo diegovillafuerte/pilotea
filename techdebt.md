@@ -1202,3 +1202,24 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** Codex review of the erase lock. `forget()` clears the reading proof and advances the capture token, then waits for the history lock. If a ledger write holds that lock on a busy database and the driver returns to a card still on screen during the wait, the reader gets a new token while its pipeline still holds the old session, and `readOffer()` stores that session id again; the erase then clears the database but not that entry.
 - **Why deferred:** needs a long database stall exactly across the confirmation.
 - **When to fix:** with the next change to `ReaderReadinessRepository.forget`: clear the proof again after the count advances, under the same lock.
+
+## TD-V4-76: the after-launch surfaces still call the whole weekly bill "Lo del coche"
+
+- **Date / severity:** 2026-12-18 / Low (no entry point at launch).
+- **Context:** S-026 part 1. The old month ledger (`MonthLedger`, `MonthPresentation`), the share card (`ShareCardComposer`) and the IMSS PDF (`FiscalReportComposer`) take the bill per day from `PeriodAccounting`, which now reads `CostSchedule.billAt`: their amounts include the fixed expenses, the phone too, and they still subtract it from their figure as they did the car (plan 4.1 governs the launch screens only). Their wording is unchanged: "Lo del coche", "y lo del coche", "ya restamos …, desgaste y coche". `PeriodMoney` does not carry what the bill holds, so naming it there is more than one line.
+- **Why deferred:** the brief kept the wording of the unlinked surfaces unless the change is one line; none of these is.
+- **When to fix:** when any of them comes back (TD-V4-01): carry `BillHolds` on `PeriodMoney` and name it with `billName`, and decide whether those surfaces keep subtracting the bill at all.
+
+## TD-V4-77: "Borrar datos del teléfono" keeps the fixed expenses, as it keeps the car amount
+
+- **Date / severity:** 2026-12-18 / Low (a decision, not a defect).
+- **Context:** S-026 rule 6 and B-092 say the erase treats the entries as it treats the weekly car amount. `LocalDataDao.eraseHistory` erases history, not costs, and the dialog promises "Tu cuenta, tus costos y tus límites se conservan", so the entries (with their provider and plan) survive the erase. The coder's brief also listed a test that "erase clears the entries"; that contradicts rule 6 and the dialog, so the test proves they are kept alongside the car amount (`PrivacyViewModelsTest`, `V11MigrationTest`). Uninstalling removes them.
+- **Why deferred:** needs the founder's call on whether "Borrar datos" should also erase costs.
+- **When to fix:** if it should: add `car_cost_versions` and `fixed_expense_versions` (and decide on `running_cost_versions`) to `eraseHistory` together, and change the dialog's sentence in the same change.
+
+## TD-V4-78: the expense rows and sheets have no kit frame and no device run
+
+- **Date / severity:** 2026-12-18 / Low.
+- **Context:** S-026 part 1 is built from J3's components (`AjustesRow`, `CostNumberField`, the `.seg` underline words, made to wrap) and recorded as states (`costs_gastos_*`, `costs_renta_*`, `costs_seguro_*`, `costs_celular_*`), not against a drawn frame. The phone's data is a GB field plus a "Datos ilimitados" word, which is the least obvious control. Nothing was tried on a phone.
+- **Why deferred:** no design was drawn for part 1; the founder's rule is "simple beats complete".
+- **When to fix:** before beta: founder review of the copy and the sheets on the S25 at 1× and 2× text; draw them in the kit if they stay.
