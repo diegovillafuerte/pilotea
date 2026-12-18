@@ -20,9 +20,15 @@ class DataStoreOnboardingFunnel @Inject constructor(
     override suspend fun record(step: OnboardingStep) {
         val prefKey = intPreferencesKey(FunnelCounters.key(step))
         var newCount = 0
-        dataStore.edit { prefs ->
-            newCount = FunnelCounters.increment(prefs[prefKey])
-            prefs[prefKey] = newCount
+        // A count is bookkeeping: a write that fails (a full phone) is dropped, never the driver's step.
+        try {
+            dataStore.edit { prefs ->
+                newCount = FunnelCounters.increment(prefs[prefKey])
+                prefs[prefKey] = newCount
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "${step.name} not counted after ${e.javaClass.simpleName}"); return
         }
         Log.i(TAG, FunnelCounters.logLine(step, newCount))
     }

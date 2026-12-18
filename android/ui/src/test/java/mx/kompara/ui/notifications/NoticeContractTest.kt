@@ -111,4 +111,16 @@ class NoticeContractTest {
         assertEquals("imss", dispatcher.route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
         assertEquals("2026-09", settings.selectedMonth.first())
     }
+    /** The route runs in the notice's LaunchedEffect: a month the phone cannot save (a full phone) still opens IMSS. */
+    @Test fun `a month notice opens IMSS when its month cannot be saved, and cancellation still ends it`() = runTest {
+        fun dispatcher(failure: Throwable) = NoticeNavigation(mx.kompara.ui.stats.SelectedPeriod(SettingsRepository(
+            object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+                override val data = kotlinx.coroutines.flow.MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
+                override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) ->
+                    androidx.datastore.preferences.core.Preferences): androidx.datastore.preferences.core.Preferences = throw failure
+            })), mx.kompara.ui.stats.AppClock { Instant.parse("2026-11-02T18:00:00Z").toEpochMilli() }, ZoneId.of("America/Mexico_City"))
+        assertEquals("imss", dispatcher(java.io.IOException("disk full")).route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
+        val cancelled = runCatching { dispatcher(kotlinx.coroutines.CancellationException("gone")).route(NoticeTarget(NoticeKind.MONTH, "2026-09")) }
+        assertTrue("${cancelled.exceptionOrNull()}", cancelled.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
 }

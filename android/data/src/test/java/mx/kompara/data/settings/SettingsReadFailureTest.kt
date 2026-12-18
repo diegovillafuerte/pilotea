@@ -57,13 +57,35 @@ class SettingsReadFailureTest {
         assertEquals(true, repository.settings.first().onboardingCompleted)
     }
 
-    /** Why only the start-up readers can meet a failed read: the screens behind the root read after it succeeded. */
-    @Test fun `once read, later readers are served from memory`() = runBlocking {
+    /**
+     * After a good read, a later reader is served from memory, not the file, but only while no write has failed (next
+     * test). So a screen behind the root can still meet a failed read, after a failed write (TD-V4-98).
+     */
+    @Test fun `after a good read, later readers are served from memory until a write fails`() = runBlocking {
         val file = File(folder.root, "kompara_settings.preferences_pb")
         val repository = repository(file)
         repository.setOnboardingCompleted(true)
         assertEquals(true, repository.settings.first().onboardingCompleted)
         file.writeBytes(byteArrayOf(0x0a, 0x7f, 0x01, 0x02))
         assertEquals(true, repository.settings.first().onboardingCompleted)
+    }
+
+    /**
+     * Codex, from DataStore 1.2.1: a write bumps the store's version before writing and updates the cache only once it
+     * succeeds, so a failed write (a full phone; here a folder that takes no new file) sends the next read to the file.
+     */
+    @Test fun `after a good read and a failed write, the next read goes to the file`() = runBlocking {
+        val dir = folder.newFolder("datastore")
+        val file = File(dir, "kompara_settings.preferences_pb")
+        val repository = repository(file)
+        repository.setOnboardingCompleted(true)
+        assertEquals(true, repository.settings.first().onboardingCompleted)
+        check(dir.setWritable(false))
+        try {
+            val write = runCatching { repository.setTelemetryEnabled(false) }.exceptionOrNull()
+            assertTrue("$write", write is IOException)
+        } finally { check(dir.setWritable(true)) }
+        file.writeBytes(byteArrayOf(0x0a, 0x7f, 0x01, 0x02))
+        assertTrue(readFailure(repository) is CorruptionException)
     }
 }

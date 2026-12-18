@@ -47,9 +47,9 @@ class OnboardingReturnTest {
         override fun load() = ReaderMemory()
         override fun save(memory: ReaderMemory) {}
     }, Clock.fixed(Instant.parse("2026-10-19T20:40:00Z"), ZoneId.of("America/Mexico_City")))
-    private fun vm(saved: SavedStateHandle = SavedStateHandle()) = OnboardingViewModel(settings, object : OnboardingFunnel {
+    private fun vm(saved: SavedStateHandle = SavedStateHandle(), funnel: OnboardingFunnel = object : OnboardingFunnel {
         override suspend fun record(step: OnboardingStep) { records += step }
-    }, reader, saved, context).also { models += it }
+    }) = OnboardingViewModel(settings, funnel, reader, saved, context).also { models += it }
     private fun grant(value: Boolean) {
         Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, if (value) 1 else 0)
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
@@ -284,6 +284,24 @@ class OnboardingReturnTest {
         assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value)
         assertTrue(settings.settings.first().readerDisclosureAccepted)
         assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+    }
+    /**
+     * A full phone fails the funnel's counts: the page change's own launch (go), the count after a saved "Acepto", and
+     * the one after the 800 ms permission confirmation. None may crash or stop the first run (0.3.1 crashed at "Empezar").
+     */
+    @Test fun `funnel counts that cannot be saved never stop the first run`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val full = Memory().apply { fail = true }
+        val vm = vm(funnel = DataStoreOnboardingFunnel(full)); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value)
+        vm.consent(true); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value); assertNull(vm.error.value)
+        assertTrue(settings.settings.first().readerDisclosureAccepted)
+        support(AccessibilitySettings.candidates(context).last()); vm.openSettings(); vm.onPause()
+        grant(true); vm.onResume(); runCurrent(); advanceTimeBy(800); runCurrent()
+        assertEquals(OnboardingPage.DONE, vm.page.value)
+        assertTrue(settings.isOnboardingCompleted())
     }
     @Test fun `disclosure persistence failure cannot open permission and is retryable`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

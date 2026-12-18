@@ -21,9 +21,15 @@ class DataStoreGateFunnel @Inject constructor(
     override suspend fun record(surface: GateSurface, event: GateEvent) {
         val prefKey = intPreferencesKey(GateCounters.key(surface, event))
         var newCount = 0
-        dataStore.edit { prefs ->
-            newCount = GateCounters.increment(prefs[prefKey])
-            prefs[prefKey] = newCount
+        // A count is bookkeeping: a write that fails (a full phone) is dropped, never the driver's action.
+        try {
+            dataStore.edit { prefs ->
+                newCount = GateCounters.increment(prefs[prefKey])
+                prefs[prefKey] = newCount
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "${surface.key}/${event.key} not counted after ${e.javaClass.simpleName}"); return
         }
         Log.i(TAG, GateCounters.logLine(surface, event, newCount))
     }

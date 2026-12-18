@@ -37,8 +37,13 @@ class GananciasViewModelTest {
     @Before fun before() = Dispatchers.setMain(Dispatchers.Unconfined)
     @After fun after() = Dispatchers.resetMain()
     private class PreferencesMemory : DataStore<Preferences> {
+        /** A full phone: writes fail, reads work. */
+        var full = false
         override val data = MutableStateFlow(emptyPreferences())
-        override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            if (full) throw java.io.IOException("disk full")
+            return transform(data.value).also { data.value = it }
+        }
     }
     private class Harness : AutoCloseable {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -49,7 +54,8 @@ class GananciasViewModelTest {
         val running = CostProfileRepository(db.costProfileDao())
         val car = CarCostRepository(db.carCostDao())
         val repo = PeriodMoneyRepository(db, running, car)
-        val prefs = SettingsRepository(PreferencesMemory())
+        val memory = PreferencesMemory()
+        val prefs = SettingsRepository(memory)
         val selected = SelectedPeriod(prefs)
         var now = fixture.afternoon.toEpochMilli()
         val clock = AppClock { now }
@@ -349,5 +355,19 @@ class GananciasViewModelTest {
                 assertNull(second.week.first())
             } finally { secondScope.coroutineContext[Job]!!.cancelAndJoin() }
         } finally { firstScope.coroutineContext[Job]!!.cancelAndJoin(); file.delete() }
+    }
+
+    /** The system dialog's answer is saved so it is not asked again; a save that fails (a full phone) leaves it to ask again. */
+    @Test fun `a notification answer that cannot be saved is asked again later`() = kotlinx.coroutines.test.runTest {
+        Dispatchers.setMain(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler))
+        Harness().use { h ->
+            val vm = h.vm()
+            h.memory.full = true
+            vm.notificationsAnswered()
+            assertFalse(h.prefs.notificationsAsked.first())
+            h.memory.full = false
+            vm.notificationsAnswered()
+            assertTrue(h.prefs.notificationsAsked.first())
+        }
     }
 }
