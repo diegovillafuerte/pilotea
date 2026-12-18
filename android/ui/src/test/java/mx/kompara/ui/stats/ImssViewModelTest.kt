@@ -94,6 +94,15 @@ class ImssViewModelTest {
         }
     }
 
+    /** TD-V4-100: a month notice's route carries its month; IMSS opens on it, as the arrows would leave it. */
+    @Test fun `IMSS opens on the month its route carries`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val vm = h.vm(SavedStateHandle(mapOf(ImssViewModel.ARG_MONTH to "2026-09")))
+            assertEquals("Septiembre", vm.await { it.month == YearMonth.of(2026, 9) }.title)
+        }
+    }
+
     @Test fun `incentives are typed in whole pesos saved and removed per app and month`() = runBlocking {
         Harness().use { h ->
             h.seed()

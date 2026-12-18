@@ -55,6 +55,7 @@ import mx.kompara.ui.screens.WeekScreen
 import mx.kompara.ui.share.ShareCardScreen
 import mx.kompara.ui.stats.DayDetailViewModel
 import mx.kompara.ui.stats.GananciasViewModel
+import mx.kompara.ui.stats.ImssViewModel
 import mx.kompara.ui.theme.KomparaTheme
 
 /**
@@ -186,6 +187,9 @@ private fun NavGraphBuilder.tabScreens(navController: NavController) {
     }
     composable(KomparaDestination.COMPARAR.route) { CompararScreen() }
     composable(KomparaDestination.IMSS.route) { ImssScreen() }
+    // A month notice opens IMSS on its month (NoticeNavigation).
+    composable("${KomparaDestination.IMSS.route}/{${ImssViewModel.ARG_MONTH}}",
+        arguments = listOf(navArgument(ImssViewModel.ARG_MONTH) { type = NavType.StringType })) { ImssScreen() }
     composable(KomparaDestination.SEMAFORO.route) {
         LectorScreen(
             onBack = { navController.popBackStack() },

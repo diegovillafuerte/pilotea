@@ -71,9 +71,10 @@ class NoticeContractTest {
         assertEquals("ganancias", NoticeNavigation.destination(NoticeTarget(NoticeKind.READER)))
         assertEquals("day/2026-10-19", NoticeNavigation.destination(NoticeTarget(NoticeKind.DAY, "2026-10-19")))
         assertEquals("week/2026-10-12", NoticeNavigation.destination(NoticeTarget(NoticeKind.WEEK, "2026-10-12")))
+        // TD-V4-100: the month travels in the route, as the week does.
+        assertEquals("imss/2026-09", NoticeNavigation.destination(NoticeTarget(NoticeKind.MONTH, "2026-09")))
         // Statement import waits until after launch: a 0.2.x import reminder still in the shade opens Ganancias.
         assertEquals("ganancias", NoticeNavigation.destination(NoticeTarget(NoticeKind.IMPORT, "2026-10-12")))
-        assertEquals("imss", NoticeNavigation.destination(NoticeTarget(NoticeKind.MONTH, "2026-09")))
     }
     @Test fun `channel migration renames in place and preserves blocks and disabled monthly preference`() = runTest {
         manager.createNotificationChannel(NotificationChannel(NoticeChannels.READER, "Estado del lector", NotificationManager.IMPORTANCE_NONE))
@@ -105,22 +106,10 @@ class NoticeContractTest {
         assertFalse(poster.post(target, "Resumen", "", 1))
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
-    @Test fun `month route updates shared selection before opening its own month`() = runTest {
-        val selected = mx.kompara.ui.stats.SelectedPeriod(settings)
-        val dispatcher = NoticeNavigation(selected, mx.kompara.ui.stats.AppClock { Instant.parse("2026-11-02T18:00:00Z").toEpochMilli() }, ZoneId.of("America/Mexico_City"))
-        assertEquals("imss", dispatcher.route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
-        assertEquals("2026-09", settings.selectedMonth.first())
-    }
-    /** The route runs in the notice's LaunchedEffect: a month the phone cannot save (a full phone) still opens IMSS. */
-    @Test fun `a month notice opens IMSS when its month cannot be saved, and cancellation still ends it`() = runTest {
-        fun dispatcher(failure: Throwable) = NoticeNavigation(mx.kompara.ui.stats.SelectedPeriod(SettingsRepository(
-            object : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
-                override val data = kotlinx.coroutines.flow.MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
-                override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) ->
-                    androidx.datastore.preferences.core.Preferences): androidx.datastore.preferences.core.Preferences = throw failure
-            })), mx.kompara.ui.stats.AppClock { Instant.parse("2026-11-02T18:00:00Z").toEpochMilli() }, ZoneId.of("America/Mexico_City"))
-        assertEquals("imss", dispatcher(java.io.IOException("disk full")).route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
-        val cancelled = runCatching { dispatcher(kotlinx.coroutines.CancellationException("gone")).route(NoticeTarget(NoticeKind.MONTH, "2026-09")) }
-        assertTrue("${cancelled.exceptionOrNull()}", cancelled.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    /** TD-V4-100: a month notice opens IMSS on its month through the route and stores nothing; a malformed one still fails. */
+    @Test fun `a month notice opens IMSS on its month through the route and stores nothing`() = runTest {
+        assertEquals("imss/2026-09", NoticeNavigation().route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
+        assertNull(settings.selectedMonth.first())
+        assertTrue(runCatching { NoticeNavigation().route(NoticeTarget(NoticeKind.MONTH, "2026-13")) }.exceptionOrNull() is java.time.DateTimeException)
     }
 }

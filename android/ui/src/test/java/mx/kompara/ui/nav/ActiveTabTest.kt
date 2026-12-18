@@ -30,6 +30,13 @@ class ActiveTabTest {
         assertEquals(listOf("Ganancias", "Comparar", "IMSS", "Ajustes"), listOf("ganancias", "comparar", "imss", "ajustes").map(KomparaDestination::headerTitle))
         for (route in listOf("semaforo", "day/{day}?offerId={offerId}&ledger={ledger}", "thresholds", "help?answer={answer}")) assertNull(route, KomparaDestination.headerTitle(route))
     }
+    /** TD-V4-100: a month notice opens IMSS on its month through the route; it is still the IMSS tab, with its title and bar. */
+    @Test fun `IMSS on a notice's month keeps IMSS lit, its title and its bar`() {
+        val route = "imss/{imssMonth}"
+        assertEquals(KomparaDestination.IMSS, KomparaDestination.activeTab(listOf(null, "ganancias", route)))
+        assertEquals("IMSS", KomparaDestination.headerTitle(route))
+        assertTrue(KomparaDestination.showsBottomBar(route))
+    }
     @Test fun `day route preserves date and selected record identity`() {
         assertEquals("day/2026-10-19?offerId=42", KomparaDestination.dayRoute("2026-10-19", 42))
         assertEquals("day/2026-10-19", KomparaDestination.dayRoute("2026-10-19"))
