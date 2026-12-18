@@ -532,9 +532,11 @@ class OfferInstanceLedgerReplayTest {
             "one misread trip leg" to listOf(RealGeometryFixtures.retext(card, "14min (5.1km)" to "14min (51km)"), card, card),
         )
         for (restart in listOf(false, true)) for ((case, after) in cases) {
+            var restartedAt = 0
             val result = replay {
                 repeat(3) { frame(card, it * 850L, chip = null, host = didi) }
                 if (restart) restart(1_800) else leave(1_800)
+                restartedAt = parsed.size
                 after.forEachIndexed { i, blocks -> frame(blocks, 3_000 + i * 850L, chip = null, host = didi) }
             }
             val row = result.offers.all().first()
@@ -542,6 +544,17 @@ class OfferInstanceLedgerReplayTest {
             assertEquals(label, 61.20, row.fareMxn!!, 0.001)
             assertEquals(label, 0.6, row.pickupKm!!, 0.001)
             assertEquals(label, 5.1, row.tripKm!!, 0.001)
+            if (!restart) continue
+            // Codex final review, leftover B: the restarted reader's first frames were all outliers to the restored
+            // readings (6, 6, then 0.6 twice against medians of 6), so it published nothing and the chip stayed away.
+            // Its continued session now shows what was confirmed, with this frame's geometry.
+            val shown = result.parsed.drop(restartedAt)
+            assertTrue("$label: nothing published after the restart", shown.isNotEmpty())
+            if (case == "two decimal-lost pickups") assertTrue(label, shown.all { it.card.sessionId == row.sessionId })
+            shown.filter { it.card.sessionId == row.sessionId }.forEach {
+                assertEquals(label, 61.20, it.card.fare!!, 0.001)
+                assertEquals(label, 0.6, it.card.pickupDistanceKm!!, 0.001)
+            }
         }
     }
 

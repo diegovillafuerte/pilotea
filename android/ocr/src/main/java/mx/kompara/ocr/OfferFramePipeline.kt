@@ -284,9 +284,11 @@ class OfferFramePipeline(
         // It publishes, WITHOUT payment and with its own geometry (A1 (a)), when it confirms a new
         // instance or reads another trip leg / contradicts the held offer; never the bare heartbeat.
         // A self-contradictory frame always publishes its suppressed card: holding would keep the
-        // previous paid chip on screen.
+        // previous paid chip on screen. A frame that continues a stopped reader's offer publishes too, guard or not: the
+        // stopped reader's chip is gone, and its confirmed economics come back with this frame's geometry, never this
+        // frame's payment (Codex final review, leftover B).
         val card = decision?.card?.takeIf {
-            !expired && (guardOk || newInstance || decision.identityUnresolved || contradictory)
+            !expired && (guardOk || newInstance || decision.identityUnresolved || contradictory || decision.continued != null)
         }
         var disappeared = false
         // Placement never puts the chip over the legs; if our mask does cover them, a missing
