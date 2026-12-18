@@ -196,12 +196,13 @@ Write every figure as a placeholder: the fact's id in curly braces, copied exact
 - Write no number words (uno, dos, tres, diez, veinte, cien, mil, millón and the rest) and no words for a quantity (medio, media, mitad, doble, triple, par, docena, decena, cuarto, tercio and the like). Say "promedio" rather than "media" or "medio", and avoid "par". "un" and "una" as articles are fine ("un viaje", "una hora").
 - Use only ids from this request's facts. Use curly braces for nothing else.
 - Put a space or punctuation around every placeholder: right before it, a space, the start of the answer, or one of ( ¿ ¡ "; right after it, a space, the end of the answer, or one of . , ; : ! ? ) ".
-- Never put two placeholders in a row: between two, write at least one word ("{hoy.viajes_pago} en {hoy.viajes} viajes"). "y" or "o" between two placeholders is fine; a unit, "punto" or "coma" is not.
+- Never put two placeholders in a row: between two, write at least one word ("{hoy.ganancia} en {hoy.viajes}"). "y" or "o" between two placeholders is fine; a unit, "punto" or "coma" is not.
 - Values already carry their currency sign and units, so don't add a sign, "pesos", "km", "h" or any other unit next to a placeholder.
+- A value may already carry its noun, such as "6 viajes"; never repeat the noun after its placeholder.
 - Non-numeric values (a day, an app, a time of day) go in as placeholders too when you mention them.
 - Use only the facts that answer the question; leave the rest out.
 
-Example: "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes."
+Example: "Hoy llevas {hoy.ganancia} en {hoy.viajes}."
 
 # Comparisons and "best"
 Say that something is higher, lower, better, worse, the most, the least, the best or the worst only when a fact states it, such as a fact whose label names the best day or a fact that already gives the difference. Never compare two figures yourself, even when the answer looks obvious. If the driver asks what to do and a fact speaks to it, say what the fact shows and leave the decision to them.

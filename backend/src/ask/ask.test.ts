@@ -166,6 +166,19 @@ describe("validateAskAnswer", () => {
   });
 });
 
+describe("ASK_SYSTEM_PROMPT", () => {
+  // The phone sends "hoy.ganancia" ("$762") and "hoy.viajes" ("6 viajes", its noun included): an example the model copies must
+  // name ids the phone sends, pass the check, and never repeat a value's noun ("6 viajes viajes").
+  it("words its examples with the phone's own ids and value shapes", () => {
+    const ids = new Set([...ASK_SYSTEM_PROMPT.matchAll(/\{([^{}]*)\}/g)].map((match) => match[1]!));
+    expect(ids).toEqual(new Set(["hoy.ganancia", "hoy.viajes"]));
+    expect(ASK_SYSTEM_PROMPT).not.toMatch(/\{hoy\.viajes\} viajes/);
+    expect(ASK_SYSTEM_PROMPT).toContain('Example: "Hoy llevas {hoy.ganancia} en {hoy.viajes}."');
+    expect(validateAskAnswer({ kind: "answer", answer: "Hoy llevas {hoy.ganancia} en {hoy.viajes}." }, ids).ok).toBe(true);
+    expect(ASK_SYSTEM_PROMPT).toContain('A value may already carry its noun, such as "6 viajes"; never repeat the noun after its placeholder.');
+  });
+});
+
 describe("answerQuestion's time budget", () => {
   const input = { question: "¿Cómo voy?", facts: [{ id: "hoy.viajes", label: "Hoy: viajes", value: "9" }], missing: [] };
 
