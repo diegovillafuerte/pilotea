@@ -19,6 +19,9 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import mx.kompara.data.db.dao.FixtureReportDao
 import mx.kompara.data.db.dao.TelemetryCounterDao
 import mx.kompara.data.db.entity.FixtureReportEntity
@@ -28,6 +31,7 @@ import mx.kompara.parsers.snapshot.ParserSnapshot
 import mx.kompara.sync.api.ApiClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,7 +184,7 @@ class TelemetryUploaderTest {
         val bodies = mutableListOf<String>()
         var arriving = true
         val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
-            if (arriving) { counters.rows[0] = uberCounter(attempts = 11, successes = 8); arriving = false }
+            if (arriving) { counters.record(attempts = 1, successes = 1, failures = 0); arriving = false }
             ok()
         }, bodies), { true }, json)
 
@@ -210,7 +214,8 @@ class TelemetryUploaderTest {
         run.join()
 
         assertTrue(run.isCancelled)
-        assertEquals("Only DiDi's unacknowledged total is left", listOf(didi), counters.rows)
+        assertEquals("Only DiDi's unacknowledged counts are left", listOf(didi),
+            counters.rows.map { it.copy(variant = TelemetryCounterEntity.TOTAL) })
         val next = mutableListOf<String>()
         TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, next), { true }, json).flush()
         assertEquals(1, next.size)
@@ -303,6 +308,144 @@ class TelemetryUploaderTest {
         assertTrue(counters.rows.isEmpty()) // dropped, not stuck
     }
 
+    private fun batchId(body: String) = Regex("\"batchId\":\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+    private fun counts(row: TelemetryCounterEntity) = listOf(row.attempts, row.successes, row.failures)
+
+    // TD-V4-23: the backend adds an upload whose batch id it already added only once. An upload it committed whose answer
+    // was lost goes again under the same id with the same counts, byte for byte, and is added once.
+    @Test
+    fun `a lost answer is retried with the same batch id and body and added once`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val server = FakeTelemetryServer()
+        val bodies = mutableListOf<String>()
+        var lose = true
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            server.receive(bodies.last())
+            if (lose) { lose = false; throw java.io.IOException("answer lost") }
+            ok()
+        }, bodies), { true }, json)
+
+        assertTrue(uploader.flush().failed)
+        assertFalse(uploader.flush().failed)
+
+        assertEquals(2, bodies.size)
+        assertEquals(bodies[0], bodies[1])
+        assertTrue(bodies[0], batchId(bodies[0])!!.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))
+        assertEquals("Added once", 10L, server.attempts)
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // TD-V4-23: a 2xx takes off exactly the counts its batch carried. Counts read while it was on its way, or while it
+    // waited for its retry, stay on the phone and go in a later batch under a new id.
+    @Test
+    fun `an acknowledged batch takes off only its own counts and later counts go under a new id`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        var answer = HttpStatusCode.ServiceUnavailable
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            counters.record(attempts = 1, successes = 1, failures = 0) // an offer read while the upload is on its way
+            if (answer == HttpStatusCode.OK) ok() else respondError(answer)
+        }, bodies), { true }, json)
+
+        assertTrue(uploader.flush().failed)
+        answer = HttpStatusCode.OK
+        uploader.flush()
+        assertEquals("The retry carries the first batch unchanged", bodies[0], bodies[1])
+        assertEquals("The two offers read meanwhile stay", listOf(2L, 2L, 0L), counts(counters.rows.single()))
+
+        uploader.flush()
+        assertEquals(3, bodies.size)
+        assertTrue(bodies[2], bodies[2].contains("\"attempts\":2,\"successes\":2,\"failures\":0,"))
+        assertNotEquals(batchId(bodies[0]), batchId(bodies[2]))
+        assertEquals(listOf(1L, 1L, 0L), counts(counters.rows.single()))
+    }
+
+    // TD-V4-23: the uploader drops a batch the backend refuses for good (a 4xx: invalid, or its id used for another
+    // upload), as it dropped a refused counter before, so it is never sent again.
+    @Test
+    fun `a refused batch is dropped and never sent again`() = runTest {
+        for (status in listOf(HttpStatusCode.BadRequest, HttpStatusCode.Conflict)) {
+            val counters = FakeCounterDao().apply { put(uberCounter()) }
+            val bodies = mutableListOf<String>()
+            val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({ respondError(status) }, bodies), { true }, json)
+            assertFalse(uploader.flush().failed)
+            uploader.flush()
+            assertEquals("$status", 1, bodies.size)
+            assertTrue("$status", counters.rows.isEmpty())
+        }
+    }
+
+    // TD-V4-23: the process dies after the upload left and before its answer came. The batch is kept with its id and
+    // counts where the counters live, so the next process sends it again unchanged, and offers read since wait for the
+    // next batch.
+    @Test
+    fun `a batch sent just before the process died goes again unchanged`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        lateinit var run: Job
+        val dying = TelemetryUploader(counters, FakeFixtureDao(), api({ run.cancel(); awaitCancellation() }, bodies), { true }, json)
+        run = launch { dying.flush() }
+        run.join()
+        counters.record(attempts = 1, successes = 1, failures = 0) // read after the restart
+
+        val next = mutableListOf<String>()
+        TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, next), { true }, json).flush()
+
+        assertEquals(listOf(bodies.single()), next)
+        assertEquals(listOf(1L, 1L, 0L), counts(counters.rows.single()))
+    }
+
+    // TD-V4-23: "Borrar datos del teléfono" while an upload is on its way, whose answer is then lost. Its batch went with
+    // the erase: nothing it carried comes back, and the offer read after the erase goes alone, under a new id.
+    @Test
+    fun `an erase during an upload whose answer is lost brings nothing back`() = runTest {
+        val queue = TelemetryQueueGeneration()
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        var first = true
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (first) {
+                first = false
+                queue.erase { counters.rows.clear() }
+                counters.record(attempts = 1, successes = 1, failures = 0)
+                throw java.io.IOException("answer lost")
+            }
+            ok()
+        }, bodies), { true }, json, queue)
+
+        uploader.flush()
+        uploader.flush()
+
+        assertEquals(2, bodies.size)
+        assertTrue(bodies[1], bodies[1].contains("\"attempts\":1,\"successes\":1,\"failures\":0,"))
+        assertNotEquals(batchId(bodies[0]), batchId(bodies[1]))
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // TD-V4-23: with "Enviar conteos de lectura" off the counts stay on the phone unsent, as before, and so does a batch
+    // waiting for its retry. Nothing leaves while it is off; once it is back on the same batch goes unchanged.
+    @Test
+    fun `a batch waiting while sending is off goes unchanged once it is back on`() = runTest {
+        var consent = true
+        var answer = HttpStatusCode.ServiceUnavailable
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (answer == HttpStatusCode.OK) ok() else respondError(answer)
+        }, bodies), { consent }, json)
+
+        uploader.flush()
+        consent = false
+        counters.record(attempts = 1, successes = 1, failures = 0)
+        uploader.flush()
+        assertEquals("Nothing leaves while it is off", 1, bodies.size)
+
+        consent = true; answer = HttpStatusCode.OK
+        uploader.flush()
+        assertEquals(bodies[0], bodies[1])
+        assertEquals(listOf(1L, 1L, 0L), counts(counters.rows.single()))
+    }
+
     @Test
     fun `no request body ever contains node text - only counters and masked structure`() = runTest {
         val counters = FakeCounterDao().apply { put(uberCounter()) }
@@ -361,16 +504,26 @@ private class FakeCounterDao : TelemetryCounterDao {
     val rows = mutableListOf<TelemetryCounterEntity>()
     fun put(row: TelemetryCounterEntity) { rows += row }
 
-    override suspend fun increment(
-        hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String,
-        dayUtc: String, attempts: Long, successes: Long, failures: Long,
-    ) = error("unused")
+    /** An offer read by the collector: its write path, on the uploader tests' Uber bucket. */
+    suspend fun record(attempts: Long, successes: Long, failures: Long) = increment("com.ubercab.driver", 500L, 7,
+        TelemetryCounterEntity.TOTAL, "2026-06-10", attempts, successes, failures)
 
-    override suspend fun insertIgnore(row: TelemetryCounterEntity) = error("unused")
+    override suspend fun insertIgnore(row: TelemetryCounterEntity) {
+        if (rows.none { it.sameKey(row.hostPackage, row.hostVersionCode, row.specVersion, row.variant, row.dayUtc) }) rows += row
+    }
     override suspend fun addDeltas(
         hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String,
         dayUtc: String, attempts: Long, successes: Long, failures: Long,
-    ) = error("unused")
+    ) {
+        val i = rows.indexOfFirst { it.sameKey(hostPackage, hostVersionCode, specVersion, variant, dayUtc) }
+        if (i >= 0) rows[i] = rows[i].let {
+            it.copy(attempts = it.attempts + attempts, successes = it.successes + successes, failures = it.failures + failures)
+        }
+    }
+
+    private fun TelemetryCounterEntity.sameKey(hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String, dayUtc: String) =
+        this.hostPackage == hostPackage && this.hostVersionCode == hostVersionCode && this.specVersion == specVersion &&
+            this.variant == variant && this.dayUtc == dayUtc
 
     override suspend fun all(): List<TelemetryCounterEntity> = rows.toList()
     override suspend fun count(): Int = rows.size
@@ -394,6 +547,22 @@ private class FakeCounterDao : TelemetryCounterDao {
             it.hostPackage == hostPackage && it.hostVersionCode == hostVersionCode && it.specVersion == specVersion &&
                 it.variant == variant && it.dayUtc == dayUtc && it.attempts == 0L && it.successes == 0L && it.failures == 0L
         }
+    }
+}
+
+/**
+ * The backend's batch rule (`backend/src/routes/telemetry.ts`): an upload whose batch id was already added adds
+ * nothing again, and the same id with other counts is refused (409).
+ */
+private class FakeTelemetryServer {
+    private val batches = mutableMapOf<String, String>()
+    var attempts = 0L
+    fun receive(body: String) {
+        val fields = Json.parseToJsonElement(body).jsonObject
+        val payload = (fields - "batchId").toString()
+        val previous = batches.putIfAbsent(fields.getValue("batchId").jsonPrimitive.content, payload)
+        if (previous == null) attempts += fields.getValue("attempts").jsonPrimitive.long
+        else check(previous == payload) { "409: batch id already used for a different upload" }
     }
 }
 

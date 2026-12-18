@@ -710,6 +710,12 @@ reading, chip, ledger).
 - Not covered: live animation, the phone's own speed and battery behaviour, an accepted trip, a trip in
   progress, a DiDi carousel (none was ever captured).
 
+### Tech-debt batch (2026-12-18, `chore/v5-debt`)
+
+- *TD-V4-23, telemetry batch ids (the app half).* Each counter upload carries a UUID kept with the exact counts sent,
+  in `telemetry_counters` itself (variant `_batch:<id>`, no migration). A lost answer is retried with the same body, a
+  2xx deletes only that batch, and counts read meanwhile go in a later batch. The variant column stays open (server).
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the

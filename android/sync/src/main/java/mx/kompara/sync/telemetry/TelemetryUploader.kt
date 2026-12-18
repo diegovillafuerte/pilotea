@@ -65,11 +65,13 @@ class TelemetryQueueGeneration @Inject constructor() {
  *
  * Failure handling: each item is deleted only AFTER its POST returns 2xx
  * (delete-on-ack), at once and before the next POST, so a cancelled run never
- * resends it; a counter loses only the counts it was sent with, so
- * increments that arrived mid-flight are sent once, on the next run (B-13). A
- * transport failure leaves the queue intact for the next run; the worker reports retry. Erasing the queue mid-run
- * ([TelemetryQueueGeneration]) ends the run: nothing else it read is sent, and nothing is taken off counts recorded
- * after the erase.
+ * resends it. A counter is sent as a batch (TD-V4-23, [TelemetryCounterDao.prepareBatches]): its counts move to a
+ * row kept with a UUID, sent under that id with those counts until a 2xx, which deletes it; the backend adds an id
+ * once, so a committed upload whose answer was lost is not added again. Counts that arrive meanwhile go in a later
+ * batch under a new id. A transport failure leaves the queue intact for the next run; the worker reports retry.
+ * Erasing the queue mid-run ([TelemetryQueueGeneration]) deletes the batches with the counts and ends the run:
+ * nothing else it read is sent, and an acknowledgement deletes only its own batch, never counts recorded after the
+ * erase.
  *
  * Only the `_total` counters are sent (B-13): the backend adds every body under host, version, spec and day, with no
  * variant, so a variant row would count its attempts a second time. The variant rows, already counted in their
@@ -103,13 +105,15 @@ class TelemetryUploader @Inject constructor(
         val consented = consent.isEnabled()
         // The rows and the generation they belong to are read together, never between an erase's two steps.
         val (generation, queued, reports) = queue.read { generation ->
-            Triple(generation, if (consented) counterDao.all() else emptyList(), fixtureDao.oldest(FIXTURE_BATCH))
+            Triple(generation, if (consented) counterDao.prepareBatches() else emptyList(), fixtureDao.oldest(FIXTURE_BATCH))
         }
         val erased = { queue.current() != generation }
 
         if (consented) {
-            val (totals, variants) = queued.partition { it.variant == TelemetryCounterEntity.TOTAL }
-            for (row in totals) {
+            // A total still in its row waits behind its bucket's batch, for the next run.
+            val (batches, variants) = queued.filter { it.variant != TelemetryCounterEntity.TOTAL }
+                .partition { it.variant.startsWith(TelemetryCounterEntity.BATCH) }
+            for (row in batches) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!consent.isEnabled() || erased()) break
                 val sent = runCatching {
@@ -157,12 +161,13 @@ class TelemetryUploader @Inject constructor(
     }
 
     /**
-     * Take an answered total off before the next POST, even if the worker is cancelled meanwhile (connectivity goes
+     * Delete an answered batch before the next POST, even if the worker is cancelled meanwhile (connectivity goes
      * while a later POST is pending): an acknowledged count is never sent twice (B-13 review).
      */
     private suspend fun ack(row: TelemetryCounterEntity) =
         withContext(NonCancellable) { counterDao.deleteAcked(listOf(row)) }
 
+    /** A batch row's body: the same row gives the same bytes on every retry. */
     private fun TelemetryCounterEntity.toBody(): TelemetryCounterBody = TelemetryCounterBody(
         hostPackage = hostPackage,
         // The backend keys on a host VERSION string; we send the numeric code as text.
@@ -172,6 +177,7 @@ class TelemetryUploader @Inject constructor(
         successes = successes.toInt(),
         failures = failures.toInt(),
         day = dayUtc,
+        batchId = variant.removePrefix(TelemetryCounterEntity.BATCH),
     )
 
     private fun FixtureReportEntity.toBody(): FixtureReportBody {
