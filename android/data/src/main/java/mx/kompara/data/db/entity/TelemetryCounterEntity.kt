@@ -57,6 +57,9 @@ data class TelemetryCounterEntity(
     /** Number of attempts that yielded no card (NO_SPEC / NOT_AN_OFFER). */
     val failures: Long = 0,
 ) {
+    /** This counter's bucket on the server: host, version, spec and day, without the variant or the counts. */
+    fun bucket(): TelemetryCounterEntity = copy(variant = "", attempts = 0, successes = 0, failures = 0)
+
     companion object {
         /** Variant sentinel for the package-level aggregate (no specific card shape). */
         const val TOTAL = "_total"

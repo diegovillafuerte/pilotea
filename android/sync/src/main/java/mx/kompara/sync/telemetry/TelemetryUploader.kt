@@ -1,7 +1,12 @@
 package mx.kompara.sync.telemetry
 
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,16 +42,43 @@ class TelemetryQueueGeneration @Inject constructor() {
     private val generation = java.util.concurrent.atomic.AtomicLong()
     /** Codex final review, Part 1 leftover 9: an erase and a run's read of the queue never interleave. */
     private val lock = kotlinx.coroutines.sync.Mutex()
+    /** Codex review of TD-V4-23: the request a run has on its way, which an erase cancels and waits for. */
+    private var sending: Job? = null
     fun current(): Long = generation.get()
 
-    /** Erase the queue: [delete] runs after the generation advances, and no run reads the queue in between. */
+    /**
+     * Erase the queue: the generation advances, a request on its way is cancelled (Ktor then cancels the OkHttp call)
+     * and waited for, then [delete] runs; no run reads the queue or starts a request of what it read in between.
+     */
     suspend fun <T> erase(delete: suspend () -> T): T = lock.withLock {
-        generation.incrementAndGet()
+        synchronized(this) { generation.incrementAndGet(); sending }?.cancelAndJoin()
         delete()
     }
 
     /** One run's read of the queue, with the generation it belongs to; never in the middle of an erase. */
     suspend fun <T> read(snapshot: suspend (generation: Long) -> T): T = lock.withLock { snapshot(current()) }
+
+    /**
+     * Codex review of TD-V4-23: one request of a run that read the queue under [generation]. It starts only if no erase
+     * has advanced the generation since, and an erase that comes while it is on its way (DNS or TLS still pending)
+     * cancels it and waits for it to end. Null when an erase stopped it or came first: nothing of it is sent after the
+     * erase. Cancelling the run itself still cancels the run.
+     */
+    suspend fun <T> send(generation: Long, request: suspend () -> T): T? {
+        val call = SupervisorJob(currentCoroutineContext()[Job])
+        try {
+            if (synchronized(this) { (current() == generation).also { if (it) sending = call } }) {
+                return withContext(call) { request() }
+            }
+            return null
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            return null
+        } finally {
+            call.complete()
+            synchronized(this) { if (sending === call) sending = null }
+        }
+    }
 }
 
 /**
@@ -68,10 +100,11 @@ class TelemetryQueueGeneration @Inject constructor() {
  * resends it. A counter is sent as a batch (TD-V4-23, [TelemetryCounterDao.prepareBatches]): its counts move to a
  * row kept with a UUID, sent under that id with those counts until a 2xx, which deletes it; the backend adds an id
  * once, so a committed upload whose answer was lost is not added again. Counts that arrive meanwhile go in a later
- * batch under a new id. A transport failure leaves the queue intact for the next run; the worker reports retry.
- * Erasing the queue mid-run ([TelemetryQueueGeneration]) deletes the batches with the counts and ends the run:
- * nothing else it read is sent, and an acknowledgement deletes only its own batch, never counts recorded after the
- * erase.
+ * batch under a new id; those already waiting behind a batch when the run began go in the same run once it is
+ * acknowledged. A transport failure leaves the queue intact for the next run; the worker reports retry.
+ * Erasing the queue mid-run ([TelemetryQueueGeneration]) deletes the batches with the counts and ends the run: a
+ * request already on its way is cancelled and waited for, nothing else it read is sent, and an acknowledgement
+ * deletes only its own batch, never counts recorded after the erase.
  *
  * Only the `_total` counters are sent (B-13): the backend adds every body under host, version, spec and day, with no
  * variant, so a variant row would count its attempts a second time. The variant rows, already counted in their
@@ -110,26 +143,41 @@ class TelemetryUploader @Inject constructor(
         val erased = { queue.current() != generation }
 
         if (consented) {
-            // A total still in its row waits behind its bucket's batch, for the next run.
+            // A total still in its row waits behind its bucket's batch.
             val (batches, variants) = queued.filter { it.variant != TelemetryCounterEntity.TOTAL }
                 .partition { it.variant.startsWith(TelemetryCounterEntity.BATCH) }
-            for (row in batches) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (!consent.isEnabled() || erased()) break
-                val sent = runCatching {
-                    api.uploadTelemetryCounter(row.toBody())
+            val waiting = queued.filter { it.variant == TelemetryCounterEntity.TOTAL }.map { it.bucket() }.toSet()
+            val acknowledged = mutableSetOf<TelemetryCounterEntity>()
+            /** Send [rows] in order; false once the run stops (a transient failure, an erase, sending turned off). */
+            suspend fun upload(rows: List<TelemetryCounterEntity>): Boolean {
+                for (row in rows) {
+                    currentCoroutineContext().ensureActive()
+                    if (!consent.isEnabled() || erased()) return false
+                    val sent = runCatching { queue.send(generation) { api.uploadTelemetryCounter(row.toBody()) } }
+                    sent.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                    if (sent.isSuccess && sent.getOrNull() == null) return false // an erase stopped it
+                    if (sent.isSuccess) {
+                        if (!erased()) ack(row)
+                        counters++
+                        acknowledged += row.bucket()
+                    } else if (sent.isPermanentFailure()) {
+                        // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
+                        // single poison row can't wedge the whole queue forever.
+                        if (!erased()) ack(row)
+                    } else {
+                        failed = true
+                        return false // stop on the first transient failure; retry next run
+                    }
                 }
-                sent.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
-                if (sent.isSuccess) {
-                    if (!erased()) ack(row)
-                    counters++
-                } else if (sent.isPermanentFailure()) {
-                    // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
-                    // single poison row can't wedge the whole queue forever.
-                    if (!erased()) ack(row)
-                } else {
-                    failed = true
-                    break // stop on the first transient failure; retry next run
+                return true
+            }
+            // Codex review of TD-V4-23: what waited behind a batch when the run began goes in this run once that batch
+            // is acknowledged, as it did before batches, under a new id: one more pass, for those buckets only.
+            if (upload(batches)) {
+                val behind = waiting intersect acknowledged
+                if (behind.isNotEmpty() && consent.isEnabled()) {
+                    val next = queue.read { current -> if (current == generation) counterDao.prepareBatches() else emptyList() }
+                    upload(next.filter { it.variant.startsWith(TelemetryCounterEntity.BATCH) && it.bucket() in behind })
                 }
             }
             if (variants.isNotEmpty() && !erased()) counterDao.deleteAcked(variants)
@@ -145,7 +193,9 @@ class TelemetryUploader @Inject constructor(
                 fixtureDao.delete(report)
                 continue
             }
-            val sent = runCatching { api.uploadFixtureReport(report.toBody()) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val sent = runCatching { queue.send(generation) { api.uploadFixtureReport(report.toBody()) } }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            if (sent.isSuccess && sent.getOrNull() == null) break // an erase stopped it
             if (sent.isSuccess) {
                 fixtureDao.delete(report)
                 fixtures++
@@ -212,7 +262,7 @@ class TelemetryUploader @Inject constructor(
     }
 
     /** A 4xx is permanent (won't recover on retry); 5xx / transport errors are transient. */
-    private fun Result<Unit>.isPermanentFailure(): Boolean {
+    private fun Result<*>.isPermanentFailure(): Boolean {
         val ex = exceptionOrNull() ?: return false
         return ex is ApiException && ex.status in 400..499
     }

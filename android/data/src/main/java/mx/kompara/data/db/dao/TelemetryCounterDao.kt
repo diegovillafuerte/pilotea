@@ -8,9 +8,6 @@ import androidx.room.Transaction
 import mx.kompara.data.db.entity.TelemetryCounterEntity
 import java.util.UUID
 
-/** A counter's bucket on the server: host, version, spec and day, without the variant or counts. */
-private fun TelemetryCounterEntity.bucket() = copy(variant = "", attempts = 0, successes = 0, failures = 0)
-
 /**
  * DAO for [TelemetryCounterEntity]. The hot path is [increment]: an
  * upsert-by-increment keyed on the composite PK so the collector can fold many
