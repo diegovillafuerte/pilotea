@@ -40,10 +40,13 @@ describe("GET /health", () => {
     let answer: (() => void) | undefined;
     let recovered = false;
     const stalled = {
-      execute: vi.fn(() => (recovered ? Promise.resolve() : new Promise<void>((resolve) => (answer = resolve)))),
+      execute: vi.fn(() =>
+        recovered ? Promise.resolve() : new Promise<void>((resolve) => (answer = resolve)),
+      ),
     };
     const routes = healthRoutes(stalled as unknown as Db, 20);
-    for (let probe = 0; probe < 3; probe++) expect((await routes.request("/health")).status).toBe(503);
+    for (let probe = 0; probe < 3; probe++)
+      expect((await routes.request("/health")).status).toBe(503);
     expect(stalled.execute).toHaveBeenCalledTimes(1);
 
     // The connection recovers and the stalled query ends: the next probe asks again.

@@ -50,10 +50,10 @@ function profileOf(row: typeof drivers.$inferSelect): DriverProfile {
 }
 
 /**
- * Take the phone's lock for the rest of the transaction. Issuing a code, verifying one and deleting the account take
- * it first, before any row lock, so for one phone they run one after another: a code issued during a verification is
- * not consumed by it, a deletion and a verification never wait on each other's rows, and no code is written while a
- * deletion sweeps the phone's codes.
+ * Take the phone's lock for the rest of the transaction. Issuing a code, verifying one and deleting
+ * the account take it first, before any row lock, so for one phone they run one after another: a
+ * code issued during a verification is not consumed by it, a deletion and a verification never
+ * wait on each other's rows, and no code is written while a deletion sweeps the phone's codes.
  */
 export async function lockPhone(tx: Queryable, phone: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`otp|${phone}`}))`);
@@ -66,9 +66,9 @@ export async function lockPhone(tx: Queryable, phone: string): Promise<void> {
  *   from `otp_codes`;
  * - across every phone: {@link OTP_GLOBAL_MAX_PER_HOUR} sends per clock hour, counted in
  *   `otp_send_counts`, which account deletion does not touch.
- * The check and the insert run in one transaction holding the phone's lock ({@link lockPhone}), so
- * concurrent requests for a phone cannot all pass the same count. Codes older than {@link OTP_RETENTION_HOURS}
- * are deleted on the way. The message itself is sent after the commit.
+ * The check and the insert run in one transaction holding the phone's lock ({@link lockPhone}),
+ * so concurrent requests for a phone cannot all pass the same count. Codes older than
+ * {@link OTP_RETENTION_HOURS} are deleted on the way. The message itself is sent after the commit.
  */
 export async function requestOtp(
   db: Database,

@@ -221,10 +221,11 @@ describe("one-time codes under concurrent requests", () => {
 });
 
 describe("one lock per phone", () => {
-  // pglite runs one transaction at a time, so two of these cannot be raced here (TD-V4-50 (1)). The statements each
-  // path sends show the order instead: the phone's lock first, then any row lock. Issuing, verifying and deleting
-  // the account therefore run one after another for a phone: a code issued during a verification is not consumed
-  // by it, a deletion and a verification never hold each other's rows, and no code lands unseen by a deletion.
+  // pglite runs one transaction at a time, so two of these cannot be raced here (TD-V4-50 (1)).
+  // The statements each path sends show the order instead: the phone's lock first, then any row
+  // lock. Issuing, verifying and deleting the account therefore run one after another for a phone:
+  // a code issued during a verification is not consumed by it, a deletion and a verification never
+  // hold each other's rows, and no code lands unseen by a deletion.
   const ROW_LOCK = /\bfor update\b|^\s*(insert into|update|delete from)\b/i;
 
   it("issuing, verifying and deleting each take the phone's lock before any row lock", async () => {
@@ -233,36 +234,50 @@ describe("one lock per phone", () => {
       schema,
       logger: { logQuery: (query, params) => void log.push({ query, params }) },
     });
-    const loggedApp = createApp(logged as unknown as Parameters<typeof createApp>[0], sender, storage);
+    const loggedApp = createApp(
+      logged as unknown as Parameters<typeof createApp>[0],
+      sender,
+      storage,
+    );
     const order = async (path: string, init: RequestInit) => {
       log.length = 0;
       const res = await loggedApp.request(path, init);
       const lock = log.findIndex((s) => s.query.includes("pg_advisory_xact_lock"));
       const rowLock = log.findIndex((s) => ROW_LOCK.test(s.query));
-      return { status: res.status, key: log[lock]?.params, first: lock >= 0 && lock < rowLock, res };
+      const first = lock >= 0 && lock < rowLock;
+      return { status: res.status, key: log[lock]?.params, first, res };
     };
     const json = { "content-type": "application/json" };
 
     const issued = await order("/v1/auth/otp/request", {
-      method: "POST", headers: json, body: JSON.stringify({ phone: PHONE }),
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ phone: PHONE }),
     });
     const verified = await order("/v1/auth/otp/verify", {
-      method: "POST", headers: json, body: JSON.stringify({ phone: PHONE, code: sender.lastCodeFor(PHONE) }),
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ phone: PHONE, code: sender.lastCodeFor(PHONE) }),
     });
     const token = ((await verified.res.json()) as { token: string }).token;
-    const deleted = await order("/v1/me", { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+    const deleted = await order("/v1/me", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
 
     for (const path of [issued, verified, deleted]) {
       expect({ status: path.status, key: path.key, first: path.first }).toEqual({
-        status: 200, key: [`otp|${PHONE}`], first: true,
+        status: 200,
+        key: [`otp|${PHONE}`],
+        first: true,
       });
     }
   });
 });
 
 describe("codes left by the previous server", () => {
-  it("verifies only the newest code, so one left live under a used newer code is dead", async () => {
-    // The server before this one consumed only the code it verified, which leaves an older live code behind.
+  it("verifies only the newest code: one left live under a used newer code is dead", async () => {
+    // Earlier servers consumed only the code they verified, leaving an older live code behind.
     await post("/v1/auth/otp/request", { phone: PHONE });
     const older = sender.lastCodeFor(PHONE)!;
     await post("/v1/auth/otp/request", { phone: PHONE });

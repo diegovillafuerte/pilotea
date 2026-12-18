@@ -124,9 +124,10 @@ describe("parser bundle revision", () => {
   const tag = journal.entries.find((e) => e.tag.endsWith("_parser_bundle_revision"))!.tag;
   const before = journal.entries.findIndex((e) => e.tag === tag);
 
-  it("starts a margin above the highest spec_version a database still holds, then rises", async () => {
-    // A database from before the revision existed. Its bundles carried the highest spec_version; one that carried 9
-    // was removed since (a rollback), so 7 is the highest left and an app may still hold 9.
+  it("starts a margin above the highest spec_version left, then rises", async () => {
+    // A database from before the revision existed. Its bundles carried the highest spec_version;
+    // one that carried 9 was removed since (a rollback), so 7 is the highest left and an app may
+    // still hold 9.
     expect(before).toBeGreaterThan(0);
     const client = await migrated(folderWithFirst(before));
     await client.query(
@@ -146,7 +147,9 @@ describe("parser bundle revision", () => {
 
   it("holds writes to parser_configs from before it reads the highest version", async () => {
     const client = await migrated(folderWithFirst(before));
-    const statements = readFileSync(join(migrationsDir, `${tag}.sql`), "utf8").split("--> statement-breakpoint");
+    const statements = readFileSync(join(migrationsDir, `${tag}.sql`), "utf8").split(
+      "--> statement-breakpoint",
+    );
     const reads = statements.findIndex((s) => /max\("spec_version"\)/i.test(s));
     expect(reads).toBeGreaterThan(0);
     // drizzle's migrator applies every pending migration in one transaction; so does this.
@@ -155,7 +158,7 @@ describe("parser bundle revision", () => {
       const held = await tx.query<{ mode: string }>(
         `select mode from pg_locks where relation = 'parser_configs'::regclass and granted`,
       );
-      // SHARE ROW EXCLUSIVE conflicts with every insert, update, delete and truncate, and with no read.
+      // SHARE ROW EXCLUSIVE conflicts with every insert, update, delete and truncate, not reads.
       expect(held.rows.map((r) => r.mode)).toContain("ShareRowExclusiveLock");
       await tx.rollback();
     });
@@ -185,7 +188,8 @@ describe("fixture reports' device key", () => {
 
 describe("sign-in sends across the deploy", () => {
   it("counts this hour's codes sent before the counter existed", async () => {
-    // A database from before otp_send_counts, deployed partway through an hour that already sent 60 codes.
+    // A database from before otp_send_counts, deployed partway through an hour that already
+    // sent 60 codes.
     const before = journal.entries.findIndex((e) => e.tag === "0011_otp_send_counts");
     const client = await migrated(folderWithFirst(before));
     await client.query(
@@ -193,7 +197,8 @@ describe("sign-in sends across the deploy", () => {
        select '+520000000' || n, repeat('a', 64), now() + interval '10 minutes', now()
          from generate_series(1, 60) n
        union all
-       select '+521111111' || n, repeat('b', 64), now(), date_trunc('hour', now()) - interval '1 minute'
+       select '+521111111' || n, repeat('b', 64), now(),
+              date_trunc('hour', now()) - interval '1 minute'
          from generate_series(1, 5) n`,
     );
     await migrate(drizzle(client), { migrationsFolder: migrationsDir });

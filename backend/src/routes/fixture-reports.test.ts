@@ -133,8 +133,8 @@ describe("a report never outlives its device", () => {
     expect(await db.select().from(fixtureReports)).toHaveLength(0);
   });
 
-  it("is refused with 401, and nothing stored, when its device is deleted after the device check", async () => {
-    // An account deletion that removes the device between the request's device check and its insert.
+  it("is refused (401, nothing stored) when its device goes after the device check", async () => {
+    // An account deletion removes the device between the request's device check and its insert.
     const racing = new Proxy(db, {
       get(target, prop, receiver) {
         if (prop !== "insert") return Reflect.get(target, prop, receiver);
@@ -143,9 +143,12 @@ describe("a report never outlives its device", () => {
           if (table !== fixtureReports) return insert;
           return {
             values: (row: typeof fixtureReports.$inferInsert) => ({
-              returning: async (fields: Parameters<ReturnType<typeof insert.values>["returning"]>[0]) => {
+              returning: async (fields: {
+                id: typeof fixtureReports.id;
+                createdAt: typeof fixtureReports.createdAt;
+              }) => {
                 await target.delete(devices).where(eq(devices.deviceId, deviceId));
-                return insert.values(row).returning(fields!);
+                return insert.values(row).returning(fields);
               },
             }),
           };

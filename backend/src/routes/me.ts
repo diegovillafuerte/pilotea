@@ -156,7 +156,8 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
   // account without a cascading key, so the same transaction deletes them first: the account's
   // install identities (`devices`, whose key would only set null; the diagnostic reports sent from
   // those installs, `fixture_reports`, go with them by their own cascading key) and the sign-in
-  // codes sent to its phone (`otp_codes`, keyed by phone). An install that keeps using the reader without an account works
+  // codes sent to its phone (`otp_codes`, keyed by phone).
+  // An install that keeps using the reader without an account works
   // as before; it registers again when it next signs in.
   //
   // The uploaded import originals (Uber/DiDi/inDrive PDFs + screenshots, which carry PII) live in
@@ -197,7 +198,8 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
 
     const cleared = new Set(snapshot.map((r) => r.id));
     const outcome = await db.transaction(async (tx) => {
-      // The phone's lock comes before any row lock, as in sign-in (lockPhone); a driver's phone never changes.
+      // The phone's lock comes before any row lock, as in sign-in (lockPhone). A driver's phone
+      // never changes, so the lock taken on the phone read here covers the row locked next.
       const [known] = await tx
         .select({ phone: drivers.phone })
         .from(drivers)

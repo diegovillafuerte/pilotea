@@ -113,14 +113,21 @@ export function senderFromEnv(env: NodeJS.ProcessEnv = process.env): MessageSend
   const from = value("TWILIO_WHATSAPP_FROM");
   const templateSid = value("TWILIO_TEMPLATE_SID");
   if (env.NODE_ENV === "production") {
-    const required = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM", "TWILIO_TEMPLATE_SID"];
+    const required = [
+      "TWILIO_ACCOUNT_SID",
+      "TWILIO_AUTH_TOKEN",
+      "TWILIO_WHATSAPP_FROM",
+      "TWILIO_TEMPLATE_SID",
+    ];
     const missing = required.filter((name) => !value(name));
     if (missing.length > 0) {
       throw new Error(`Production needs WhatsApp delivery; not set: ${missing.join(", ")}`);
     }
     const number = (sender: string) => sender.replace(/^whatsapp:/, "");
     if (number(from!) === number(SANDBOX_FROM)) {
-      throw new Error("TWILIO_WHATSAPP_FROM is Twilio's shared sandbox sender; production needs the approved sender");
+      throw new Error(
+        "TWILIO_WHATSAPP_FROM is Twilio's shared sandbox sender; production needs the approved sender",
+      );
     }
   }
   if (sid && token) return new TwilioWhatsAppSender(sid, token, from ?? SANDBOX_FROM, templateSid);

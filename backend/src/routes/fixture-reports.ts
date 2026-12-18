@@ -63,7 +63,7 @@ const fixtureReportInput = z.object({
   snapshot: scrubbedSnapshot,
 });
 
-/** Postgres' foreign_key_violation (23503); drizzle wraps the driver's error, so its cause is checked too. */
+/** Postgres' foreign_key_violation (23503); drizzle wraps the driver's error in its own. */
 function isForeignKeyViolation(error: unknown): boolean {
   const code = (e: unknown) => (e as { code?: unknown } | null | undefined)?.code;
   return code(error) === "23503" || code((error as { cause?: unknown } | null)?.cause) === "23503";
@@ -115,8 +115,8 @@ export function fixtureReportsRoutes(db: Database) {
         })
         .returning({ id: fixtureReports.id, createdAt: fixtureReports.createdAt })
         .catch((error: unknown) => {
-          if (isForeignKeyViolation(error)) throw new HTTPException(401, { message: "Unregistered device" });
-          throw error;
+          if (!isForeignKeyViolation(error)) throw error;
+          throw new HTTPException(401, { message: "Unregistered device" });
         });
 
       return c.json({ report: row }, 201);
