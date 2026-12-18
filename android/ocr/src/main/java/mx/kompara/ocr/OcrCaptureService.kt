@@ -60,6 +60,8 @@ class OcrCaptureService : Service() {
     private val engine by lazy { OcrEngine() }
     /** The frame recognizer; tests replace it (as SilentScreenshotLane takes one) before any frame arrives. */
     internal var recognize: suspend (Bitmap) -> List<OcrBlock>? = { engine.recognize(it) }
+    /** A mirrored image's pixels at the reader's size; tests replace it, as Robolectric's images carry no pixels. */
+    internal var pixelsOf: (android.media.Image, Int, Int) -> Bitmap = { image, width, height -> image.toBitmap(width, height) }
     // All parse → verdict → ledger logic lives in the shared, capture-source-agnostic pipeline so this
     // MediaProjection lane and the API 30+ [SilentScreenshotLane] can never drift (B-091).
     @javax.inject.Inject lateinit var readiness: mx.kompara.data.service.ReaderReadinessRepository
@@ -273,13 +275,13 @@ class OcrCaptureService : Service() {
                     } ?: return@setOnImageAvailableListener
                     val token = readiness.captureToken()
                     if (now - lastOcrAt < THROTTLE_MS) return@setOnImageAvailableListener
-                    lastOcrAt = now
                     // Hand off to the sequential consumer, tagged with this session's generation; CONFLATED
                     // replaces any unprocessed frame. Recycle if the channel is closed (teardown race).
                     val capturedAtMs = System.currentTimeMillis()
                     val windows = mx.kompara.capture.HostWindowOwnershipSource.current(host, capturedAtMs)
                     // A-08: a frame is owned only at the display's size. After a rotation this reader still has the
-                    // old one: it is rebuilt at the new size first, and this frame is not read.
+                    // old one: it is rebuilt at the new size first, and this frame is not read. Nor does it count
+                    // for the throttle, so the new reader's first image, which comes at once, is read.
                     val display = windows?.displayBounds
                     if (display != null && (display.width != width || display.height != height)) {
                         mainHandler.post {
@@ -288,7 +290,8 @@ class OcrCaptureService : Service() {
                         }
                         return@setOnImageAvailableListener
                     }
-                    val frame = CapturedFrame(permit, host, burst, image.toBitmap(width, height), ScreenReaderState.overlayChipRect, token,
+                    lastOcrAt = now
+                    val frame = CapturedFrame(permit, host, burst, pixelsOf(image, width, height), ScreenReaderState.overlayChipRect, token,
                         capturedAtMs, resources.displayMetrics.density,
                         mx.kompara.capture.HostGeometryEvidence.state.value, windows)
                     if (frameChannel.trySend(frame).isFailure) frame.bitmap.recycle()
@@ -310,14 +313,18 @@ class OcrCaptureService : Service() {
         val display = virtualDisplay ?: return
         val old = imageReader ?: return
         if (!lifecycle.isRunning || (old.width == width && old.height == height)) return
-        val next = CaptureSurface(ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2), width, height,
-            resources.displayMetrics.densityDpi)
-        ownership.serialized { burstGeneration++ }
-        imageReader = next.reader
-        display.resize(next.width, next.height, next.density)
-        display.surface = next.reader.surface
-        wireReader(next) { captureSession }
-        cleanup("image reader") { old.close() }
+        try {
+            val next = CaptureSurface(ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2), width, height,
+                resources.displayMetrics.densityDpi)
+            ownership.serialized { burstGeneration++ }
+            imageReader = next.reader
+            display.resize(next.width, next.height, next.density)
+            display.surface = next.reader.surface
+            wireReader(next) { captureSession }
+        } finally {
+            // Released even when the rebuild fails; the caller then stops the lane, which releases the new reader.
+            cleanup("image reader") { old.close() }
+        }
     }
 
     internal suspend fun runOcr(frame: CapturedFrame) {

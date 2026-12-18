@@ -18,6 +18,7 @@ import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.parsers.model.HostRect
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -79,6 +80,7 @@ class ProjectionRotationTest {
             it.readiness = readiness
             it.coordinator = coordinator
             it.recognize = { bitmap -> recognized += bitmap; emptyList() }
+            it.pixelsOf = { _, width, height -> Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }
         }
         val session = coordinator.ownership.start(CaptureLane.PROJECTION) {}
         field("captureSession").set(service, session)
@@ -95,13 +97,16 @@ class ProjectionRotationTest {
     @Suppress("DEPRECATION")
     private fun OcrCaptureService.mirror() = (field("virtualDisplay").get(this) as VirtualDisplay).display.let { it.width to it.height }
     private fun OcrCaptureService.burst() = field("burstGeneration").getLong(this)
+    @Suppress("UNCHECKED_CAST")
+    private fun OcrCaptureService.handedToOcr() =
+        (field("frameChannel").get(this) as kotlinx.coroutines.channels.Channel<OcrCaptureService.CapturedFrame>).tryReceive().getOrNull()
     private fun frame(permit: CapturePermit, burst: Long, size: HostRect) = OcrCaptureService.CapturedFrame(permit,
         ReaderReadinessReducer.UBER, burst, Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888), null,
         readiness.captureToken(), System.currentTimeMillis(), 1f, null, null)
 
-    /** A second later the screen changes, as the mirror shows it: the reader's listener sees one more image. */
-    private fun ImageReader.draw() {
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    /** [after] later the screen changes, as the mirror shows it: the reader's listener sees one more image. */
+    private fun ImageReader.draw(after: Duration = Duration.ofSeconds(1)) {
+        ShadowSystemClock.advanceBy(after)
         surface.unlockCanvasAndPost(surface.lockCanvas(null))
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -130,5 +135,18 @@ class ProjectionRotationTest {
         val next = frame(permit, service.burst(), landscape)
         service.runOcr(next)
         assertEquals(listOf(next.bitmap), recognized)
+    }
+
+    @Test fun `the new reader's first image is read at once, not held back by the frame that found the rotation`() {
+        val (service, _) = capturing()
+        display = landscape
+        service.reader().draw()
+        val turned = service.reader()
+        assertEquals(landscape.width to landscape.height, turned.width to turned.height)
+        // The mirror's first image at the new size comes straight away; the screen may then stay still for long.
+        turned.draw(after = Duration.ZERO)
+        val frame = service.handedToOcr()
+        assertNotNull("Handed to OCR", frame)
+        assertEquals(landscape.width to landscape.height, frame!!.bitmap.width to frame.bitmap.height)
     }
 }
