@@ -725,6 +725,13 @@ reading, chip, ledger).
 Gate: `verifyReadOnlyCapture assembleDebug testDebugUnitTest lintDebug lintRelease --rerun-tasks` passes; 2,486
 Android unit tests (9 added, 10 removed with the dead code), none failed or skipped.
 
+*Codex review of the batch (2026-12-18).* Counts waiting behind a telemetry batch when a flush begins go in that same
+flush once it is acknowledged (no longer one scheduled upload later, where they could pass the server's 30-day
+window); "Borrar datos del teléfono" and account deletion cancel an upload still on its way and wait for it, so
+nothing they erase is sent afterwards (older than batches); the debug snapshot recorder retries a failed first listing
+and drains a large excess 10 deletions per write; the day rows' order test no longer passes by id order. Same gate:
+2,491 Android unit tests, none failed or skipped.
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the
