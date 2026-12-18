@@ -134,6 +134,17 @@ class AskScreenTest {
         assertEquals(emptyList<String>(), asked); assertEquals(0, listened)
     }
 
+    /** TD-V4-91: switched off on the server, the screen keeps what was said and shows no field, Enviar or microphone. */
+    @Test fun `a closed screen takes no more questions`() {
+        val closed = AskUiState(true, listOf(AskExchange("¿Cómo me fue hoy?", spoken = false,
+            reply = AskReply(AskReplyKind.UNAVAILABLE, AskLines.UNAVAILABLE))), closed = true)
+        compose.setContent { KomparaTheme { AskContent(closed, true, {}, {}, {}, {}) } }
+        compose.onNodeWithText("¿Cómo me fue hoy?").assertExists()
+        compose.onNodeWithText(AskLines.UNAVAILABLE).assertExists()
+        for (control in listOf("Tu pregunta", "Enviar", "Preguntar por voz")) compose.onNodeWithContentDescription(control).assertDoesNotExist()
+        compose.onNodeWithText("Si vas manejando, pregunta por voz.").assertDoesNotExist()
+    }
+
     /** S-025 (h): a typed question is not kept in the screen's saved state either. */
     @Test fun `a question being typed does not survive the screen being restored`() {
         val restore = StateRestorationTester(compose)

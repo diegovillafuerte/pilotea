@@ -140,6 +140,27 @@ class AskViewModelTest {
         assertEquals(AskReply(AskReplyKind.FAILED, AskLines.FAILED), broken.state.value.exchanges.single().reply)
     }
 
+    /**
+     * TD-V4-91: a 404 means Ask was switched off on the server. The open screen says it cannot answer, once, and takes no
+     * more questions. No connection and a 503 leave it open.
+     */
+    @Test fun `switched off on the server, the screen says so once and takes no more questions`() {
+        accept()
+        val vm = model()
+        for (passing in listOf(AskOutcome.NoConnection, AskOutcome.Unavailable)) {
+            outcome = { passing }
+            vm.ask("¿Cómo me fue hoy?", spoken = false)
+            assertFalse(passing.toString(), vm.state.value.closed)
+        }
+        outcome = { AskOutcome.SwitchedOff }
+        vm.ask("¿Cómo me fue hoy?", spoken = true)
+        assertEquals(AskReply(AskReplyKind.UNAVAILABLE, AskLines.UNAVAILABLE), vm.state.value.exchanges.last().reply)
+        assertTrue(vm.state.value.closed)
+        assertEquals(listOf(AskLines.UNAVAILABLE), speaker.spoken)
+        vm.ask("¿Y ayer?", spoken = false)
+        assertEquals(3, sent.size); assertEquals(3, vm.state.value.exchanges.size)
+    }
+
     /** (h): only "Acepto" is written; this visit's questions and replies live in the view model only. */
     @Test fun `nothing about a question is stored, saved or logged`() {
         // Through a store, as navigation holds it, so leaving the screen clears it.

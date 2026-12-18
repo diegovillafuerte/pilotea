@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mx.kompara.sync.api.ApiClient
 import java.time.Clock
 import javax.inject.Inject
@@ -34,6 +36,7 @@ class PaywallConfigRepository @Inject constructor(
     private val api: ApiClient,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    private val refreshing = Mutex()
 
     /** Outcome of a [refresh] call, for the worker/caller and tests. */
     enum class RefreshResult {
@@ -69,15 +72,18 @@ class PaywallConfigRepository @Inject constructor(
      * older than [TTL_MS]; otherwise no-ops. Never throws — a failure returns [RefreshResult.FAILED]
      * and leaves the cache (or the safe default) intact.
      *
+     * One refresh at a time (TD-V4-91): the app start and the app coming to the foreground both call this, and the second
+     * waits for the first and finds the cache fresh, so they make one request between them.
+     *
      * @param force when true, ignore the TTL and re-fetch.
      */
-    suspend fun refresh(force: Boolean = false): RefreshResult {
+    suspend fun refresh(force: Boolean = false): RefreshResult = refreshing.withLock {
         val fetchedAt = dataStore.data.first()[KEY_FETCHED_AT]
         if (!force && fetchedAt != null && clock.millis() - fetchedAt < TTL_MS) {
-            return RefreshResult.FRESH_CACHE
+            return@withLock RefreshResult.FRESH_CACHE
         }
 
-        return runCatching { api.getAppConfig() }.fold(
+        runCatching { api.getAppConfig() }.fold(
             onSuccess = { response ->
                 dataStore.edit { prefs ->
                     prefs[KEY_PAYWALL_ENABLED] = response.paywallEnabled
@@ -88,6 +94,14 @@ class PaywallConfigRepository @Inject constructor(
             },
             onFailure = { RefreshResult.FAILED },
         )
+    }
+
+    /**
+     * TD-V4-91: `POST /v1/ask` answered 404, so the server has Ask switched off: hide its entry now. Only the Ask flag is
+     * written; the paywall flag and the time of the last fetch are kept, so the next fetch past the TTL says it again.
+     */
+    suspend fun askSwitchedOff() {
+        dataStore.edit { prefs -> prefs[KEY_ASK_ENABLED] = false }
     }
 
     companion object {

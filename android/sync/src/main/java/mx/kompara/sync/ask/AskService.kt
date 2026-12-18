@@ -7,6 +7,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import mx.kompara.sync.api.ApiClient
 import mx.kompara.sync.api.ApiException
+import mx.kompara.sync.config.PaywallConfigRepository
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,7 +18,7 @@ import javax.inject.Singleton
  * or the reply is logged or stored here.
  */
 @Singleton
-class AskService @Inject constructor(private val api: ApiClient) : AskClient {
+class AskService @Inject constructor(private val api: ApiClient, private val config: PaywallConfigRepository) : AskClient {
     override suspend fun ask(question: String, facts: List<AskFact>, missing: List<String>): AskOutcome {
         val reply = try {
             api.ask(AskRequestBody(question, facts, missing))
@@ -27,6 +28,10 @@ class AskService @Inject constructor(private val api: ApiClient) : AskClient {
             return when {
                 e.status == 429 && e.message == "daily_limit" -> AskOutcome.DailyLimit
                 e.status == 400 -> AskOutcome.Rejected
+                // TD-V4-91: the route is not mounted, Ask is off on the server: hide the entry now (best effort).
+                e.status == 404 -> AskOutcome.SwitchedOff.also {
+                    try { config.askSwitchedOff() } catch (c: CancellationException) { throw c } catch (_: Exception) { }
+                }
                 else -> AskOutcome.Unavailable
             }
         } catch (_: IOException) {

@@ -37,8 +37,10 @@ sealed interface AskOutcome {
     data object Rejected : AskOutcome
     /** 429 `daily_limit`: this phone's questions for today are used up. */
     data object DailyLimit : AskOutcome
-    /** 503, 404 (switched off), 401 after registering, or any other server error. */
+    /** 503, 401 after registering, or any other server error. */
     data object Unavailable : AskOutcome
+    /** TD-V4-91: 404, the server has Ask switched off (the route is not mounted). Its entry is hidden. */
+    data object SwitchedOff : AskOutcome
     /** The request never got an answer: no network, or a timeout. */
     data object NoConnection : AskOutcome
 }

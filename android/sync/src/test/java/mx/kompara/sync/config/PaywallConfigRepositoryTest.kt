@@ -12,8 +12,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import mx.kompara.sync.api.ApiClient
@@ -170,6 +175,45 @@ class PaywallConfigRepositoryTest {
         assertEquals(PaywallConfigRepository.RefreshResult.FETCHED, forced.refresh(force = true))
         assertEquals(2, reqs[0])
         assertFalse(forced.paywallEnabled.first())
+    }
+
+    /**
+     * TD-V4-91: the app start and the app coming to the foreground both refresh; when they meet, the second waits for the
+     * first and finds the cache fresh, so a cold start still makes one request.
+     */
+    @Test
+    fun `a refresh while one is under way makes no second request`() = runBlocking {
+        val reqs = intArrayOf(0)
+        val gate = CompletableDeferred<Unit>()
+        val engine = MockEngine {
+            reqs[0]++
+            gate.await()
+            respond("""{"paywallEnabled":false,"askEnabled":true}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val http = HttpClient(engine) { expectSuccess = false; install(ContentNegotiation) { json(json) } }
+        val repo = PaywallConfigRepository(dataStore(), ApiClient(http, "http://test.local", { null }, { "device-uuid" }), fixedClock(1_000L))
+        val first = async(Dispatchers.Default) { repo.refresh() }
+        val second = async(Dispatchers.Default) { repo.refresh() }
+        delay(300) // both under way
+        gate.complete(Unit)
+        assertEquals(setOf(PaywallConfigRepository.RefreshResult.FETCHED, PaywallConfigRepository.RefreshResult.FRESH_CACHE),
+            setOf(first.await(), second.await()))
+        assertEquals(1, reqs[0])
+        assertFalse(repo.paywallEnabled.first()); assertTrue(repo.askEnabled.first())
+    }
+
+    /** TD-V4-91: `POST /v1/ask` answered 404: Ask is hidden; the paywall flag and the time of the last fetch are kept. */
+    @Test
+    fun `askSwitchedOff hides Ask and touches nothing else`() = runTest {
+        val ds = dataStore()
+        val reqs = intArrayOf(0)
+        val repo = PaywallConfigRepository(ds, api(reqs) { """{"paywallEnabled":false,"askEnabled":true}""" to HttpStatusCode.OK }, fixedClock(1_000L))
+        repo.refresh()
+        repo.askSwitchedOff()
+        assertFalse(repo.askEnabled.first())
+        assertFalse(repo.paywallEnabled.first())
+        assertEquals(PaywallConfigRepository.RefreshResult.FRESH_CACHE, repo.refresh()) // still within the TTL of that fetch
+        assertEquals(1, reqs[0])
     }
 
     /** S-025 (e): Pregúntale a Kompara shows only after the server said it is on; an older server that does not say is off. */

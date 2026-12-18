@@ -1,5 +1,9 @@
 package mx.kompara.sync.ask
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -13,10 +17,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import mx.kompara.sync.api.ApiClient
+import mx.kompara.sync.config.PaywallConfigRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -31,6 +38,12 @@ class AskServiceTest {
     private val facts = listOf(AskFact("hoy.ganancia", "Hoy llevas", "$1,234"), AskFact("hoy.viajes", "Viajes de hoy", "5 viajes"))
     private val requests = mutableListOf<HttpRequestData>()
     private val bodies = mutableListOf<String>()
+    /** The cached app config, which said Ask is on. */
+    private val store = object : DataStore<Preferences> {
+        override val data = MutableStateFlow(preferencesOf(booleanPreferencesKey("ask_enabled") to true))
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
+    }
+    private val config = PaywallConfigRepository(store, ApiClient(HttpClient(MockEngine { error("not called") }), "http://test.local", { null }, { "device" }))
 
     private fun service(vararg replies: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData): AskService {
         var next = 0
@@ -45,7 +58,7 @@ class AskServiceTest {
             install(HttpTimeout)
         }
         // A signed-in driver: the bearer token must still not travel with a question.
-        return AskService(ApiClient(http, "http://test.local", { "session-token" }, { "6f1c2a8e-0b7d-4c3e-9a51-2d8f4b6c7e90" }))
+        return AskService(ApiClient(http, "http://test.local", { "session-token" }, { "6f1c2a8e-0b7d-4c3e-9a51-2d8f4b6c7e90" }), config)
     }
 
     private fun reply(status: HttpStatusCode, body: String): suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData =
@@ -87,10 +100,25 @@ class AskServiceTest {
     @Test fun `each server error maps to its state`() = runBlocking {
         assertEquals(AskOutcome.DailyLimit, ask(service(reply(HttpStatusCode.TooManyRequests, """{"error":"daily_limit"}"""))))
         assertEquals(AskOutcome.Unavailable, ask(service(reply(HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}"""))))
-        assertEquals(AskOutcome.Unavailable, ask(service(reply(HttpStatusCode.NotFound, """{"error":"Not Found"}"""))))
         assertEquals(AskOutcome.Unavailable, ask(service(reply(HttpStatusCode.InternalServerError, "{}"))))
         assertEquals(AskOutcome.Rejected, ask(service(reply(HttpStatusCode.BadRequest, """{"error":"invalid_request"}"""))))
         assertEquals(AskOutcome.NoConnection, ask(service({ throw IOException("sin red") })))
+    }
+
+    /**
+     * TD-V4-91: a 404 is the server with Ask switched off (the route is not mounted): the entry icon is hidden from the cached
+     * config at once. A network failure, a 503 or any other error leaves it as it was.
+     */
+    @Test fun `a 404 means Ask is switched off and hides its entry, nothing else does`() = runBlocking {
+        for (other in listOf<suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData>(reply(HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}"""), reply(HttpStatusCode.InternalServerError, "{}"),
+                reply(HttpStatusCode.TooManyRequests, """{"error":"daily_limit"}"""), reply(HttpStatusCode.BadRequest, """{"error":"invalid_request"}"""),
+                { throw IOException("sin red") })) {
+            ask(service(other))
+            assertEquals(true, config.askEnabled.first())
+        }
+        assertEquals(AskOutcome.SwitchedOff, ask(service(reply(HttpStatusCode.NotFound, """{"error":"Not found"}"""))))
+        assertEquals(false, config.askEnabled.first())
+        assertEquals("the paywall flag is not touched", null, store.data.value[booleanPreferencesKey("paywall_enabled")])
     }
 
     @Test fun `an unknown device is registered and the question sent once more`() = runBlocking {
