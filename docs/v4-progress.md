@@ -732,6 +732,11 @@ nothing they erase is sent afterwards (older than batches); the debug snapshot r
 and drains a large excess 10 deletions per write; the day rows' order test no longer passes by id order. Same gate:
 2,491 Android unit tests, none failed or skipped.
 
+*Codex narrow check (2026-12-18).* The follow-up for counts waiting behind a batch now goes right after that bucket's
+batch is acknowledged and prepares that bucket alone, so another bucket's failure cannot hold it back and a count just
+read for another bucket is not frozen into a batch; flushes run one at a time. Same gate: 2,495 Android unit tests,
+none failed or skipped.
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the
