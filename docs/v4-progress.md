@@ -744,7 +744,8 @@ new session, logout, account deletion or a real 401), and a seal that fails keep
 Cipher work runs on the IO dispatcher. A 0.3.1 install stays signed in: the first bearer request after the update (the
 start-up parser-config or `/v1/me` call) reads the plaintext token and seals it in place. The device id and the cached
 driver profile stay plaintext, exactly as 0.3.1 keeps them: identifiers, not replayable credentials. A 401 now clears
-the session only while the stored token is still the rejected one. Nothing changes on the wire. Tests:
+the session only while the stored token is still the rejected one; logout and account deletion forget the stored
+session even when the Keystore cannot read it. Nothing changes on the wire. Tests:
 `AuthSecretsTest` (JVM) and `KeystoreSecretCipherTest` (8 tests, passed on the API 36 emulator, whose Keystore is
 software). **Not run on a phone**; residuals in TD-V4-99.
 
