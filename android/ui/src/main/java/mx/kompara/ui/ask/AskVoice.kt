@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import androidx.activity.result.ActivityResult
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.util.Locale
 import javax.inject.Inject
 
 /**
@@ -37,43 +37,59 @@ interface AskSpeaker {
 }
 
 /**
- * Android's [TextToSpeech] in Mexican Spanish, started on the first answer to speak. When the engine's voice for it needs
- * the network, an installed Spanish voice that does not is chosen, so an answer is not sent anywhere to be read. A phone
- * without Spanish speech shows the answer only.
+ * Voice out only through an installed Spanish voice that needs no network (S-025): a voice whose
+ * [Voice.isNetworkConnectionRequired] is false and whose features name neither a download still owed
+ * ([TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED]) nor network synthesis, Mexican first. Anything else — no such voice, a
+ * null voice, a voice the engine will not set — and the answer is shown and nothing is said.
  */
-class TtsSpeaker @Inject constructor(@ApplicationContext private val context: Context) : AskSpeaker {
+internal object SpanishVoice {
+    fun choose(voices: Collection<Voice>): Voice? = voices.filter(::usable).minByOrNull { if (it.locale.country == "MX") 0 else 1 }
+
+    fun usable(voice: Voice?): Boolean = voice != null && voice.locale.language == "es" && !voice.isNetworkConnectionRequired &&
+        voice.features.orEmpty().none { it == TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED || it == TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS }
+}
+
+/**
+ * Android's [TextToSpeech], started on the first answer to speak, with the voice [SpanishVoice] allows, set once and checked
+ * again before every utterance: the engine can switch voices at any time. [create] is the engine's constructor (a seam for
+ * tests).
+ */
+class TtsSpeaker internal constructor(
+    private val context: Context,
+    private val create: (Context, TextToSpeech.OnInitListener) -> TextToSpeech,
+) : AskSpeaker {
+    @Inject constructor(@ApplicationContext context: Context) : this(context, { c, listener -> TextToSpeech(c, listener) })
+
     private var engine: TextToSpeech? = null
+    /** The engine's start result, kept if it arrives before [engine] is assigned. */
+    private var status: Int? = null
     private var ready = false
     private var pending: String? = null
 
     override fun speak(text: String) {
-        val tts = engine ?: TextToSpeech(context) { status -> started(status) }.also { engine = it }
+        val tts = engine ?: create(context) { result -> status = result; engine?.let { started(it, result) } }.also { tts ->
+            engine = tts
+            status?.let { started(tts, it) }
+        }
         if (ready) say(tts, text) else pending = text
     }
 
-    private fun started(status: Int) {
-        val tts = engine ?: return
-        val language = listOf(Locale.forLanguageTag(LANGUAGE_TAG), Locale.forLanguageTag("es")).firstOrNull {
-            status == TextToSpeech.SUCCESS && tts.setLanguage(it) >= TextToSpeech.LANG_AVAILABLE
-        }
-        if (language == null) { pending = null; return }
-        runCatching {
-            if (tts.voice?.isNetworkConnectionRequired == true) tts.voices.orEmpty()
-                .filter { it.locale.language == "es" && !it.isNetworkConnectionRequired }
-                .minByOrNull { if (it.locale.country == "MX") 0 else 1 }?.let { tts.voice = it }
-        }
-        ready = true
-        pending?.let { pending = null; say(tts, it) }
+    private fun started(tts: TextToSpeech, result: Int) {
+        val text = pending.also { pending = null }
+        val voice = if (result == TextToSpeech.SUCCESS) runCatching { SpanishVoice.choose(tts.voices.orEmpty()) }.getOrNull() else null
+        ready = voice != null && runCatching { tts.setVoice(voice) == TextToSpeech.SUCCESS }.getOrDefault(false)
+        if (ready && text != null) say(tts, text)
     }
 
-    private fun say(tts: TextToSpeech, text: String) { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE) }
+    private fun say(tts: TextToSpeech, text: String) {
+        if (runCatching { SpanishVoice.usable(tts.voice) }.getOrDefault(false)) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE)
+    }
 
     override fun stop() { pending = null; engine?.stop() }
 
-    override fun shutdown() { pending = null; ready = false; engine?.shutdown(); engine = null }
+    override fun shutdown() { pending = null; ready = false; status = null; engine?.shutdown(); engine = null }
 
     private companion object {
-        const val LANGUAGE_TAG = AskVoice.LANGUAGE
         const val UTTERANCE = "kompara-ask"
     }
 }
