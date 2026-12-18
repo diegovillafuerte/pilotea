@@ -111,10 +111,15 @@ class AskViewModel @Inject constructor(
 ) : ViewModel() {
     private val exchanges = MutableStateFlow<List<AskExchange>>(emptyList())
     private val consentFailed = MutableStateFlow(false)
-    private val consent = settings.settings.map { it.askConsentAccepted }.distinctUntilChanged().catch { e ->
-        if (e is CancellationException) throw e
-        emit(false)
-    }
+    /** Bumped by a saved "Acepto": a read that failed ended its collection, and the next one starts here. */
+    private val reads = MutableStateFlow(0)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val consent = reads.flatMapLatest {
+        settings.settings.map { it.askConsentAccepted }.catch { e ->
+            if (e is CancellationException) throw e
+            emit(false)
+        }
+    }.distinctUntilChanged()
     val state: StateFlow<AskUiState> = combine(consent, exchanges, consentFailed, ::AskUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AskUiState())
     private var busy = false
@@ -123,7 +128,8 @@ class AskViewModel @Inject constructor(
     fun accept() {
         consentFailed.value = false
         viewModelScope.launch {
-            try { settings.setAskConsent(true) } catch (e: CancellationException) { throw e } catch (_: Exception) { consentFailed.value = true }
+            try { settings.setAskConsent(true); reads.value++ }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { consentFailed.value = true }
         }
     }
 

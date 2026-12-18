@@ -9,17 +9,20 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import mx.kompara.data.accounting.RunningCostInputs
 import mx.kompara.data.db.KomparaDatabase
 import mx.kompara.data.db.entity.OfferEntity
 import mx.kompara.data.db.entity.TripEntity
 import mx.kompara.data.settings.CarCostRepository
 import mx.kompara.data.settings.CostProfileRepository
+import mx.kompara.data.settings.MonthlyIncentiveRepository
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.metrics.PeriodMoneyRepository
 import mx.kompara.metrics.imss.ImssMonthRepository
 import mx.kompara.ui.stats.AppClock
-import mx.kompara.ui.stats.ImssPresentation
+import mx.kompara.ui.stats.ImssViewModel
 import mx.kompara.ui.stats.imssInstant
 import org.junit.After
 import org.junit.Assert.*
@@ -28,9 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.YearMonth
 import java.time.ZoneId
 
 /**
@@ -45,7 +46,6 @@ class AskSourcesTest {
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
     }
     private val zone = ZoneId.of("America/Mexico_City")
-    private val monday = LocalDate.parse("2026-10-19")
     private lateinit var db: KomparaDatabase
     private lateinit var money: PeriodMoneyRepository
     private lateinit var imss: ImssMonthRepository
@@ -109,10 +109,20 @@ class AskSourcesTest {
         taken("DIDI", "2026-10-19T15:00:10", 50.0, 5.0, ended = false)
         now = at("2026-10-19T15:00:30")
         val values = source().sheet().facts.associate { it.id to it.value }
-        val instant = java.time.Instant.ofEpochMilli(now)
-        assertEquals(java.time.Instant.ofEpochMilli(at("2026-10-19T15:00")), imssInstant(instant))
-        val screen = ImssPresentation.of(imss.snapshot(YearMonth.from(monday), imssInstant(instant), zone))
-        assertEquals(screen.blocks.single().amount, values["imss.didi.lleva"]); assertEquals("$100", values["imss.didi.lleva"])
+        assertEquals(java.time.Instant.ofEpochMilli(at("2026-10-19T15:00")), imssInstant(java.time.Instant.ofEpochMilli(now)))
+        // The IMSS screen itself, on the same clock and ledger: Ask says what it shows.
+        kotlinx.coroutines.Dispatchers.setMain(kotlinx.coroutines.Dispatchers.Unconfined)
+        val owner = androidx.lifecycle.ViewModelStore()
+        try {
+            val screen = androidx.lifecycle.ViewModelProvider(owner, object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST") override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    ImssViewModel(androidx.lifecycle.SavedStateHandle(), imss, MonthlyIncentiveRepository(db.monthlyIncentiveDao()),
+                        AppClock { now }, zone) as T
+            })[ImssViewModel::class.java]
+            val shown = kotlinx.coroutines.withTimeout(10_000) { screen.uiState.first { it.view != null } }.view!!
+            assertEquals(shown.blocks.single().amount, values["imss.didi.lleva"]); assertEquals("$100", values["imss.didi.lleva"])
+            assertEquals(shown.title, values["imss.mes"]); assertEquals(shown.need, values["imss.monto"])
+        } finally { owner.clear(); kotlinx.coroutines.Dispatchers.resetMain() }
         // Hoy already has the trip begun twenty seconds ago, as Ganancias does at this instant.
         assertEquals("2 viajes", values["hoy.viajes"])
     }

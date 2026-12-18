@@ -38,15 +38,20 @@ interface AskSpeaker {
 
 /**
  * Voice out only through an installed Spanish voice that needs no network (S-025): a voice whose
- * [Voice.isNetworkConnectionRequired] is false and whose features name neither a download still owed
- * ([TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED]) nor network synthesis, Mexican first. Anything else — no such voice, a
+ * [Voice.isNetworkConnectionRequired] is false and whose features are known (a voice without them is not known to need no
+ * network) and name neither a download still owed ([TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED]) nor network
+ * synthesis, Mexican first. Anything else — no such voice, a
  * null voice, a voice the engine will not set — and the answer is shown and nothing is said.
  */
 internal object SpanishVoice {
     fun choose(voices: Collection<Voice>): Voice? = voices.filter(::usable).minByOrNull { if (it.locale.country == "MX") 0 else 1 }
 
-    fun usable(voice: Voice?): Boolean = voice != null && voice.locale.language == "es" && !voice.isNetworkConnectionRequired &&
-        voice.features.orEmpty().none { it == TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED || it == TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS }
+    fun usable(voice: Voice?): Boolean {
+        if (voice == null) return false
+        val features: Set<String> = voice.features ?: return false
+        return voice.locale.language == "es" && !voice.isNetworkConnectionRequired &&
+            features.none { it == TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED || it == TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS }
+    }
 }
 
 /**

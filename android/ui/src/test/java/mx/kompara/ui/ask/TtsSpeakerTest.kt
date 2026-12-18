@@ -68,10 +68,21 @@ class TtsSpeakerTest {
         assertEquals(emptyList<String>(), spoken(status = TextToSpeech.ERROR).spokenTextList)
     }
 
+    /** The engine keeps a usable Spanish voice active while answering ERROR: only the refused setVoice keeps it silent. */
     @Test fun `a voice the engine refuses to set stays silent`() {
         ShadowTextToSpeech.addVoice(voice("es-mx-local"))
-        val refusing = TtsSpeaker(context) { c, listener -> object : TextToSpeech(c, listener) { override fun setVoice(voice: Voice?) = ERROR } }
-        assertEquals(emptyList<String>(), spoken(refusing).spokenTextList)
+        val refusing = TtsSpeaker(context) { c, listener ->
+            object : TextToSpeech(c, listener) { override fun setVoice(voice: Voice?): Int { super.setVoice(voice); return ERROR } }
+        }
+        val shadow = spoken(refusing)
+        assertEquals("es-mx-local", shadow.currentVoice?.name)
+        assertEquals(emptyList<String>(), shadow.spokenTextList)
+    }
+
+    /** A voice whose features the engine does not give is not known to need no network: silence. */
+    @Test fun `a voice with unknown features stays silent`() {
+        ShadowTextToSpeech.addVoice(Voice("es-mx-unknown", mexico, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, false, null))
+        assertEquals(emptyList<String>(), spoken().spokenTextList)
     }
 
     /** The active voice is checked before each utterance: the engine can switch to a network voice, or drop it, at any time. */

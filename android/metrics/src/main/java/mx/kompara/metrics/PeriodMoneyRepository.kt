@@ -114,14 +114,22 @@ class PeriodMoneyRepository @Inject constructor(
         }
 
     /**
-     * S-025: whether any trip had been taken by [asOf], one whose fare was never read included, as Ganancias counts trips.
-     * Offers seen, declined or left do not count. Newest first, so a driver with history answers on the first row.
+     * S-025: whether any trip had been taken by [asOf], one whose fare was never read included, by [takenTrips], the rule
+     * Ganancias counts trips by. Offers seen, declined or left do not count. The ledger is read newest first, [TAKEN_TRIP_BATCH]
+     * trips at a time with their offers, so a driver with history answers on the first batch and the history is never all
+     * in memory.
      */
     suspend fun hasTakenTrip(asOf: java.time.Instant): Boolean = database.withTransaction {
         val until = asOf.toEpochMilli()
-        database.tripDao().startedBetween(Long.MIN_VALUE, until + 1).asReversed().any { trip ->
-            takenTrips(listOf(trip), listOfNotNull(trip.offerId?.let { database.offerDao().findById(it) }), until).isNotEmpty()
-        }
+        var offset = 0
+        var batch: List<mx.kompara.data.db.entity.TripEntity>
+        do {
+            batch = database.takenTripDao().newestStartedBy(until, TAKEN_TRIP_BATCH, offset)
+            val offers = batch.mapNotNull { it.offerId }.distinct().takeIf { it.isNotEmpty() }?.let { database.takenTripDao().offersByIds(it) }.orEmpty()
+            if (takenTrips(batch, offers, until).isNotEmpty()) return@withTransaction true
+            offset += batch.size
+        } while (batch.size == TAKEN_TRIP_BATCH)
+        false
     }
 
     fun observeToday(asOf: java.time.Instant, zone: java.time.ZoneId): kotlinx.coroutines.flow.Flow<TodayMoneySnapshot> =
@@ -136,6 +144,9 @@ class PeriodMoneyRepository @Inject constructor(
         }
 
 }
+
+/** Trips [PeriodMoneyRepository.hasTakenTrip] reads at a time. */
+internal const val TAKEN_TRIP_BATCH = 50
 
 /** A trip can start just after midnight even when its accepted offer was seen in the prior bucket. */
 internal suspend fun mx.kompara.data.db.dao.OfferDao.withTripEvidence(
