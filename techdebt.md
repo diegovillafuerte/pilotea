@@ -1252,7 +1252,9 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Why deferred:** it needs a slow completion write and a second tap in that window, and no tap is dropped.
 - **When to fix:** with the next change to the first run: keep the saving state until the completion write has answered.
 
-## TD-V4-110: two settings reads that decide something can still crash the app after a failed write and read
+## TD-V4-110: two settings reads that decide something can still crash the app after a failed write and read — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** the costs screen's basis goes through `retryDisplayReads`: it keeps the basis it showed and recovers on its own, and since the switch's write re-reads the stored basis in its own transaction, a kept basis can only make a tap do nothing (a tap on the other side during the outage fails with "No pudimos guardar el ajuste. Inténtalo otra vez." and writes nothing). The recovery flow does not retry: a stored answer that cannot be read is unknown, so it asks the disclosure again, never skips it and never takes the unread answer as given or refused (nothing written, the reader's gate untouched); answering it then is a normal answer. Tests: `CostEditorsViewModelTest`, `OnboardingReturnTest`.
 
 - **Date / severity:** 2026-12-18 / Medium (needs storage that also fails reads, after a write has failed, as TD-V4-98).
 - **Context:** left out of TD-V4-98's display retry on purpose, because their value is not only shown. `CostProfileViewModel.kt:55` collects the basis into the costs screen's state; that value is drawn as "El semáforo muestra" and also gates the switch at `:125` (`basis == s.basis` skips the write). `OnboardingViewModel.kt:73` reads the stored consent once to choose whether the recovery flow asks the disclosure again or opens on Accessibility. Both run in view-model scopes with no handler, so a failed read there still crashes the app.
