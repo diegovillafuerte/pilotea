@@ -91,12 +91,12 @@ describe("GET /v1/parser-configs/bundle", () => {
     ).toEqual(["com.didiglobal.driver", "sinet.startup.inDriver"]);
   });
 
-  it("works on an empty table (bundleVersion floored at 1, no specs)", async () => {
+  it("works on an empty table (the starting revision, no specs)", async () => {
     const db = await makeTestDb(); // no seedSpecs
     const res = await appWith(db).request("/v1/parser-configs/bundle");
     const signed = (await res.json()) as SignedSpecBundle;
     const bundle = verifyBundle(signed, testKey.publicKey) as SpecBundle;
-    expect(bundle.bundleVersion).toBe(1);
+    expect(bundle.bundleVersion).toBe(1_000);
     expect(bundle.specs).toHaveLength(0);
   });
 });

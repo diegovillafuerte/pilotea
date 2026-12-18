@@ -10,7 +10,8 @@
  *  - `bundleVersion` = `parser_bundle_revision.revision`, which a trigger raises on every change to
  *    `parser_configs` (migration 0013). The client rejects a bundle whose version is ≤ its
  *    last-known-good, so every change, a kill switch or a spec edited in place included, has to
- *    raise it; the highest `spec_version`, the version used before, stays put on both.
+ *    raise it; the highest `spec_version`, the version used before, stays put on both. It starts
+ *    1,000 above that highest `spec_version`, above any version an installed app holds.
  */
 
 import { desc } from "drizzle-orm";

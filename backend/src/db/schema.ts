@@ -253,7 +253,8 @@ export const parserConfigs = pgTable(
 // parser_configs (migration 0013) adds one to it on every insert, update,
 // delete or truncate, so any change to what the bundle carries, a kill switch
 // included, raises the version Android compares against the one it holds. It
-// started at the highest spec_version, the version the bundle carried before.
+// starts 1,000 above the highest spec_version, the version the bundle carried
+// before, so it is above any version an installed app holds (README, deploy day).
 export const parserBundleRevision = pgTable("parser_bundle_revision", {
   singleton: boolean("singleton").primaryKey().default(true),
   revision: integer("revision").notNull(),

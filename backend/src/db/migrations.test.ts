@@ -121,9 +121,12 @@ describe("drizzle migrator upgrades", () => {
 });
 
 describe("parser bundle revision", () => {
-  it("starts at the highest spec_version a database already serves, then rises", async () => {
-    // A database from before the revision existed, serving bundleVersion 7 (its highest spec).
-    const before = journal.entries.findIndex((e) => e.tag.endsWith("_parser_bundle_revision"));
+  const tag = journal.entries.find((e) => e.tag.endsWith("_parser_bundle_revision"))!.tag;
+  const before = journal.entries.findIndex((e) => e.tag === tag);
+
+  it("starts a margin above the highest spec_version a database still holds, then rises", async () => {
+    // A database from before the revision existed. Its bundles carried the highest spec_version; one that carried 9
+    // was removed since (a rollback), so 7 is the highest left and an app may still hold 9.
     expect(before).toBeGreaterThan(0);
     const client = await migrated(folderWithFirst(before));
     await client.query(
@@ -135,9 +138,27 @@ describe("parser bundle revision", () => {
     const revision = async () =>
       (await client.query<{ revision: number }>("select revision from parser_bundle_revision")).rows[0]!
         .revision;
-    expect(await revision()).toBe(7);
+    expect(await revision()).toBe(1_007);
     await client.query("update parser_configs set active = false where spec_version = 2");
-    expect(await revision()).toBe(8);
+    expect(await revision()).toBe(1_008);
+    await client.close();
+  });
+
+  it("holds writes to parser_configs from before it reads the highest version", async () => {
+    const client = await migrated(folderWithFirst(before));
+    const statements = readFileSync(join(migrationsDir, `${tag}.sql`), "utf8").split("--> statement-breakpoint");
+    const reads = statements.findIndex((s) => /max\("spec_version"\)/i.test(s));
+    expect(reads).toBeGreaterThan(0);
+    // drizzle's migrator applies every pending migration in one transaction; so does this.
+    await client.transaction(async (tx) => {
+      for (const statement of statements.slice(0, reads)) await tx.exec(statement);
+      const held = await tx.query<{ mode: string }>(
+        `select mode from pg_locks where relation = 'parser_configs'::regclass and granted`,
+      );
+      // SHARE ROW EXCLUSIVE conflicts with every insert, update, delete and truncate, and with no read.
+      expect(held.rows.map((r) => r.mode)).toContain("ShareRowExclusiveLock");
+      await tx.rollback();
+    });
     await client.close();
   });
 });

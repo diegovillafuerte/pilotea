@@ -106,6 +106,41 @@ Before: a null table or a `premium_until` of 0 means the database skipped
 them. After: every table is present, `premium_until` is 1, and the last row of
 `__drizzle_migrations` has the `when` of the newest journal entry.
 
+### Deploy day: the parser bundle version (0013)
+
+Android applies a parser-config bundle only when its `bundleVersion` is above
+the one it holds, and it has held whatever production served so far: the
+highest `spec_version` at the time, which may be higher than any row left now
+if a row was removed or its version lowered. 0013 starts
+`parser_bundle_revision` at the highest `spec_version` left plus 1,000. It
+locks `parser_configs` against writes until the deploy's migrations commit, so
+no change slips in between reading that value and installing the trigger.
+
+1. Before the deploy, write down the version apps hold now: the
+   `bundleVersion` inside the `payload` of `GET /v1/parser-configs/bundle`,
+   and `select max(spec_version) from parser_configs;`. Add any higher
+   `spec_version` you know was served and later removed (your notes, the
+   seed history).
+2. Make no change to `parser_configs` until the new instance serves traffic:
+   the old instance serves `max(spec_version)` and must not reach the new
+   start.
+3. After the deploy:
+
+   ```sql
+   select revision from parser_bundle_revision;
+   ```
+
+   It must be above every number from step 1, and `GET
+   /v1/parser-configs/bundle` must carry it as `bundleVersion`.
+4. If it is not, raise it by hand to a value above them (and below
+   2,147,483,647, the app's limit):
+
+   ```sql
+   update parser_bundle_revision set revision = <N> where revision < <N>;
+   ```
+
+   This changes no spec; every app takes the next bundle it fetches.
+
 ## API (v1)
 
 | Method | Path | Notes |
@@ -216,10 +251,11 @@ killSwitches{} }`:
   `parser_configs` raises on every insert, update, delete or truncate
   (migration 0013), so a kill switch or a spec edited in place reaches apps
   too. The client rejects any bundle whose version is ≤ its last-known-good,
-  blocking downgrade/replay. The revision started at `max(spec_version)`, the
-  version bundles carried before, so an app holding one takes the next change.
-  After deploying 0013, `select revision from parser_bundle_revision` should
-  be at least the `bundleVersion` the current bundle showed before the deploy.
+  blocking downgrade/replay. Before 0013, bundles carried `max(spec_version)`;
+  the revision starts 1,000 above the highest `spec_version` left, so it is
+  above any version an installed app holds even if a higher spec was once
+  served and later removed or lowered. Confirm it on deploy day (see
+  "Deploy day: the parser bundle version" above).
 
 Signing uses an ECDSA **P-256** key (`SHA256withECDSA`) — Ed25519 isn't
 available on Android < API 33 and minSdk is 26. The key is resolved by
