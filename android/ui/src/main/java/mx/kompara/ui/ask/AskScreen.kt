@@ -60,13 +60,20 @@ fun AskScreen(onBack: () -> Unit, modifier: Modifier = Modifier, viewModel: AskV
         { viewModel.stopSpeaking(); runCatching { listen.launch(AskVoice.intent()) } }, modifier)
 }
 
-/** What the consent screen says, plainly: what is sent, to whom, what never is, who computes, who listens. */
+/**
+ * What the consent screen says, plainly: what is sent (the question as given, and the summary), to whom and with which
+ * identifier, what Kompara does not add, who computes, who listens and who reads aloud.
+ */
 internal val CONSENT_LINES = listOf(
-    Emphasis("", "Qué se envía: ", "tu pregunta y un resumen de tus números: tus totales, lo que te deja cada app, cada día y cada hora, y tus costos."),
-    Emphasis("", "A quién: ", "a un servicio de inteligencia artificial, Claude, de Anthropic, a través del servidor de Kompara."),
-    Emphasis("", "Qué nunca se envía: ", "capturas de pantalla, direcciones ni datos de pasajeros."),
+    Emphasis("", "Qué se envía: ", "tu pregunta, tal como la escribes o la dices, y un resumen de tus números: tus totales, lo que te " +
+        "deja cada app, cada día y cada hora, tus costos y gastos fijos, tu meta y tu mínimo, y tu avance para el IMSS."),
+    Emphasis("", "A quién: ", "a un servicio de inteligencia artificial, Claude, de Anthropic, a través del servidor de Kompara. " +
+        "Kompara usa el identificador de tu instalación para contar tus preguntas del día."),
+    Emphasis("", "Qué no envía Kompara por su cuenta: ", "capturas de pantalla, direcciones ni datos de pasajeros. Tampoco los " +
+        "pongas en tu pregunta."),
     Emphasis("", "Quién hace las cuentas: ", "tu teléfono calcula todas las cifras; la inteligencia artificial solo redacta la respuesta."),
-    Emphasis("", "Si preguntas por voz: ", "el dictado lo hace el servicio de voz de tu teléfono."),
+    Emphasis("", "Si preguntas por voz: ", "el dictado lo hace el servicio de voz de tu teléfono. La respuesta se lee en voz alta " +
+        "solo con una voz instalada en tu teléfono."),
     Emphasis("Puedes retirar tu permiso cuando quieras en Ajustes, Tus datos. Sin él, el resto de Kompara funciona igual."),
 )
 
@@ -76,13 +83,13 @@ internal fun AskContent(state: AskUiState, voice: Boolean, onAccept: () -> Unit,
     onVoice: () -> Unit, modifier: Modifier = Modifier) {
     when (state.consent) {
         null -> Box(modifier.fillMaxSize())
-        false -> AskConsent(onAccept, onDecline, modifier)
+        false -> AskConsent(state.consentFailed, onAccept, onDecline, modifier)
         true -> AskChat(state, voice, onAsk, onVoice, modifier)
     }
 }
 
 @Composable
-private fun AskConsent(onAccept: () -> Unit, onDecline: () -> Unit, modifier: Modifier) {
+private fun AskConsent(failed: Boolean, onAccept: () -> Unit, onDecline: () -> Unit, modifier: Modifier) {
     val c = KomparaTheme.colors
     val scroll = rememberScrollState()
     Column(modifier.fillMaxSize()) {
@@ -94,12 +101,15 @@ private fun AskConsent(onAccept: () -> Unit, onDecline: () -> Unit, modifier: Mo
             }
         }
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp)) {
+            // "Acepto" could not be saved: the screen stays, and the same button tries again.
+            if (failed) InkNotice(AskLines.CONSENT_FAILED, Modifier.padding(bottom = 12.dp))
             PrimaryButton("Acepto", onAccept)
             KomparaButton("Ahora no", onDecline, Modifier.padding(top = 4.dp), variant = ButtonVariant.TEXT, fullWidth = true, contentColor = c.ink)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AskChat(state: AskUiState, voice: Boolean, onAsk: (String) -> Unit, onVoice: () -> Unit, modifier: Modifier) {
     val c = KomparaTheme.colors
@@ -111,7 +121,9 @@ private fun AskChat(state: AskUiState, voice: Boolean, onAsk: (String) -> Unit, 
     // The newest question and its reply stay in view as they come in; an earlier one scrolled back to stays put.
     val talking = state.exchanges.isNotEmpty()
     LaunchedEffect(talking, scroll.maxValue) { if (talking) scroll.animateScrollTo(scroll.maxValue) }
-    Column(modifier.fillMaxSize()) {
+    // While the keyboard is up the field and Enviar sit above it, and the voice footer steps aside.
+    val typing = WindowInsets.isImeVisible
+    Column(modifier.fillMaxSize().imePadding()) {
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
             if (state.exchanges.isEmpty()) {
                 Text("Pregúntame sobre tus viajes, tus ganancias, tus horas y tus costos.", Modifier.padding(top = 16.dp),
@@ -151,7 +163,7 @@ private fun AskChat(state: AskUiState, voice: Boolean, onAsk: (String) -> Unit, 
                     DrawnIcon(R.drawable.v5_send, description = "Enviar", tint = if (ready && text.isNotBlank()) c.ink else c.inkTertiary)
                 }
             }
-            if (voice) {
+            if (voice && !typing) {
                 Box(Modifier.padding(top = 16.dp).size(88.dp).align(Alignment.CenterHorizontally).alpha(if (ready) 1f else .45f)
                     .clip(CircleShape).background(c.brand).clickable(enabled = ready, role = Role.Button, onClick = onVoice)
                     .semantics { contentDescription = "Preguntar por voz" }, contentAlignment = Alignment.Center) {

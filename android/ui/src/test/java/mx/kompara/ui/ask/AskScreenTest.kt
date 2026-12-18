@@ -52,15 +52,55 @@ class AskScreenTest {
         var accepted = 0; var declined = 0
         compose.setContent { KomparaTheme { AskContent(AskUiState(consent = false), true, { accepted++ }, { declined++ }, {}, {}) } }
         compose.onNodeWithText("Antes de tu primera pregunta").assertExists()
-        for (line in listOf("tu pregunta y un resumen de tus números: tus totales, lo que te deja cada app, cada día y cada hora, y tus costos.",
-            "Claude, de Anthropic, a través del servidor de Kompara", "capturas de pantalla, direcciones ni datos de pasajeros",
-            "tu teléfono calcula todas las cifras; la inteligencia artificial solo redacta la respuesta",
-            "el dictado lo hace el servicio de voz de tu teléfono", "Puedes retirar tu permiso cuando quieras en Ajustes, Tus datos")) {
-            compose.onNodeWithText(line, substring = true).assertExists()
-        }
+        // The coordinator's wording, exactly (Codex review, findings 4 and 5).
+        val lines = listOf(
+            "Qué se envía: tu pregunta, tal como la escribes o la dices, y un resumen de tus números: tus totales, lo que te deja cada app, " +
+                "cada día y cada hora, tus costos y gastos fijos, tu meta y tu mínimo, y tu avance para el IMSS.",
+            "A quién: a un servicio de inteligencia artificial, Claude, de Anthropic, a través del servidor de Kompara. Kompara usa el " +
+                "identificador de tu instalación para contar tus preguntas del día.",
+            "Qué no envía Kompara por su cuenta: capturas de pantalla, direcciones ni datos de pasajeros. Tampoco los pongas en tu pregunta.",
+            "Quién hace las cuentas: tu teléfono calcula todas las cifras; la inteligencia artificial solo redacta la respuesta.",
+            "Si preguntas por voz: el dictado lo hace el servicio de voz de tu teléfono. La respuesta se lee en voz alta solo con una voz " +
+                "instalada en tu teléfono.",
+            "Puedes retirar tu permiso cuando quieras en Ajustes, Tus datos. Sin él, el resto de Kompara funciona igual.",
+        )
+        assertEquals(lines, CONSENT_LINES.map { it.text })
+        lines.forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText("Escribe tu pregunta").assertDoesNotExist()
         compose.onNodeWithText("Ahora no").performClick(); assertEquals(1, declined); assertEquals(0, accepted)
         compose.onNodeWithText("Acepto").performClick(); assertEquals(1, accepted)
+        compose.onNodeWithText(AskLines.CONSENT_FAILED).assertDoesNotExist()
+    }
+
+    /** S-025, Codex finding 7: an "Acepto" the phone could not save keeps the consent up, says so, and tries again. */
+    @Test fun `an Acepto that could not be saved stays on the consent with a retry line`() {
+        var accepted = 0
+        compose.setContent { KomparaTheme { AskContent(AskUiState(consent = false, consentFailed = true), true, { accepted++ }, {}, {}, {}) } }
+        compose.onNodeWithText("No pudimos guardar tu respuesta. Inténtalo otra vez.").assertExists()
+        compose.onNodeWithText("Escribe tu pregunta").assertDoesNotExist()
+        compose.onNodeWithText("Acepto").performClick(); assertEquals(1, accepted)
+    }
+
+    /** S-025, Codex finding 8: typing, the field and Enviar sit above the keyboard; the voice footer steps aside. */
+    @Test fun `the keyboard never covers the question being typed`() {
+        lateinit var view: android.view.View
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            KomparaTheme { Box(Modifier.width(393.dp).height(852.dp)) { AskContent(AskUiState(consent = true), true, {}, {}, {}, {}) } }
+        }
+        compose.onNodeWithContentDescription("Preguntar por voz").assertExists()
+        compose.runOnIdle {
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(view, androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.of(0, 0, 0, 320))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.ime(), true).build())
+        }
+        compose.waitForIdle()
+        for (control in listOf("Tu pregunta", "Enviar")) {
+            val bottom = compose.onNodeWithContentDescription(control).fetchSemanticsNode().boundsInRoot.bottom
+            assertTrue("$control ends at $bottom, under the keyboard", bottom <= 852f - 320f)
+        }
+        compose.onNodeWithContentDescription("Preguntar por voz").assertDoesNotExist()
+        compose.onNodeWithText("Si vas manejando, pregunta por voz.").assertDoesNotExist()
     }
 
     @Test fun `the three examples ask, the field sends and the microphone listens`() {
@@ -132,6 +172,8 @@ class AskScreenTest {
         compose.onNodeWithText("Retirar").performClick()
         assertEquals(1, withdrawn)
         compose.onNodeWithText("Qué sale del teléfono").performClick()
+        assertEquals("Pregúntale a Kompara manda tu pregunta, tal como la haces, y un resumen de tus números a Claude, de Anthropic, " +
+            "por el servidor de Kompara. Kompara no agrega capturas, direcciones ni datos de pasajeros.", ASK_SENDS)
         compose.onNodeWithText(ASK_SENDS).assertExists()
     }
 

@@ -127,5 +127,5 @@ internal fun SettingsLoading(error: String?, retry: () -> Unit) {
 
 private const val ASK_ROW = "Pregúntale a Kompara"
 /** S-025: the line "Qué sale del teléfono" adds once the driver accepted. */
-internal const val ASK_SENDS = "Pregúntale a Kompara manda tu pregunta y un resumen de tus números a Claude, de Anthropic, por el " +
-    "servidor de Kompara. Nunca capturas, direcciones ni datos de pasajeros."
+internal const val ASK_SENDS = "Pregúntale a Kompara manda tu pregunta, tal como la haces, y un resumen de tus números a Claude, de " +
+    "Anthropic, por el servidor de Kompara. Kompara no agrega capturas, direcciones ni datos de pasajeros."
