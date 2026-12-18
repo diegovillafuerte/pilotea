@@ -197,6 +197,8 @@ again.
 | POST | `/v1/referrals/redeem` | redeem a referral/partner code (bearer) — see below. Off unless `ENABLE_REFERRALS=true` |
 | POST | `/v1/admin/partners` | mint a partner code (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
 | GET | `/v1/admin/partners` | partner attribution export (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
+| GET | `/v1/config/app` | public: `{ paywallEnabled, askEnabled }`. `paywallEnabled` is the premium kill switch in `app_config` (`true` when the table is empty); `askEnabled` is `ENABLE_ASK === "true"`, from the environment, so the phone hides Ask Kompara when it is off |
+| PATCH | `/v1/config/app` | set `paywallEnabled` (ADMIN_TOKEN); answers the same shape as the GET. `askEnabled` is not settable here |
 | POST | `/v1/ask` | "Ask Kompara": words an answer from facts the phone computed (`X-Device-Id`) — see below. Off unless `ENABLE_ASK=true` |
 
 The Android 0.3.x app calls none of the routes marked "Off unless": each is
@@ -241,7 +243,8 @@ as a template in which every figure is a `{fact_id}` placeholder, and the
 phone substitutes the values, so an answer can only show figures the app
 itself shows. The model never calculates, never invents a figure and never
 judges a live trip offer. Authenticated with `X-Device-Id` (a registered
-device; no account needed).
+device; no account needed). `GET /v1/config/app` carries `askEnabled` so the
+phone shows Ask Kompara only when this route is mounted.
 
 Request (anything else is a 400 `{ "error": "invalid_request" }`):
 

@@ -79,7 +79,7 @@ export function createApp(
   if (features.billing) app.route("/v1", subscriptionsRoutes(db));
   app.route("/v1", adminRoutes(db));
   app.route("/v1", fiscalConfigRoutes(db));
-  app.route("/v1", appConfigRoutes(db));
+  app.route("/v1", appConfigRoutes(db, features.ask)); // tells the phone whether /v1/ask is mounted
   if (features.referrals) app.route("/v1", referralRoutes(db));
   if (features.ask) app.route("/v1", askRoutes(db)); // settings from env; refuses to build without ANTHROPIC_API_KEY
 

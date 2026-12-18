@@ -7,9 +7,10 @@ import { requireAdmin } from "./admin.js";
 import type { Database } from "../db/client.js";
 
 /**
- * App-config routes — the remote kill switch for premium gating (B-050).
+ * App-config routes — the remote kill switch for premium gating (B-050), and whether Ask Kompara
+ * is on (S-025).
  *
- *  - GET   /v1/config/app — PUBLIC. Returns `{ paywallEnabled }`. The same value
+ *  - GET   /v1/config/app — PUBLIC. Returns `{ paywallEnabled, askEnabled }`. The same values
  *    for every device; no auth needed (a bearer, if present, is ignored). The app
  *    caches the response and falls back to `paywallEnabled = true` (gating ON)
  *    when this is unreachable or empty, so a transport hiccup never accidentally
@@ -18,7 +19,11 @@ import type { Database } from "../db/client.js";
  *    flipping the paywall is an operator action, not an app release. Setting
  *    `paywallEnabled = false` puts the app in "launch promo mode" (everything
  *    unlocked); reverting to `true` re-enables gating. Same fail-closed admin gate
- *    as the other operator endpoints.
+ *    as the other operator endpoints. Answers the same shape as the GET.
+ *
+ * `askEnabled` is the `ask` feature flag (ENABLE_ASK, see ../features.ts), passed in by createApp:
+ * it says whether POST /v1/ask is mounted, so the phone can hide Ask Kompara when it is off. It
+ * comes from the environment, not from the table, and no PATCH field changes it.
  *
  * The table is a single-row singleton (`singleton` column unique + always TRUE), so
  * the upsert targets that row; the read takes the latest-updated row regardless,
@@ -29,13 +34,15 @@ import type { Database } from "../db/client.js";
 interface AppConfigResponse {
   /** True = premium gating active (normal). False = everything unlocked (launch promo). */
   paywallEnabled: boolean;
+  /** True = POST /v1/ask is mounted (ENABLE_ASK=true). False = the phone hides Ask Kompara. */
+  askEnabled: boolean;
 }
 
 const patchBody = z.object({
   paywallEnabled: z.boolean(),
 });
 
-export function appConfigRoutes(db: Database) {
+export function appConfigRoutes(db: Database, askEnabled: boolean) {
   const app = new Hono();
 
   // GET /v1/config/app — public, returns the current flags (default ON if unseeded).
@@ -50,6 +57,7 @@ export function appConfigRoutes(db: Database) {
     // accident; the app itself also defaults TRUE when this read fails entirely.
     return c.json<AppConfigResponse>({
       paywallEnabled: row ? row.paywallEnabled : true,
+      askEnabled,
     });
   });
 
@@ -67,7 +75,7 @@ export function appConfigRoutes(db: Database) {
       })
       .returning();
 
-    return c.json<AppConfigResponse>({ paywallEnabled: row!.paywallEnabled });
+    return c.json<AppConfigResponse>({ paywallEnabled: row!.paywallEnabled, askEnabled });
   });
 
   return app;
