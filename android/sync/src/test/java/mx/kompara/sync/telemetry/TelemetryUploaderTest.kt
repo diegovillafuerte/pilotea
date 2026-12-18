@@ -521,11 +521,12 @@ class TelemetryUploaderTest {
         assertTrue(counters.rows.isEmpty())
     }
 
-    // Codex review of TD-V4-23: the extra pass for counts that waited behind a batch checks the switch and the erase
-    // again before it sends.
+    // Codex review of TD-V4-23: the follow-up for counts that waited behind a batch checks the switch and the erase again
+    // before it prepares anything: no follow-up is prepared, and the count behind the batch stays on its total (or goes
+    // with the erase). With sending left on, the same run prepares and sends exactly one follow-up.
     @Test
-    fun `the pass for counts that waited behind a batch stops when sending is turned off or the data erased`() = runTest {
-        for (stop in listOf("off", "erase")) {
+    fun `the follow-up stops before it prepares when sending is turned off or the data erased`() = runTest {
+        for (stop in listOf("off", "erase", "none")) {
             var consent = true
             var answer = HttpStatusCode.ServiceUnavailable
             val queue = TelemetryQueueGeneration()
@@ -537,13 +538,99 @@ class TelemetryUploaderTest {
             uploader.flush() // the batch waits
             counters.record(attempts = 1, successes = 1, failures = 0) // and a count behind it
 
-            counters.afterAck = { if (stop == "off") consent = false else queue.erase { counters.rows.clear() } }
+            counters.afterAck = {
+                when (stop) { "off" -> consent = false; "erase" -> queue.erase { counters.rows.clear() } }
+            }
             answer = HttpStatusCode.OK
             uploader.flush()
 
-            assertEquals(stop, 2, bodies.size)
-            assertEquals(stop, if (stop == "off") listOf(listOf(1L, 1L, 0L)) else emptyList(), counters.rows.map(::counts))
+            assertEquals(stop, if (stop == "none") 1 else 0, counters.followUps)
+            assertEquals(stop, if (stop == "none") 3 else 2, bodies.size)
+            assertEquals(stop, if (stop == "off") listOf(uberCounter(attempts = 1, successes = 1, failures = 0)) else emptyList(),
+                counters.rows)
         }
+    }
+
+    private val didi = "com.didiglobal.driver"
+    private fun host(body: String) = Regex("\"hostPackage\":\"([^\"]+)\"").find(body)!!.groupValues[1]
+
+    // Codex narrow check: the follow-up of bucket A goes right after A's batch is acknowledged, so bucket B failing
+    // later in the run cannot hold back A's waiting counts (which could be on the server's last day).
+    @Test
+    fun `a bucket's follow-up goes right after its batch even if a later bucket fails`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()); put(uberCounter().copy(hostPackage = didi)) }
+        val bodies = mutableListOf<String>()
+        var uberAnswers = HttpStatusCode.ServiceUnavailable
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (host(bodies.last()) == didi || uberAnswers != HttpStatusCode.OK) respondError(HttpStatusCode.ServiceUnavailable) else ok()
+        }, bodies), { true }, json)
+        uploader.flush() // A's batch fails; B's batch is prepared and waits
+        counters.record(attempts = 2, successes = 1, failures = 1) // a count waiting behind A's batch
+
+        uberAnswers = HttpStatusCode.OK
+        assertTrue(uploader.flush().failed) // B fails again
+
+        val run = bodies.drop(1)
+        assertEquals(listOf("com.ubercab.driver", "com.ubercab.driver", didi), run.map(::host))
+        assertEquals("A's batch unchanged", bodies[0], run[0])
+        assertTrue(run[1], run[1].contains("\"attempts\":2,\"successes\":1,\"failures\":1,"))
+        assertNotEquals(batchId(run[0]), batchId(run[1]))
+        assertEquals("Only B's batch is left", listOf(didi), counters.rows.map { it.hostPackage })
+        assertTrue(counters.rows.single().variant.startsWith(TelemetryCounterEntity.BATCH))
+    }
+
+    // Codex narrow check: A's follow-up prepares A alone. A count read for bucket B while A's batch is on its way stays
+    // on B's total, so B's next upload carries it whole in one request, not a frozen batch plus a second request.
+    @Test
+    fun `a count for another bucket is not frozen by a follow-up and goes whole in one request`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        var answer = HttpStatusCode.ServiceUnavailable
+        var readForB = false
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (answer == HttpStatusCode.OK && !readForB) {
+                readForB = true
+                counters.record(attempts = 1, successes = 1, failures = 0, host = didi) // read while A's batch is on its way
+            }
+            if (answer == HttpStatusCode.OK) ok() else respondError(answer)
+        }, bodies), { true }, json)
+        uploader.flush() // A's batch waits
+        counters.record(attempts = 2, successes = 1, failures = 1) // a count behind it
+        answer = HttpStatusCode.OK
+        uploader.flush() // A's batch, then A's follow-up
+
+        assertEquals("B's count stays on its total", listOf(uberCounter(1, 1, 0).copy(hostPackage = didi)), counters.rows)
+        counters.record(attempts = 1, successes = 0, failures = 1, host = didi)
+        val next = bodies.size
+        uploader.flush()
+
+        assertEquals("One request for B", 1, bodies.size - next)
+        assertTrue(bodies.last(), host(bodies.last()) == didi && bodies.last().contains("\"attempts\":2,\"successes\":1,\"failures\":1,"))
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // Codex narrow check: flushes run one at a time, so the erase always knows the one request on its way.
+    @Test
+    fun `two flushes never have requests on their way at once`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val inFlight = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val first = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            most.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+            try { first.complete(Unit); release.await(); respondError(HttpStatusCode.ServiceUnavailable) }
+            finally { inFlight.decrementAndGet() }
+        }, mutableListOf()), { true }, json)
+
+        val one = launch { uploader.flush() }
+        first.await()
+        val two = launch { uploader.flush() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { kotlinx.coroutines.delay(300) }
+        release.complete(Unit)
+        one.join(); two.join()
+
+        assertEquals(1, most.get())
     }
 
     @Test
@@ -608,12 +695,19 @@ private class FakeCounterDao : TelemetryCounterDao {
     var afterAck: (suspend () -> Unit)? = null
     override suspend fun deleteAcked(rows: List<TelemetryCounterEntity>) {
         super.deleteAcked(rows)
-        afterAck?.invoke()
+        if (rows.any { it.variant.startsWith(TelemetryCounterEntity.BATCH) }) afterAck?.invoke()
+    }
+
+    /** How many follow-ups were prepared (one bucket each). */
+    var followUps = 0
+    override suspend fun prepareBatch(bucket: TelemetryCounterEntity): TelemetryCounterEntity? {
+        followUps++
+        return super.prepareBatch(bucket)
     }
 
     /** An offer read by the collector: its write path, on the uploader tests' Uber bucket. */
-    suspend fun record(attempts: Long, successes: Long, failures: Long) = increment("com.ubercab.driver", 500L, 7,
-        TelemetryCounterEntity.TOTAL, "2026-06-10", attempts, successes, failures)
+    suspend fun record(attempts: Long, successes: Long, failures: Long, host: String = "com.ubercab.driver") =
+        increment(host, 500L, 7, TelemetryCounterEntity.TOTAL, "2026-06-10", attempts, successes, failures)
 
     override suspend fun insertIgnore(row: TelemetryCounterEntity) {
         if (rows.none { it.sameKey(row.hostPackage, row.hostVersionCode, row.specVersion, row.variant, row.dayUtc) }) rows += row

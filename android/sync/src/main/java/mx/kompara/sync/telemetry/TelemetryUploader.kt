@@ -129,9 +129,15 @@ class TelemetryUploader @Inject constructor(
 
     /**
      * Flush both queues. Returns an [Outcome]; [Outcome.failed] is true if any
-     * upload hit a transport/5xx error so the caller can request a retry.
+     * upload hit a transport/5xx error so the caller can request a retry. Flushes run one at a time (Codex narrow
+     * check), so [TelemetryQueueGeneration] always knows the one request on its way; an erase never takes this lock.
      */
-    suspend fun flush(): Outcome {
+    suspend fun flush(): Outcome = flushing.withLock { drain() }
+
+    /** Codex narrow check of TD-V4-23: one flush at a time. */
+    private val flushing = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun drain(): Outcome {
         var counters = 0
         var fixtures = 0
         var failed = false
@@ -147,38 +153,35 @@ class TelemetryUploader @Inject constructor(
             val (batches, variants) = queued.filter { it.variant != TelemetryCounterEntity.TOTAL }
                 .partition { it.variant.startsWith(TelemetryCounterEntity.BATCH) }
             val waiting = queued.filter { it.variant == TelemetryCounterEntity.TOTAL }.map { it.bucket() }.toSet()
-            val acknowledged = mutableSetOf<TelemetryCounterEntity>()
-            /** Send [rows] in order; false once the run stops (a transient failure, an erase, sending turned off). */
-            suspend fun upload(rows: List<TelemetryCounterEntity>): Boolean {
-                for (row in rows) {
-                    currentCoroutineContext().ensureActive()
-                    if (!consent.isEnabled() || erased()) return false
-                    val sent = runCatching { queue.send(generation) { api.uploadTelemetryCounter(row.toBody()) } }
-                    sent.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-                    if (sent.isSuccess && sent.getOrNull() == null) return false // an erase stopped it
-                    if (sent.isSuccess) {
-                        if (!erased()) ack(row)
-                        counters++
-                        acknowledged += row.bucket()
-                    } else if (sent.isPermanentFailure()) {
-                        // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
-                        // single poison row can't wedge the whole queue forever.
-                        if (!erased()) ack(row)
-                    } else {
-                        failed = true
-                        return false // stop on the first transient failure; retry next run
-                    }
+            /** Send one batch: true once acknowledged, false when refused for good, null once the run stops. */
+            suspend fun send(row: TelemetryCounterEntity): Boolean? {
+                currentCoroutineContext().ensureActive()
+                if (!consent.isEnabled() || erased()) return null
+                val sent = runCatching { queue.send(generation) { api.uploadTelemetryCounter(row.toBody()) } }
+                sent.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                if (sent.isSuccess && sent.getOrNull() == null) return null // an erase stopped it
+                if (sent.isSuccess) {
+                    if (!erased()) ack(row)
+                    counters++
+                    return true
                 }
-                return true
+                if (sent.isPermanentFailure()) {
+                    // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
+                    // single poison row can't wedge the whole queue forever.
+                    if (!erased()) ack(row)
+                    return false
+                }
+                failed = true
+                return null // stop on the first transient failure; retry next run
             }
-            // Codex review of TD-V4-23: what waited behind a batch when the run began goes in this run once that batch
-            // is acknowledged, as it did before batches, under a new id: one more pass, for those buckets only.
-            if (upload(batches)) {
-                val behind = waiting intersect acknowledged
-                if (behind.isNotEmpty() && consent.isEnabled()) {
-                    val next = queue.read { current -> if (current == generation) counterDao.prepareBatches() else emptyList() }
-                    upload(next.filter { it.variant.startsWith(TelemetryCounterEntity.BATCH) && it.bucket() in behind })
-                }
+            for (row in batches) {
+                val acknowledged = send(row) ?: break
+                // Codex review of TD-V4-23: what waited behind this bucket's batch when the run began goes right after
+                // it, once, under a new id, as it did before batches; only this bucket is prepared, and the switch and
+                // the erase are checked again before the prepare and before the send.
+                if (!acknowledged || row.bucket() !in waiting || !consent.isEnabled() || erased()) continue
+                val next = queue.read { current -> if (current == generation) counterDao.prepareBatch(row.bucket()) else null }
+                if (next != null && send(next) == null) break
             }
             if (variants.isNotEmpty() && !erased()) counterDao.deleteAcked(variants)
         }

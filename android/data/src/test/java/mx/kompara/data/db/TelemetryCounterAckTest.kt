@@ -68,4 +68,23 @@ class TelemetryCounterAckTest {
             assertEquals(emptyList<TelemetryCounterEntity>(), db.telemetryCounterDao().all())
         } finally { db.close(); context.deleteDatabase(name) }
     }
+
+    // Codex narrow check of TD-V4-23: a follow-up prepares its own bucket only; another bucket's total stays a total.
+    @Test fun `a follow-up prepares one bucket and leaves the others on their totals`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KomparaDatabase::class.java).build()
+        try {
+            val dao = db.telemetryCounterDao()
+            suspend fun add(host: String) = dao.increment(host, 500L, 7, TelemetryCounterEntity.TOTAL, "2026-12-17", 3, 2, 1)
+            add("com.ubercab.driver"); add("com.didiglobal.driver")
+            val uber = dao.all().first { it.hostPackage == "com.ubercab.driver" }.bucket()
+
+            val batch = requireNotNull(dao.prepareBatch(uber))
+            assertTrue(batch.variant.startsWith(TelemetryCounterEntity.BATCH))
+            assertEquals(listOf(3L, 2L, 1L), listOf(batch.attempts, batch.successes, batch.failures))
+            assertEquals(setOf(batch, TelemetryCounterEntity("com.didiglobal.driver", 500L, 7, TelemetryCounterEntity.TOTAL,
+                "2026-12-17", 3, 2, 1)), dao.all().toSet())
+            add("com.ubercab.driver")
+            assertEquals("A batch is still waiting in the bucket", null, dao.prepareBatch(uber))
+        } finally { db.close() }
+    }
 }

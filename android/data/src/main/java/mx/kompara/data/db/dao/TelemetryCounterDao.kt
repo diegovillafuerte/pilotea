@@ -8,6 +8,18 @@ import androidx.room.Transaction
 import mx.kompara.data.db.entity.TelemetryCounterEntity
 import java.util.UUID
 
+/** Each total in [rows] whose bucket has no batch in [rows] moves to a new batch (TD-V4-23); the batches made. */
+private suspend fun TelemetryCounterDao.batch(rows: List<TelemetryCounterEntity>): List<TelemetryCounterEntity> {
+    val waiting = rows.filter { it.variant.startsWith(TelemetryCounterEntity.BATCH) }.map { it.bucket() }.toSet()
+    return rows.filter { it.variant == TelemetryCounterEntity.TOTAL && it.bucket() !in waiting }.map { row ->
+        row.copy(variant = TelemetryCounterEntity.BATCH + UUID.randomUUID()).also { batch ->
+            increment(batch.hostPackage, batch.hostVersionCode, batch.specVersion, batch.variant, batch.dayUtc,
+                batch.attempts, batch.successes, batch.failures)
+            deleteAcked(listOf(row))
+        }
+    }
+}
+
 /**
  * DAO for [TelemetryCounterEntity]. The hot path is [increment]: an
  * upsert-by-increment keyed on the composite PK so the collector can fold many
@@ -148,16 +160,18 @@ interface TelemetryCounterDao {
      */
     @Transaction
     suspend fun prepareBatches(): List<TelemetryCounterEntity> {
-        val rows = all()
-        val waiting = rows.filter { it.variant.startsWith(TelemetryCounterEntity.BATCH) }.map { it.bucket() }.toSet()
-        for (row in rows) {
-            if (row.variant != TelemetryCounterEntity.TOTAL || row.bucket() in waiting) continue
-            increment(row.hostPackage, row.hostVersionCode, row.specVersion, TelemetryCounterEntity.BATCH + UUID.randomUUID(),
-                row.dayUtc, row.attempts, row.successes, row.failures)
-            deleteAcked(listOf(row))
-        }
+        batch(all())
         return all()
     }
+
+    /**
+     * Codex review of TD-V4-23: [prepareBatches] for one [bucket] only, the follow-up of its acknowledged batch, so a
+     * count recorded meanwhile in another bucket stays on that bucket's total. The batch made, or null when [bucket] has
+     * no total or still has a batch waiting.
+     */
+    @Transaction
+    suspend fun prepareBatch(bucket: TelemetryCounterEntity): TelemetryCounterEntity? =
+        batch(all().filter { it.bucket() == bucket }).singleOrNull()
 
     /** On ack, each row loses exactly the counts it was sent with, and goes once nothing is left. */
     @Transaction
