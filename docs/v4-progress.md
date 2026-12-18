@@ -804,3 +804,77 @@ is read whole (`FixedExpenseViewModelTest`); the no-change test now goes through
 offer under the mínimo ($107 and $131 before and after every expense); "Datos ilimitados" is a check row. Baselines
 re-recorded: `costs_celular_day_393_1.0`, `costs_celular_night_360_2.0`; new: `costs_celular-ilimitados_day_393_1.0`.
 Gate: 2,515 unit tests, none failed or skipped.
+
+## S-025 (2026-12-18): Ask Kompara ("Pregúntale a Kompara")
+
+Branch `feat/s025-ask-kompara` (from `feat/s026-driver-expenses`, still 0.3.1). B-094 is the server (`backend/README.md`,
+section `POST /v1/ask`), B-095 the phone. Off on both sides: the server mounts the route only with `ENABLE_ASK=true`, and
+the phone shows no entry point until `GET /v1/config/app` says `askEnabled`. No device run yet; no kit frame exists, so the
+screen is built from the launch set's components.
+
+**The rule.** The app computes every number; the AI only words the answer. The phone sends the question and a list of
+facts (id, label, value exactly as a screen displays it). The server's model answers with a template in which every
+figure is a `{fact_id}` placeholder; the phone checks it and fills in the values, so an answer can only show figures
+Ganancias, Comparar, IMSS or Ajustes show. Nothing about a live offer is asked or answered here; that stays with the chip.
+
+**The rules as built.**
+- *Facts* (`ui/ask/AskFacts.kt`, one builder). Read at one "now" from the repositories the screens read
+  (`RepositoryAskFacts`: today and yesterday, this week and last week, Comparar's 28 days, IMSS's month, the settings), and
+  taken from the screens' own presentation: `DayPresentation` (Hoy, Ayer), `WeekPresentation` (Semana, its days, its best
+  day, the weekly bill's bar as drawn: label and figure), `TuPresentation` (each drawn app, weekday and hour block with its
+  printed rate, and what each sentence states: best, worst, the printed gap, ties, the one app), `ImssPresentation` (the
+  month, the amount, each app's amount, pace and shortfall as the sentence prints them), `Formatters` and `ThresholdEditor`
+  (cost per km, the weekly bill, the meta and the mínimo with "por km, neto"). To make that possible without a second
+  calculation, `TuQuestion` now carries its `readings` (its accessible description is built from them) and its `claim`
+  (its sentence is built from it), `ImssBlock` its `pace` and `short` (its sentence prints them), and `DayPresentation` its
+  `online` hours (its quiet line prints them). Comparisons and "best" are facts of their own. What a screen says it has no
+  data for ("Aún no hay viajes hoy", "Aún no podemos comparar tus días.", K2's line, "Tu costo por km no está confirmado")
+  goes in `missing`. No address, passenger, id or time of a single trip; the wire bounds (id pattern, 150 facts, labels 160,
+  values 60, 20 missing items) are enforced by dropping what would break them.
+- *No trips yet.* With no offer ever read (`TodayMoneySnapshot.hasHistory`), the phone answers itself: "Todavía no tengo
+  viajes tuyos. Cuando el semáforo lea tus primeras ofertas, te podré contestar." No request is made.
+- *The check* (`sync/ask/AskAnswerCheck.kt`). The server's `validateAskAnswer` rule for rule and in the same order (shape,
+  charset, unknown placeholder, placeholder boundary, number word, ungrounded), with NFC first; `out_of_scope` always shows
+  the fixed line, whatever text arrived. The phone is the authority: a reply that fails is not shown, and the driver reads
+  "No pude contestar eso. Prueba a preguntarlo de otra forma." Substitution replaces each placeholder with its fact's value.
+  `AskAnswerCheckTest` reads `backend/src/ask/validator-cases.json` (the server's 81 cases, word list, alphabet and
+  out-of-scope line) and runs every case through the phone's check, so the two cannot drift.
+- *Consent* (`Settings.askConsentAccepted`, key `ask_consent_v1`). Before the first question the screen says what is sent,
+  to whom, what never is, that the phone computes the figures, and that dictation is the phone's own voice service;
+  "Acepto" stores it, "Ahora no" goes back. It is read from storage at the moment of asking. Tus datos shows "Pregúntale a
+  Kompara" only once accepted; "Retirar" withdraws it and the next visit asks again; "Qué sale del teléfono" then lists it.
+  The rest of the app is the same either way.
+- *Voice.* In: the system's speech activity (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`, `es-MX`), so no microphone
+  permission; a phone without one shows no microphone. Out: `TextToSpeech` in `es-MX` (or Spanish), avoiding a network
+  voice when an installed one exists; the reply to a spoken question is read aloud (any reply, the error lines included),
+  a typed one is not; speech stops when the driver asks again or the screen stops. The manifest adds two `<queries>`
+  intents (`RECOGNIZE_SPEECH`, `TTS_SERVICE`) and no permission.
+- *Entry.* One icon beside the gear on the three tab roots while the cached config says `askEnabled` (false until read).
+  No fourth tab, no paywall.
+- *Client* (`ApiClient.ask`, `AskService`). `POST /v1/ask` with `X-Device-Id` and no bearer, waiting up to 30 s (the
+  server's 20 s budget; the client's `HttpTimeout` plugin is installed with no defaults, so other calls are unchanged). A
+  401 registers the device (`POST /v1/devices/register`) and sends once more. 429 `daily_limit` → "Llegaste al límite de
+  hoy. Mañana puedes preguntar otra vez."; 503, 404, 5xx or a second 401 → "Por ahora no puedo contestar. Intenta más
+  tarde."; no network or a timeout → "No hay conexión. Revisa tu internet y vuelve a preguntar."; 400 or an unreadable
+  body → the "No pude contestar" line.
+- *Nothing stored.* This visit's questions and replies live in `AskViewModel` only (no `SavedStateHandle`); the typed
+  question is not kept in saved state either. No log, print or telemetry touches a question, a fact or a reply. The only
+  write is the consent.
+
+**What the driver sees.** "Pregúntale a Kompara" under the shell's back arrow. Consent: "Antes de tu primera pregunta",
+"Qué se envía: tu pregunta y un resumen de tus números: tus totales, lo que te deja cada app, cada día y cada hora, y
+tus costos.", "A quién: a un servicio de inteligencia artificial, Claude, de Anthropic, a través del servidor de
+Kompara.", "Qué nunca se envía: capturas de pantalla, direcciones ni datos de pasajeros.", "Quién hace las cuentas: tu
+teléfono calcula todas las cifras; la inteligencia artificial solo redacta la respuesta.", "Si preguntas por voz: el
+dictado lo hace el servicio de voz de tu teléfono.", "Puedes retirar tu permiso cuando quieras en Ajustes, Tus datos. Sin
+él, el resto de Kompara funciona igual.", "Acepto", "Ahora no". Then: "Pregúntame sobre tus viajes, tus ganancias, tus
+horas y tus costos.", "Por ejemplo", the three examples ("¿Cómo me fue hoy?", "¿A qué hora es mejor salir mañana?",
+"¿Me deja más Uber o DiDi?"; the brief's "¿A qué hora me conviene salir mañana?" uses "conviene", wording the launch set retired
+and `V3SurfaceContractTest` keeps out of production copy, so the second example waits on the founder's word), each question with its reply ("Revisando tus números…" while waiting), the field "Escribe
+tu pregunta" with "Enviar", the microphone ("Preguntar por voz") and "Si vas manejando, pregunta por voz."
+
+**Proof.** `AskAnswerCheckTest`, `AskServiceTest`, `PaywallConfigRepositoryTest` (`:sync`); `PrivacyPreferencesTest`
+(`:data`); `AskFactsTest`, `AskViewModelTest`, `AskScreenTest`, `AskEntryTest` (`:ui`). New baselines: `ask_consent_*`,
+`ask_empty_*`, `ask_answers_*` (day 393 1× and night 360 2× each); no earlier baseline changed. Gate
+(`verifyReadOnlyCapture assembleDebug testDebugUnitTest lintDebug lintRelease`): 2,553 unit tests, none failed or skipped;
+the merged manifest's ten permissions are the same as before. Open debt: TD-V4-83 to TD-V4-91.
