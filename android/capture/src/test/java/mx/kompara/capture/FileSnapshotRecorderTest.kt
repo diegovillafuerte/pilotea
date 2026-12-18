@@ -79,15 +79,14 @@ class FileSnapshotRecorderTest {
         val perWrite = FileSnapshotRecorder.MAX_DELETIONS_PER_WRITE
         (1L..cap + 3L * perWrite).forEach { File(dir, name(it)).writeText("{}") }
         val recorder = FileSnapshotRecorder(context)
-        recorder.record(offer(1_000_000), "NOT_AN_OFFER")
-        assertEquals("One write deletes at most $perWrite", cap + 2 * perWrite + 1, names().size)
+        // Each write adds one file and deletes the oldest, at most perWrite of them: 3p + 1 over, then 2p + 2, p + 3, 4.
+        val left = listOf(cap + 2 * perWrite + 1, cap + perWrite + 2, cap + 3, cap)
+        left.forEachIndexed { i, expected ->
+            recorder.record(offer(1_000_000L + i), "NOT_AN_OFFER")
+            assertEquals("After write ${i + 1}", expected, names().size)
+        }
         assertFalse(name(perWrite.toLong()) in names())
-        assertTrue(name(perWrite + 1L) in names())
-        var writes = 1
-        while (names().size > cap) recorder.record(offer(1_000_000L + writes++), "NOT_AN_OFFER")
-        assertEquals("Drained in a few writes", 4, writes)
-        assertEquals(cap, names().size)
-        assertFalse(name(3L * perWrite + writes) in names())
-        assertTrue(name(3L * perWrite + writes + 1) in names())
+        assertFalse("The oldest 3p + 4 went", name(3L * perWrite + 4) in names())
+        assertTrue(name(3L * perWrite + 5) in names())
     }
 }
