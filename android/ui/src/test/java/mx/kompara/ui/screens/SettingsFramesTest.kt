@@ -37,7 +37,7 @@ class SettingsFramesTest {
         "granted" to "firstrun", "battery-first" to "firstrun", "attention" to "semaforo", "avisos" to "semaforo",
         "colores" to "ayuda", "declined" to "semaforo",
         // S-026: Tus costos with fixed expenses, and the three sheets (no kit frame yet).
-        "gastos" to "costs", "renta" to "costs", "seguro" to "costs", "celular" to "costs")
+        "gastos" to "costs", "renta" to "costs", "seguro" to "costs", "celular" to "costs", "celular-ilimitados" to "costs")
 
     private data class Case(val frame: String, val screen: String, val dark: Boolean, val scale: Float, val width: Int)
 

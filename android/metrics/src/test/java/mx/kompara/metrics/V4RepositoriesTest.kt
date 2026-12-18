@@ -207,8 +207,12 @@ class V4RepositoriesTest {
         taken("UBER", "2026-10-12T09:00", 1_000.0, 10.0)
         taken("DIDI", "2026-10-13T09:00", 600.0, 10.0)
         val window = PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 18), asOf, zone)
-        val offer = TripOffer("UBER", 148.0, 2.0, 4.0, 10.0, 20.0)
+        // Under the mínimo, so Pon Tu Precio has fares to suggest: $50 for 12 km nets 50 − 12 × 34.1/12 = $15.90, $1.33 a km.
+        val offer = TripOffer("DIDI", 50.0, 2.0, 4.0, 10.0, 20.0)
         val before = recorder.record("a", at("2026-10-19T14:32"), offer, "OCR", false)
+        assertEquals("RED", before.verdict)
+        // $6 a km needs 72 + 34.10 = $106.10 → $107; $8 a km, 96 + 34.10 = $130.10 → $131.
+        assertEquals(CounterOffers(107, 131), recorder.counterOffers(before))
         val weekBefore = periods.weekSnapshot(window)
         val dayBefore = periods.daySnapshot(PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 12), asOf, zone))
         CarCostRepository(db.carCostDao()).save(BigDecimal(1500), LocalDate.of(2026, 9, 28), 0)
@@ -218,7 +222,7 @@ class V4RepositoriesTest {
         val after = recorder.record("b", at("2026-10-19T14:33"), offer, "OCR", false)
         assertEquals(before.verdict, after.verdict)
         assertEquals(before.evaluation!!.copy(evaluatedAt = 0), after.evaluation!!.copy(evaluatedAt = 0))
-        assertEquals(before.counterOffers(), after.counterOffers())
+        assertEquals(CounterOffers(107, 131), recorder.counterOffers(after))
         val weekAfter = periods.weekSnapshot(window)
         val dayAfter = periods.daySnapshot(PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 12), asOf, zone))
         assertEquals(weekBefore.money.contributions, weekAfter.money.contributions)

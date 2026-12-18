@@ -127,8 +127,20 @@ class CostsScreenTest {
         compose.onNodeWithText("Guardar").performScrollTo().performClick(); assertEquals(listOf("save"), calls)
         compose.runOnIdle { state = settings.expense("celular") }
         compose.onNodeWithText("sigue contando", substring = true).assertDoesNotExist() // the phone is not part of the earlier amount
-        compose.onNodeWithText("Datos ilimitados").performScrollTo().assertExists()
         compose.onNodeWithText("Quitar").performScrollTo().performClick(); assertEquals(listOf("save", "remove"), calls)
+    }
+    /** "Datos ilimitados" is the fuel sheet's on/off row: it can be tapped, shows the check when on, and then hides the GB field. */
+    @Test fun `unlimited data is a check row that hides the GB field`() {
+        var state by mutableStateOf(settings.expense("celular"))
+        compose.setContent { KomparaTheme { SheetContent("Celular") { FixedExpenseContent(state, ExpenseActions(
+            unlimited = { state = state.copy(unlimitedData = !state.unlimitedData, dataGb = "") })) } } }
+        compose.onNodeWithContentDescription("Datos, en GB").assert(hasText("5"))
+        compose.onNode(hasText("Datos ilimitados") and hasClickAction()).performScrollTo().performClick()
+        assertTrue(state.unlimitedData)
+        compose.onNodeWithContentDescription("Datos, en GB").assertDoesNotExist()
+        compose.onNode(hasText("Datos ilimitados") and hasClickAction()).performScrollTo().performClick()
+        assertFalse(state.unlimitedData)
+        compose.onNodeWithContentDescription("Datos, en GB").assertExists()
     }
     @Test fun `the applied switch says the converted limits under the choice`() {
         compose.setContent { KomparaTheme { CostProfileContent(settings.costs("J3").copy(basis = mx.kompara.data.settings.RateBasis.GROSS,

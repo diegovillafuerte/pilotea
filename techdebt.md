@@ -1223,3 +1223,10 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** S-026 part 1 is built from J3's components (`AjustesRow`, `CostNumberField`, the `.seg` underline words, made to wrap) and recorded as states (`costs_gastos_*`, `costs_renta_*`, `costs_seguro_*`, `costs_celular_*`), not against a drawn frame. The phone's data is a GB field plus a "Datos ilimitados" word, which is the least obvious control. Nothing was tried on a phone.
 - **Why deferred:** no design was drawn for part 1; the founder's rule is "simple beats complete".
 - **When to fix:** before beta: founder review of the copy and the sheets on the S25 at 1× and 2× text; draw them in the kit if they stay.
+
+## TD-V4-79: Tus costos and an open expense sheet keep yesterday's date and bill across midnight
+
+- **Date / severity:** 2026-12-18 / Low (display only; what is saved is dated right).
+- **Context:** Codex review, Low. Tus costos computes its rows, the earlier row's visibility and "En total" with the date of the moment its tables last changed (`CostProfileViewModel`, the `combine(car.versions, expenses.versions)` collector), not on a clock tick. An expense sheet takes `today`, the earlier-amount notice and Quitar's availability when it opens (`FixedExpenseViewModel.open`), and its removal dialog says "desde hoy, {fecha}" from that `today` (`FixedExpenseSheet`). Left open across midnight, the screen shows the day before's bill and date until something is saved or it is opened again. A save or removal itself reads the clock at that moment, so its row is dated the real day. The car sheet behaves the same: `CarCostViewModel.open` fixes `today` (its dialog date) at opening, its removal reads the clock when saved, and its row in Tus costos has always come from the same collector. Ajustes' Tus costos row does not: it combines with `clock.moments()`.
+- **Why deferred:** a screen left open across midnight, and nothing wrong is written.
+- **When to fix:** with the next change to Tus costos: combine its collector with `clock.moments()` by day, as Ajustes does, and read the date for the sheets' notice and dialog when shown.

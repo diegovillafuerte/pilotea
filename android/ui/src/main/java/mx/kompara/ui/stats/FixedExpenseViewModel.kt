@@ -14,6 +14,10 @@ import java.math.BigDecimal
 import java.time.*
 import javax.inject.Inject
 
+/** The phone's data in GB: the whole trimmed input as one non-negative decimal ("5", "1.5", "2,5"), else null. */
+fun dataGbDecimal(text: String): BigDecimal? =
+    text.trim().takeIf { it.matches(Regex("[0-9]+([.,][0-9]+)?")) }?.replace(',', '.')?.toBigDecimal()
+
 /** One fixed-expense sheet (S-026). Closed while [category] is null. */
 data class ExpenseSheetState(
     val category: ExpenseCategory? = null,
@@ -89,10 +93,10 @@ class FixedExpenseViewModel @Inject constructor(
     fun coversApps(answer: AppCoverage) = answer.takeIf { it != state.value.coversApps }.let { next ->
         edit(APPS, next?.name.orEmpty()) { it.copy(coversApps = next) }
     }
+    /** Kept as typed; [dataGbDecimal] reads it whole at save. Filtering here turned "5 GB + 2 GB" into 52 and "-5" into 5. */
     fun dataGb(text: String) {
-        val kept = text.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
-        edit(GB, kept) { it.copy(dataGb = kept) }
-        if (kept.isNotEmpty()) edit(UNLIMITED, "false") { it.copy(unlimitedData = false) }
+        edit(GB, text) { it.copy(dataGb = text) }
+        if (text.isNotBlank()) edit(UNLIMITED, "false") { it.copy(unlimitedData = false) }
     }
     fun unlimited() {
         val next = !state.value.unlimitedData
@@ -122,8 +126,8 @@ class FixedExpenseViewModel @Inject constructor(
                     provider = s.provider.trim().ifEmpty { null },
                     plan = s.plan,
                     coversApps = s.coversApps.takeIf { category == ExpenseCategory.INSURANCE },
-                    // An unreadable data figure is dropped, never a reason to refuse the save.
-                    dataGb = costDecimal(s.dataGb).takeIf { category == ExpenseCategory.PHONE && !s.unlimitedData },
+                    // Anything but one clean figure is dropped, never a reason to refuse the save (rule 4).
+                    dataGb = dataGbDecimal(s.dataGb).takeIf { category == ExpenseCategory.PHONE && !s.unlimitedData },
                     unlimitedData = s.unlimitedData && category == ExpenseCategory.PHONE))
                 mutable.value = state.value.copy(saving = false); dismiss()
             } catch (e: Exception) { if (e is CancellationException) throw e

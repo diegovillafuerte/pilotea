@@ -48,12 +48,14 @@ data class ExpenseVersion(
         require(provider == null || provider.isNotBlank() && provider.length <= PROVIDER_MAX)
     }
 
-    /** amount × payments per year ÷ 52, exact ([MONEY_CONTEXT]); rounded only when shown. Null for a removal. */
-    val weekly: BigDecimal? get() = amount?.multiply(BigDecimal(frequency!!.perYear))?.divide(WEEKS_PER_YEAR, MONEY_CONTEXT)
+    /**
+     * amount × payments per year, exact (no rounding). Never divided on its own: [WeeklyBill] adds the entries' yearly
+     * amounts and divides once by 52, so $9,950 a year + $200 a month is $237.50 a week, not 237.4999…
+     */
+    val yearly: BigDecimal? get() = amount?.multiply(BigDecimal(frequency!!.perYear))
 
     companion object {
         const val PROVIDER_MAX = 40
-        private val WEEKS_PER_YEAR = BigDecimal(52)
     }
 }
 
@@ -62,18 +64,23 @@ enum class BillHolds { CAR, PHONE, CAR_AND_PHONE }
 
 /**
  * The weekly bill on one date ([CostSchedule.billAt]): the earlier weekly amount in force ("Renta, crédito o seguro",
- * zero included) plus each expense's weekly equivalent. Exact; nothing here changes a rate or a verdict.
+ * zero included), unchanged, plus the expenses' yearly amounts ([ExpenseVersion.yearly]) added exactly and divided
+ * once by 52 in [MONEY_CONTEXT]. Rounded only when shown; nothing here changes a rate or a verdict.
  */
-data class WeeklyBill(val earlier: BigDecimal?, val expenses: Map<ExpenseCategory, BigDecimal>) {
-    val total: BigDecimal get() = expenses.values.fold(earlier ?: BigDecimal.ZERO, BigDecimal::add)
+data class WeeklyBill(val earlier: BigDecimal?, val yearly: Map<ExpenseCategory, BigDecimal>) {
+    val total: BigDecimal get() = if (yearly.isEmpty()) earlier ?: BigDecimal.ZERO
+        else yearly.values.fold(BigDecimal.ZERO, BigDecimal::add).divide(WEEKS_PER_YEAR, MONEY_CONTEXT)
+            .let { weekly -> earlier?.add(weekly) ?: weekly }
 
     /** Something is set on that date: the earlier amount (an explicit zero counts) or an expense. */
-    val configured: Boolean get() = earlier != null || expenses.isNotEmpty()
+    val configured: Boolean get() = earlier != null || yearly.isNotEmpty()
 
     /** By what is set: the earlier amount, rent and insurance are the car's; null when nothing is. */
     val holds: BillHolds? get() {
-        val car = earlier != null || expenses.keys.any { it.car }
-        val phone = expenses.keys.any { !it.car }
+        val car = earlier != null || yearly.keys.any { it.car }
+        val phone = yearly.keys.any { !it.car }
         return when { car && phone -> BillHolds.CAR_AND_PHONE; car -> BillHolds.CAR; phone -> BillHolds.PHONE; else -> null }
     }
+
+    private companion object { val WEEKS_PER_YEAR = BigDecimal(52) }
 }

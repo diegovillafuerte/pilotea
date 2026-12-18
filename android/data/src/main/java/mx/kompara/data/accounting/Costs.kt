@@ -101,5 +101,5 @@ class CostSchedule(val running: List<RunningCostVersion>, val car: List<CarCostV
      * ledger, Ajustes, Tus costos, fixtures) goes through this.
      */
     fun billAt(date: LocalDate): WeeklyBill = WeeklyBill(carAt(date)?.weeklyMxn,
-        ExpenseCategory.entries.mapNotNull { category -> expenseAt(category, date)?.weekly?.let { category to it } }.toMap())
+        ExpenseCategory.entries.mapNotNull { category -> expenseAt(category, date)?.yearly?.let { category to it } }.toMap())
 }

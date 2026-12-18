@@ -100,10 +100,15 @@ class SettingsFixture(context: Context) {
             showEarlier = fixed.showEarlier, weekly = fixed.total)
     }
 
-    /** S-026 sheets: "seguro" over the earlier amount (its notice), "celular" with a plan, "renta" empty. */
+    /**
+     * S-026 sheets: "seguro" over the earlier amount (its notice), "celular" with a plan and 5 GB, "celular-ilimitados" the
+     * same plan with unlimited data, "renta" empty.
+     */
     fun expense(frame: String): ExpenseSheetState {
-        val category = when (frame) { "seguro" -> ExpenseCategory.INSURANCE; "celular" -> ExpenseCategory.PHONE; else -> ExpenseCategory.RENT }
+        val category = when (frame) { "seguro" -> ExpenseCategory.INSURANCE; "celular", "celular-ilimitados" -> ExpenseCategory.PHONE
+            else -> ExpenseCategory.RENT }
         val entry = schedule(withExpenses = true).expenseAt(category, date)
+            ?.let { if (frame == "celular-ilimitados") it.copy(dataGb = null, unlimitedData = true) else it }
         return ExpenseSheetState(category, entry?.amount?.toPlainString().orEmpty(), entry?.frequency, entry?.provider.orEmpty(),
             entry?.plan, entry?.coversApps, entry?.dataGb?.toPlainString().orEmpty(), entry?.unlimitedData ?: false,
             earlier = car.weeklyMxn.takeIf { category.car }, today = date, canRemove = entry != null)
@@ -123,7 +128,7 @@ fun SettingsFixtureHost(frame: String) {
             }
             "J2", "J7", "hour" -> ThresholdsContent(f.limits(frame), { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {})
             "J3", "electric", "direct", "gastos" -> CostProfileContent(f.costs(frame), {}, {})
-            "renta", "seguro", "celular" -> SheetContent(expenseTitle(f.expense(frame).category!!)) { FixedExpenseContent(f.expense(frame)) }
+            "renta", "seguro", "celular", "celular-ilimitados" -> SheetContent(expenseTitle(f.expense(frame).category!!)) { FixedExpenseContent(f.expense(frame)) }
             "J4", "off", "prepared", "stopped", "attention" -> SemaforoContent(semaforoState(f.readiness(if (frame == "J4") "working" else frame), f.zone), {}, {}, {})
             // S1: after "No acepto", Android's permission still granted.
             "declined" -> SemaforoContent(semaforoState(f.readiness("off").copy(permission = true, bound = true, incident = null,

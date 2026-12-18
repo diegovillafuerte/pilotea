@@ -124,15 +124,25 @@ class AjustesViewModelTest {
         assertEquals("$11.00 · $9.00 por km, bruto", ThresholdEditor.summary(LimitDraft.from(gross, PreferredMetric.IPK, RateBasis.GROSS)))
         assertEquals("$280 · $230 por hora, bruto", ThresholdEditor.summary(LimitDraft.from(gross, PreferredMetric.IPH, RateBasis.GROSS)))
         assertEquals("$315.25 · $150 por hora, neto", ThresholdEditor.summary(LimitDraft.from(km.copy(minPerHourMxn = 315.25), PreferredMetric.IPH)))
+        // Bills built through billAt from real entries; every expected string is written out.
+        val day = LocalDate.parse("2026-12-14")
+        fun schedule(earlier: String?, vararg entries: Triple<ExpenseCategory, String, PaymentFrequency>) = CostSchedule(emptyList(),
+            listOfNotNull(earlier?.let { CarCostVersion(1, day, BigDecimal(it), 0) }),
+            entries.mapIndexed { i, (category, amount, every) -> ExpenseVersion(i + 1L, category, day, BigDecimal(amount), every, 0) })
         assertEquals("$2.84 por km", costsSummary(BigDecimal("2.8417"), null))
-        assertEquals("Sin confirmar · coche $1,500 a la semana", costsSummary(null, WeeklyBill(BigDecimal("1500"), emptyMap())))
-        assertEquals("$2.84 por km", costsSummary(BigDecimal("2.8417"), WeeklyBill(null, emptyMap())))
-        assertEquals("$2.84 por km · coche $0 a la semana", costsSummary(BigDecimal("2.8417"), WeeklyBill(BigDecimal.ZERO, emptyMap())))
-        assertEquals("$2.84 por km · coche $400 a la semana", costsSummary(BigDecimal("2.8417"),
-            WeeklyBill(null, mapOf(ExpenseCategory.INSURANCE to BigDecimal(150), ExpenseCategory.RENT to BigDecimal(250)))))
-        assertEquals("$2.84 por km · celular $69 a la semana", costsSummary(BigDecimal("2.8417"), WeeklyBill(null, mapOf(ExpenseCategory.PHONE to BigDecimal(69)))))
-        assertEquals("$2.84 por km · coche y celular $1,570 a la semana", costsSummary(BigDecimal("2.8417"),
-            WeeklyBill(BigDecimal(1500), mapOf(ExpenseCategory.PHONE to BigDecimal("69.5")))))
+        assertEquals("Sin confirmar · coche $1,500 a la semana", costsSummary(null, schedule("1500").billAt(day)))
+        assertEquals("$2.84 por km", costsSummary(BigDecimal("2.8417"), schedule(null).billAt(day)))
+        assertEquals("$2.84 por km · coche $0 a la semana", costsSummary(BigDecimal("2.8417"), schedule("0").billAt(day)))
+        assertEquals("$2.84 por km · coche $400 a la semana", costsSummary(BigDecimal("2.8417"), schedule(null,
+            Triple(ExpenseCategory.INSURANCE, "7800", PaymentFrequency.YEAR), Triple(ExpenseCategory.RENT, "250", PaymentFrequency.WEEK)).billAt(day)))
+        assertEquals("$2.84 por km · celular $69 a la semana", costsSummary(BigDecimal("2.8417"),
+            schedule(null, Triple(ExpenseCategory.PHONE, "299", PaymentFrequency.MONTH)).billAt(day)))
+        // Codex: $9,950 a year + $200 a month is $237.50 a week, shown $238 (divided entry by entry it was 237.4999…, $237).
+        val halfPeso = schedule(null, Triple(ExpenseCategory.INSURANCE, "9950", PaymentFrequency.YEAR), Triple(ExpenseCategory.PHONE, "200", PaymentFrequency.MONTH))
+        assertEquals("Sin confirmar · coche y celular $238 a la semana", costsSummary(null, halfPeso.billAt(day)))
+        assertEquals("En total: $238 a la semana", fixedCostRows(halfPeso, day, earlierPresent = false).total)
+        assertEquals("$2.84 por km · coche y celular $1,737 a la semana", costsSummary(BigDecimal("2.8417"), schedule("1500",
+            Triple(ExpenseCategory.INSURANCE, "9950", PaymentFrequency.YEAR), Triple(ExpenseCategory.PHONE, "199.50", PaymentFrequency.MONTH)).billAt(day)))
         assertEquals("+52 55 1234 5678 · CDMX y Edomex", accountSummary("+525512345678", mx.kompara.data.model.City.CDMX))
         assertEquals("Entrar con WhatsApp", accountSummary(null, null))
     }

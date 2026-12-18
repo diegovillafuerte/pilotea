@@ -88,6 +88,22 @@ class CarWeekTest {
         assertEquals(0, BigDecimal(1569).compareTo(CarWeek.of(later, wednesday, days).bill))
     }
 
+    /**
+     * Codex review: $12,000 a year + $300 a month is exactly $300 a week. Divided entry by entry it came to 300.00…03, so a
+     * week that earned exactly $300 read "$300 de $300 · Te faltan $0" instead of covered.
+     */
+    @Test fun `a week that earns exactly the bill is covered`() {
+        val start = LocalDate.of(2026, 10, 19)
+        val window = PeriodWindow(start, start.plusDays(6), start.plusDays(2).atTime(14, 40).atZone(zone).toInstant(), zone)
+        val costs = CostSchedule(emptyList(), expenses = listOf(
+            ExpenseVersion(1, ExpenseCategory.INSURANCE, start, BigDecimal(12000), PaymentFrequency.YEAR, 0),
+            ExpenseVersion(2, ExpenseCategory.PHONE, start, BigDecimal(300), PaymentFrequency.MONTH, 0)))
+        val week = CarWeek.of(costs, window, listOf(BigDecimal(100), BigDecimal(200), BigDecimal(0), null, null, null, null))
+        assertEquals(0, BigDecimal(300).compareTo(week.bill))
+        assertEquals(DayOfWeek.TUESDAY, week.coveredOn)
+        assertNull(week.missing); assertEquals(0, BigDecimal.ZERO.compareTo(week.yours))
+    }
+
     @Test fun `no car, a removed car or a zero amount is no bill`() {
         val days = listOf<BigDecimal?>(BigDecimal(900), null, null, null, null, null, null)
         val window = PeriodWindow(LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 25), Instant.parse("2026-10-20T20:00:00Z"), zone)

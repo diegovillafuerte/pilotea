@@ -48,33 +48,31 @@ class FixedExpenseViewModelTest {
 
     private suspend fun FixedExpenseViewModel.opened() = withTimeout(10000) { state.first { it.open } }
     private suspend fun FixedExpenseViewModel.closed() = withTimeout(10000) { state.first { !it.open } }
-    private fun weekly(amount: String, perYear: Int) = BigDecimal(amount).multiply(BigDecimal(perYear)).divide(BigDecimal(52), MONEY_CONTEXT)
 
     @Test fun `each expense adds with an amount and a frequency alone, edits and removes, and the bill is their sum`() = runBlocking {
         Harness().use { h ->
             val vm = h.vm()
-            var expected = BigDecimal.ZERO
-            for ((category, amount) in listOf(ExpenseCategory.RENT to "3,000", ExpenseCategory.INSURANCE to "9600", ExpenseCategory.PHONE to "299")) {
+            // $1,300, $2,600 and $299 a month are $300, $600 and $69 a week: $300, $900, $969.
+            for ((category, amount, total) in listOf(Triple(ExpenseCategory.RENT, "1,300", "300"),
+                    Triple(ExpenseCategory.INSURANCE, "2600", "900"), Triple(ExpenseCategory.PHONE, "299", "969"))) {
                 vm.open(category); assertFalse(vm.opened().canRemove)
                 vm.amount(amount); vm.frequency(PaymentFrequency.MONTH)
                 vm.save(); vm.closed()
                 val saved = h.expenses.get().last()
                 assertEquals(category, saved.category); assertEquals(h.today, saved.effectiveFrom)
                 assertNull(saved.provider); assertNull(saved.plan); assertNull(saved.coversApps); assertNull(saved.dataGb)
-                expected = expected.add(weekly(amount.replace(",", ""), 12))
-                assertEquals(0, expected.compareTo(h.bill().total))
+                assertEquals(0, BigDecimal(total).compareTo(h.bill().total))
             }
-            // Edit: the sheet opens with what is saved; the new row wins from today.
+            // Edit: the sheet opens with what is saved; the new row wins from today. $325 a quincena is $150 a week: $1,050.
             vm.open(ExpenseCategory.PHONE)
             val phone = vm.opened(); assertEquals("299", phone.amount); assertEquals(PaymentFrequency.MONTH, phone.frequency); assertTrue(phone.canRemove)
-            vm.amount("150"); vm.frequency(PaymentFrequency.FORTNIGHT); vm.save(); vm.closed()
-            expected = expected.subtract(BigDecimal(69)).add(weekly("150", 24))
-            assertEquals(0, expected.compareTo(h.bill().total))
-            // Remove tomorrow: today keeps its bill, a dated row stops it from tomorrow.
+            vm.amount("325"); vm.frequency(PaymentFrequency.FORTNIGHT); vm.save(); vm.closed()
+            assertEquals(0, BigDecimal("1050").compareTo(h.bill().total))
+            // Remove tomorrow: today keeps its bill, a dated row stops it from tomorrow ($1,050 − $300).
             h.now = h.now.plus(Duration.ofDays(1))
             vm.open(ExpenseCategory.RENT); vm.opened(); vm.confirmRemove(true); vm.save(remove = true); vm.closed()
-            assertEquals(0, expected.compareTo(h.bill(h.today.minusDays(1)).total))
-            assertEquals(0, expected.subtract(weekly("3000", 12)).compareTo(h.bill().total))
+            assertEquals(0, BigDecimal("1050").compareTo(h.bill(h.today.minusDays(1)).total))
+            assertEquals(0, BigDecimal("750").compareTo(h.bill().total))
             assertNull(h.expenses.get().last().amount)
             assertEquals(4 + 1, h.expenses.get().size) // three adds, one edit, one removal: nothing rewritten
             vm.open(ExpenseCategory.RENT); assertFalse(vm.opened().canRemove); assertEquals("", vm.state.value.amount)
@@ -113,6 +111,24 @@ class FixedExpenseViewModelTest {
             vm.open(ExpenseCategory.PHONE); vm.opened(); vm.dataGb("2,5"); assertFalse(vm.state.value.unlimitedData); vm.save(); vm.closed()
             assertEquals(BigDecimal("2.5"), h.expenses.get().last().dataGb)
         }
+    }
+
+    /** Codex review: "5 GB + 2 GB" was filtered to 52 and saved as 52 GB; "-5" became 5. The whole input is one figure or none. */
+    @Test fun `the phone's data is kept only when the whole input is one clean figure, and never blocks the save`() = runBlocking {
+        Harness().use { h ->
+            val vm = h.vm()
+            for ((typed, expected) in listOf("5 GB + 2 GB" to null, "-5" to null, " 5 " to BigDecimal("5"), "1.5" to BigDecimal("1.5"),
+                    "2,5" to BigDecimal("2.5"), "0" to BigDecimal("0"), "5 GB" to null, "1.2.3" to null, "" to null)) {
+                vm.open(ExpenseCategory.PHONE); vm.opened()
+                vm.amount("299"); vm.frequency(PaymentFrequency.MONTH); vm.dataGb(typed)
+                assertEquals(typed, vm.state.value.dataGb) // shown as typed
+                vm.save(); vm.closed()
+                val saved = h.expenses.get().last()
+                assertEquals("\"$typed\"", expected, saved.dataGb); assertEquals(BigDecimal("299"), saved.amount)
+            }
+            assertEquals(9, h.expenses.get().size)
+        }
+        assertNull(dataGbDecimal("5 GB + 2 GB")); assertNull(dataGbDecimal("-5")); assertEquals(BigDecimal("52"), dataGbDecimal("52"))
     }
 
     @Test fun `a draft survives process death and a fresh sheet starts from what is saved`() = runBlocking {

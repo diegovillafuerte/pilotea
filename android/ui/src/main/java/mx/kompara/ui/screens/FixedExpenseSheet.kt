@@ -71,7 +71,8 @@ fun FixedExpenseContent(state: ExpenseSheetState, actions: ExpenseActions = Expe
     if (category == ExpenseCategory.PHONE) {
         Spacer(Modifier.height(8.dp))
         if (!state.unlimitedData) CostNumberField("Datos, en GB", state.dataGb, actions.dataGb)
-        ChoiceWords(null, listOf("Datos ilimitados"), if (state.unlimitedData) 0 else null, enabled = !state.saving) { actions.unlimited() }
+        // The fuel sheet's on/off row (Gasolina / Eléctrico): checked when unlimited, which clears and hides the GB field.
+        SettingsValueRow("Datos ilimitados", glyph = if (state.unlimitedData) StatusGlyph.DONE else null, onClick = actions.unlimited)
     }
     Spacer(Modifier.height(16.dp))
     // The bill is drawn on the week; no figure subtracts it and no verdict uses it (v4 plan 4.1, 4.5).
@@ -95,10 +96,10 @@ private fun planWords(plan: ExpensePlan): String = when (plan) {
  * 360 dp phone instead of running off it. The label sits above them.
  */
 @Composable
-private fun ChoiceWords(label: String?, options: List<String>, selected: Int?, enabled: Boolean, onSelect: (Int) -> Unit) {
+private fun ChoiceWords(label: String, options: List<String>, selected: Int?, enabled: Boolean, onSelect: (Int) -> Unit) {
     val c = KomparaTheme.colors
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        label?.let { Text(it, style = KomparaType.body, color = c.inkSecondary) }
+        Text(label, style = KomparaType.body, color = c.inkSecondary)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             options.forEachIndexed { i, option ->
                 val chosen = i == selected

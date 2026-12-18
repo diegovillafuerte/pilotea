@@ -750,9 +750,11 @@ figure is dropped.
 
 **The rules as built.**
 - *One bill.* `CostSchedule.billAt(date)` (`data/accounting/Costs.kt`) is the only answer to "what is the weekly bill
-  on this date": the earlier weekly amount in force ("Renta, crédito o seguro", `car_cost_versions`, unchanged) plus,
-  for each category, the weekly equivalent of the entry in force, amount × payments per year ÷ 52 (52, 24, 12, 1),
-  exact in `MONEY_CONTEXT` (`ExpenseVersion.weekly`), rounded only when shown. Semana (`CarWeek.of`, the bill on the
+  on this date": the entries in force are added a year at a time (amount × 52, 24, 12 or 1 payments,
+  `ExpenseVersion.yearly`, exact), divided once by 52 in `MONEY_CONTEXT`, and the earlier weekly amount in force
+  ("Renta, crédito o seguro", `car_cost_versions`, unchanged) is added as it is; rounded only when shown. Dividing entry by
+  entry left a residue (Codex review): $9,950 a year + $200 a month is $237.50 a week and showed $237; $12,000 a year +
+  $300 a month is $300 and a week that earned $300 read "Te faltan $0". Semana (`CarWeek.of`, the bill on the
   week's last elapsed day), the older per-day ledger (`PeriodAccounting`, the bill ÷ 7 for the share card, the IMSS
   PDF and the old month ledger), Ajustes' Tus costos row, Tus costos' total and the debug fixtures all read it.
 - *Dated and append-only.* `fixed_expense_versions` has inserts only. A save is dated today (no date to pick); Quitar
@@ -765,7 +767,8 @@ figure is dropped.
 - *Rates and verdicts.* Nothing about the expenses reaches a rate, a verdict, the chip or a peso figure of the launch
   screens: the offer is judged with the running cost per km alone, and the bill is drawn on Semana's bar. Proven on a real
   database: the same offer gets the same verdict, rate and counter-offers with every expense saved, and the days and the
-  week keep their figures (`V4RepositoriesTest`).
+  week keep their figures (`V4RepositoriesTest`). Semana's "Tuyo" (what the week earned minus the bill, once covered) is
+  plan 4.5's design and stays; it is the bar's own split, not a figure that subtracts the bill in plan 4.1's sense.
 - *On the phone only.* Nothing reads the table for an upload, a sync or telemetry. "Borrar datos del teléfono" keeps the
   entries exactly as it keeps the car amount (`LocalDataDao.eraseHistory` erases history, not costs; its dialog says
   "Tu cuenta, tus costos y tus límites se conservan"). Backup and device transfer exclude the whole database. Saving does
@@ -778,8 +781,9 @@ figure is dropped.
   total: $1,754 a la semana", and "Lo ves en tu semana. No cambia el semáforo."
 - Each sheet: "Cuánto pagas", "Cada" semana · quincena · mes · año, "Opcional", the provider ("A quién le pagas",
   "Aseguradora", "Compañía"), the plan ("Tipo" Renta · Crédito; "Cobertura" Amplia · Limitada · Responsabilidad civil and
-  "¿Cubre viajes por app?" Sí · No · No sé; "Tipo" Prepago · Plan mensual, "Datos, en GB", "Datos ilimitados"; a chosen
-  word tapped again is cleared), "Lo ves en tu semana. No cambia el semáforo.", Guardar, and Quitar once saved ("¿Quitar
+  "¿Cubre viajes por app?" Sí · No · No sé; "Tipo" Prepago · Plan mensual, "Datos, en GB" and the fuel sheet's check
+  row "Datos ilimitados", which clears and hides the GB field; a chosen word tapped again is cleared; a GB entry that is not
+  one clean figure, such as "5 GB + 2 GB" or "-5", is dropped at save and the expense still saves), "Lo ves en tu semana. No cambia el semáforo.", Guardar, and Quitar once saved ("¿Quitar
   el seguro?" · "Deja de aparecer en tu semana desde hoy, lunes 14 dic. Lo anterior se conserva."). While an earlier
   amount is in force, rent and insurance say: "Tu monto de Renta, crédito o seguro ($1,500 a la semana) sigue contando.
   Si ya incluye este gasto, quítalo ahí para no contarlo dos veces." The draft survives process death.
@@ -792,4 +796,11 @@ figure is dropped.
 `KomparaDatabaseMigrationTest` has 10 → 11 and 1 → 11 (not run: no device). Baselines re-recorded: `costs_J3_*` (4),
 `costs_electric_day_393_1.0`, `costs_direct_day_393_1.0`; new: `costs_gastos_*` (2), `costs_renta_day_393_1.0`,
 `costs_seguro_*` (2), `costs_celular_*` (2, the sheets at 2× on 360 dp). Gate (`verifyReadOnlyCapture assembleDebug
-testDebugUnitTest lintDebug lintRelease`): 2,511 unit tests, none failed or skipped. Open debt: TD-V4-76 to TD-V4-78.
+testDebugUnitTest lintDebug lintRelease`): 2,511 unit tests, none failed or skipped. Open debt: TD-V4-76 to TD-V4-79.
+
+**Codex review fixes (2026-12-18).** The bill adds yearly amounts and divides once (above; `FixedExpensesTest`,
+`CarWeekTest`, `AjustesViewModelTest` assert $237.50 shown $238, exactly $300 and the $300 week covered); the phone's data
+is read whole (`FixedExpenseViewModelTest`); the no-change test now goes through `OfferRecorder.counterOffers` on a DiDi
+offer under the mínimo ($107 and $131 before and after every expense); "Datos ilimitados" is a check row. Baselines
+re-recorded: `costs_celular_day_393_1.0`, `costs_celular_night_360_2.0`; new: `costs_celular-ilimitados_day_393_1.0`.
+Gate: 2,515 unit tests, none failed or skipped.
