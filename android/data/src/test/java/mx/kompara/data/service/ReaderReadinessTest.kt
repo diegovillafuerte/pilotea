@@ -40,7 +40,7 @@ class ReaderReadinessTest {
         assertEquals("a stale token is ignored", first, repo.state.value.lastUnreadAt)
         repo.unreadOffer(ReaderReadinessReducer.INDRIVE, clock.millis(), repo.captureToken())
         assertEquals("a host it may not read is ignored", first, repo.state.value.lastUnreadAt)
-        repo.forgetHistory()
+        kotlinx.coroutines.runBlocking { repo.forgetHistory {} }
         assertNull(repo.state.value.lastUnreadAt)
     }
 

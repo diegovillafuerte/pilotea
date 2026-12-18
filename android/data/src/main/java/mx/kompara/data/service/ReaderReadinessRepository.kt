@@ -24,16 +24,18 @@ interface ReaderMemoryStore {
 class ReaderReadinessRepository(
     private val store: ReaderMemoryStore,
     private val clock: Clock,
+    /** Shared with every writer of what the reader saw ([forgetHistory]). */
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
-    @Inject constructor(@ApplicationContext context: Context) : this(
+    @Inject constructor(@ApplicationContext context: Context, history: HistoryErasures = HistoryErasures()) : this(
         PreferencesReaderMemoryStore(context.getSharedPreferences("reader_readiness", Context.MODE_PRIVATE)),
         Clock.systemDefaultZone(),
+        history,
     )
 
     private var memory = store.load()
     private var signals = ReaderSignals()
     private var generation = 0L
-    private var erasures = 0L
     private val mutable = MutableStateFlow(project())
     val state: StateFlow<ReaderReadiness> = mutable.asStateFlow()
 
@@ -48,8 +50,11 @@ class ReaderReadinessRepository(
         if (wasPaused != mutable.value.paused) generation++
     }
     @Synchronized fun captureToken(): Long = generation
-    /** Each [forgetHistory] of this process: no offer read before one is continued after it (OfferFramePipeline). */
-    @Synchronized fun erasures(): Long = erasures
+    /**
+     * Each [forgetHistory] of this process: no offer read before one is continued after it (OfferFramePipeline), and no
+     * reading observed under an older count is written after it ([HistoryErasures]).
+     */
+    fun erasures(): Long = history.count()
     @Synchronized fun canRead(app: String? = null, token: Long = generation): Boolean {
         refresh()
         return token == generation && state.value.canRead && (app == null || app in signals.supportedApps)
@@ -150,11 +155,17 @@ class ReaderReadinessRepository(
     }
     /**
      * Explicit local erase invalidates queued reads and removes their persisted proof. It leaves the
-     * reader running: the launch set has no resume control (docs/v4-simple-launch-plan.md §3).
+     * reader running: the launch set has no resume control (docs/v4-simple-launch-plan.md §3). [erase] empties the
+     * history under the same erase (Codex final review, finding 1): a reading observed before it, still on its way to a
+     * writer, is never written after it ([HistoryErasures]). The queued reads end first, so a frame captured before the
+     * erase is never read under its new count.
      */
-    @Synchronized fun forgetHistory() {
+    suspend fun <T> forgetHistory(erase: suspend () -> T): T {
+        forget()
+        return history.erase(erase)
+    }
+    @Synchronized private fun forget() {
         generation++
-        erasures++
         publish(memory.copy(lastRead = emptyMap(), suppressionCount = 0, suppressionDate = null, lastUnread = null))
     }
     @Synchronized fun resume() {

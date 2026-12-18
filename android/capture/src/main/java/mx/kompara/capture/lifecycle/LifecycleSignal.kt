@@ -18,12 +18,15 @@ sealed interface LifecycleSignal {
 
     val packageName: String
     val timestampMs: Long
+    /** The reader's erase count when it was observed: an erase since voids it (Codex final review, finding 1). */
+    val erasures: Long
 
     /** An offer card is on screen, parsed into [card]. The driver hasn't decided yet. */
     data class OfferSeen(
         override val packageName: String,
         override val timestampMs: Long,
         val card: OfferCard,
+        override val erasures: Long = 0L,
     ) : LifecycleSignal
 
     /**
@@ -31,13 +34,16 @@ sealed interface LifecycleSignal {
      * nothing else. Throttled by its producer (about every 5 minutes), it only keeps the open shift from ending at
      * the phase's first read: never a trip, offer or pending resolution, and none while the host is gone or offline.
      */
-    data class ShiftHeartbeat(override val packageName: String, override val timestampMs: Long) : LifecycleSignal
+    data class ShiftHeartbeat(override val packageName: String, override val timestampMs: Long,
+        override val erasures: Long = 0L) : LifecycleSignal
 
     /** No readable lifecycle evidence. Never synonymous with idle or completion. */
-    data class ObservationLost(override val packageName: String, override val timestampMs: Long) : LifecycleSignal
+    data class ObservationLost(override val packageName: String, override val timestampMs: Long,
+        override val erasures: Long = 0L) : LifecycleSignal
 
     /** A completed cancellation, not a cancel button or confirmation dialog. */
-    data class TripCancelled(override val packageName: String, override val timestampMs: Long) : LifecycleSignal
+    data class TripCancelled(override val packageName: String, override val timestampMs: Long,
+        override val erasures: Long = 0L) : LifecycleSignal
 
     /**
      * The host is showing a **trip-like** screen (navigation/active-trip), per the heuristic markers.
@@ -57,6 +63,7 @@ sealed interface LifecycleSignal {
         val offerIdentityUnresolved: Boolean = false,
         val tripScreenBeforeOffer: Boolean? = null,
         val tripScreenReadAt: Long? = null,
+        override val erasures: Long = 0L,
     ) : LifecycleSignal
 
     /**
@@ -66,5 +73,16 @@ sealed interface LifecycleSignal {
     data class IdleStateEntered(
         override val packageName: String,
         override val timestampMs: Long,
+        override val erasures: Long = 0L,
     ) : LifecycleSignal
+
+    /** This signal as observed under the reader's erase count [erasures]. */
+    fun observedUnder(erasures: Long): LifecycleSignal = when (this) {
+        is OfferSeen -> copy(erasures = erasures)
+        is ShiftHeartbeat -> copy(erasures = erasures)
+        is ObservationLost -> copy(erasures = erasures)
+        is TripCancelled -> copy(erasures = erasures)
+        is TripStateEntered -> copy(erasures = erasures)
+        is IdleStateEntered -> copy(erasures = erasures)
+    }
 }

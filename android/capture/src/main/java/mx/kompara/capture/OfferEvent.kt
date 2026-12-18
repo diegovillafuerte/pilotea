@@ -28,6 +28,8 @@ sealed interface OfferEvent {
          * the frame contradicts the held offer. It says nothing about what lies under our plate.
          */
         val identityUnresolved: Boolean = false,
+        /** The reader's erase count when it was read: an erase since keeps it out of the ledger (Codex final, finding 1). */
+        val erasures: Long = 0L,
     ) : OfferEvent
 
     /**

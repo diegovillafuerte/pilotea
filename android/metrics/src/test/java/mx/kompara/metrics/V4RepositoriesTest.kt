@@ -136,6 +136,29 @@ class V4RepositoriesTest {
         assertEquals("Saved nowhere", 0L, fresh.id); assertEquals(counters, freshCounters)
     }
 
+    /**
+     * Codex final review, finding 1: a frame of an offer read before "Borrar datos del teléfono", still on its way to the
+     * ledger, reaches the recorder after the erase. It used to book the erased offer again with its old session and
+     * first-seen time. It is judged for the chip and booked nowhere; the next offer is booked.
+     */
+    @Test fun `an offer read before the erase is judged but never booked after it`() = runBlocking {
+        val history = mx.kompara.data.service.HistoryErasures()
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine(), history)
+        val offer = TripOffer("DIDI", 216.0, 0.0, 0.0, 40.0, 62.0)
+        val read = history.count()
+        recorder.record("erased", at("2026-10-19T14:32"), offer, "OCR", false, erasures = read)
+        history.erase { db.localDataDao().eraseHistory() }
+        val unsaved = try {
+            recorder.record("erased", at("2026-10-19T14:32"), offer, "OCR", false, at("2026-10-19T14:33"), erasures = read)
+            null
+        } catch (refused: UnsavedJudgement) { refused }
+        assertEquals(mx.kompara.data.service.ErasedSince::class.java, unsaved?.cause?.javaClass)
+        assertEquals("Judged for the chip, saved nowhere", 0L, unsaved?.row?.id)
+        assertEquals(null, db.offerDao().forSession("erased"))
+        recorder.record("next", at("2026-10-19T14:40"), offer, "OCR", false, erasures = history.count())
+        assertEquals(listOf("next"), db.offerDao().forSession("next")?.let { listOf(it.sessionId) })
+    }
+
     @Test fun `the IMSS month counts the month's taken trips by app plus the typed incentives`() = runBlocking {
         taken("UBER", "2026-10-02T09:00", 12_000.0, 900.0)
         taken("UBER", "2026-10-19T08:00", 487.0, 30.0) // today, before now

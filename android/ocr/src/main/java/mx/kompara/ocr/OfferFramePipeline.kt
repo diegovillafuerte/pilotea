@@ -4,6 +4,7 @@ import android.os.SystemClock
 import mx.kompara.capture.OfferEvent
 import mx.kompara.capture.OfferEventBus
 import mx.kompara.capture.lifecycle.OcrLifecycleBus
+import mx.kompara.capture.telemetry.OcrReadOutcomeBus
 import mx.kompara.data.service.DebugRecordings
 import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.data.service.ScreenRect
@@ -62,8 +63,11 @@ class OfferFramePipeline(
     private var currentHost: String? = null
     /** WP-AD: the current host's grey unread notice; every host change passes through [onCaptureEnd]. */
     private val notice = UnreadCardNotice()
-    /** A-12/B-12: each offer's read outcome for parse-health telemetry, once per offer, counters only. */
-    private val readTally = OcrReadTally()
+    /**
+     * A-12/B-12: each offer's read outcome for parse-health telemetry, once per offer, counters only, under the erase count
+     * its offers belong to ([erasures]).
+     */
+    private val readTally = OcrReadTally(emit = { OcrReadOutcomeBus.tryEmit(it.copy(erasures = erasures)) })
     private val active get() = hosts.getValue(requireNotNull(currentHost))
     private val fareStabilizer get() = active.fare
     private val frameOutlierGuard get() = active.outliers
@@ -130,6 +134,9 @@ class OfferFramePipeline(
         readiness?.erasures()?.takeIf { it != erasures }?.let {
             if (currentHost != null) onCaptureEnd(capturedAtMs)
             hosts.clear()
+            // Codex final review, finding 1b: an offer or notice still open in the tally was read before the erase; its
+            // end is never counted under the new count.
+            readTally.forget()
             suspended = null
             resume = null
             erasures = it
@@ -353,7 +360,7 @@ class OfferFramePipeline(
             // identical verdicts, so steady re-assertion causes no re-render churn.
             OfferEventBus.tryEmit(
                 OfferEvent.Parsed(shownCard.platform, capturedAtMs, shownCard,
-                    identityUnresolved = decision?.identityUnresolved == true),
+                    identityUnresolved = decision?.identityUnresolved == true, erasures = erasures),
             )
             diagnostics.publishedOffer()
             lastOfferPackage = shownCard.platform
@@ -476,7 +483,7 @@ class OfferFramePipeline(
                 observedIdle = observedAbsent, transition = transition,
                 identityUnresolved = unpublished || decision?.acceptanceVetoed == true,
                 online = markers.isConfirmedIdleChrome(joined))
-                ?.let { OcrLifecycleBus.tryEmit(it) }
+                ?.let { OcrLifecycleBus.tryEmit(it.observedUnder(erasures)) }
         }
 
         diagnostics.diag(frameDiagnostic(capturedAtMs, gapMs, timing, blocks.size, ownUi, signature, parsed,
@@ -615,7 +622,7 @@ class OfferFramePipeline(
             OfferEventBus.tryEmit(OfferEvent.NoCard(host, nowWallMs, OfferEvent.Reason.NOT_VISIBLE))
             fareStabilizer.breakCandidateAgreement()
             sessions.suspendObservation()
-            lifecycleClassifier.onObservationLost(nowWallMs)?.let { OcrLifecycleBus.tryEmit(it) }
+            lifecycleClassifier.onObservationLost(nowWallMs)?.let { OcrLifecycleBus.tryEmit(it.observedUnder(erasures)) }
         }
         endNotice("CAPTURE_END") // the NOT_VISIBLE above already hides it
         lastOfferKey = null

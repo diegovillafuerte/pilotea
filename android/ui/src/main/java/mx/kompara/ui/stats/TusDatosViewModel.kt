@@ -35,8 +35,9 @@ class LocalHistoryEraser @Inject constructor(
         // TD-V4-33: phone data only. "Enviar conteos de lectura" stays as the driver left it; the counts and reports
         // waiting to go are history and go with it. Deleting the account still turns the counts off (AuthRepository).
         uploads.contribution(false)
-        reader.forgetHistory()
-        uploads.endQueuedUploads { localData.eraseHistory() }
+        // Codex final review, finding 1: an offer, signal or count the reader saw before this, still on its way to the
+        // ledger (a busy database), is never written after it.
+        reader.forgetHistory { uploads.endQueuedUploads { localData.eraseHistory() } }
         settings.selectWeekStart(null)
         withContext(Dispatchers.IO) {
             for (directory in listOf("share_cards", "fiscal_reports")) {

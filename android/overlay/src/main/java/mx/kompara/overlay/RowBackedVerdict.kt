@@ -16,11 +16,12 @@ import mx.kompara.metrics.recordedMetrics
 internal class RowBackedVerdict(val row: OfferEntity, val state: VerdictChipState, val paymentShown: Boolean) {
     companion object {
         suspend fun evaluate(recorder: OfferRecorder, event: OfferEvent.Parsed): RowBackedVerdict {
-            // A-05: a write the ledger refused (a full disk) still paints its judgement; the chip never waits on it.
+            // A-05: a write the ledger refused (a full disk, or an erase since the card was read) still paints its
+            // judgement; the chip never waits on it.
             val row = try {
                 recorder.record(event.card.sessionId ?: "${event.packageName}:${event.timestampMs}",
                     event.card.sessionStartedAt ?: event.timestampMs, OfferMapping.toTripOffer(event.card),
-                    event.card.captureSource, event.card.surge, event.timestampMs)
+                    event.card.captureSource, event.card.surge, event.timestampMs, event.erasures)
             } catch (unsaved: UnsavedJudgement) {
                 unsaved.row
             }

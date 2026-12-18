@@ -6,6 +6,8 @@ import mx.kompara.capture.HostVersionCodes
 import mx.kompara.capture.OfferEvent
 import mx.kompara.data.db.dao.TelemetryCounterDao
 import mx.kompara.data.db.entity.TelemetryCounterEntity
+import mx.kompara.data.service.ErasedSince
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.parsers.model.OfferCard
 import mx.kompara.parsers.spec.CardDetector
 import mx.kompara.parsers.spec.ParserSpec
@@ -47,11 +49,13 @@ class TelemetryCollectorTest {
     private fun collector(
         dao: TelemetryCounterDao,
         versionCode: Long? = 500L,
+        history: HistoryErasures = HistoryErasures(),
     ): TelemetryCollector = TelemetryCollector(
         dao = dao,
         registry = registry(),
         versionCodes = HostVersionCodes { if (it == uber) versionCode else null },
         clock = fixedClock,
+        history = history,
     )
 
     @Test
@@ -126,6 +130,22 @@ class TelemetryCollectorTest {
         val surge = dao.get(uber, 500L, 7, "surge", day)!!
         assertEquals(1L, surge.attempts)
         assertEquals(1L, surge.successes)
+    }
+
+    // Codex final review, finding 1: the counts are phone history. An outcome counted before "Borrar datos del teléfono"
+    // and still on its way to the counters is not added after the erase emptied them.
+    @Test
+    fun `an OCR outcome counted before the erase is not added after it`() = runTest {
+        val dao = FakeCounterDao()
+        val history = HistoryErasures()
+        val collector = collector(dao, history = history)
+        val before = OcrReadOutcome(uber, OcrReadOutcome.Kind.FAILED, erasures = history.count())
+        history.erase { dao.rows.clear() }
+
+        assertTrue(runCatching { collector.record(before) }.exceptionOrNull() is ErasedSince)
+        assertTrue(dao.rows.isEmpty())
+        collector.record(OcrReadOutcome(uber, OcrReadOutcome.Kind.READ, erasures = history.count()))
+        assertEquals(1L, dao.get(uber, 500L, 7, TelemetryCounterEntity.TOTAL, day)!!.successes)
     }
 
     @Test

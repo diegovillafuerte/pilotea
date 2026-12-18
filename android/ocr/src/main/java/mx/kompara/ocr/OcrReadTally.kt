@@ -59,6 +59,12 @@ internal class OcrReadTally(
         if (unread.remove(host) != null) emit(OcrReadOutcome(host, OcrReadOutcome.Kind.UNREAD))
     }
 
+    /** "Borrar datos del teléfono": what is open was read before it, and is never counted (Codex final review, finding 1b). */
+    fun forget() {
+        open.clear()
+        unread.clear()
+    }
+
     /** A notice held [holdMs] is over: its card was not read in the notice's own lifetime. */
     fun expire(nowMs: Long) {
         unread.filterValues { nowMs - it.shownAtMs >= holdMs }.keys.forEach(::noticeEnded)

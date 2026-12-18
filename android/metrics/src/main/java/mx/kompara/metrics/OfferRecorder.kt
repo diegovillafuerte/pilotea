@@ -8,6 +8,7 @@ import mx.kompara.data.accounting.CostSchedule
 import mx.kompara.data.db.dao.OfferDao
 import mx.kompara.data.db.entity.OfferEntity
 import mx.kompara.data.db.entity.OfferEvaluation
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.data.settings.CostProfileRepository
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.data.settings.PreferredMetric
@@ -23,14 +24,18 @@ class OfferRecorder @Inject constructor(
     private val costs: CostProfileRepository,
     private val settings: SettingsRepository,
     private val engine: NetProfitEngine,
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
     private val mutex = Mutex()
 
     /**
      * Judges the offer and books it. When the booking fails (a full disk), the judgement does not: it arrives
      * unsaved in [UnsavedJudgement], so the chip never depends on a ledger write while the ledger still sees the failure.
+     * So does an offer read under an erase count ([erasures], the reader's when it read the card) that "Borrar datos del
+     * teléfono" has since advanced: nothing read before an erase is booked after it (Codex final review, finding 1).
      */
-    suspend fun record(sessionId: String, seenAt: Long, offer: TripOffer, source: String, surge: Boolean, observedAt: Long = seenAt): OfferEntity = mutex.withLock {
+    suspend fun record(sessionId: String, seenAt: Long, offer: TripOffer, source: String, surge: Boolean, observedAt: Long = seenAt,
+        erasures: Long = 0L): OfferEntity = mutex.withLock {
         offers.forSession(sessionId)?.let { existing ->
             val saved = existing.evaluation
             val enriched = existing.enrichMissingInputs(offer, observedAt,
@@ -51,7 +56,7 @@ class OfferRecorder @Inject constructor(
                         unavailableReason = result.verdict.unavailableReason))
             } else null
             val unsaved = (judged ?: existing).let { it.copy(lastSeenAt = maxOf(it.lastSeenAt, observedAt)) }
-            return@withLock booked(unsaved) {
+            return@withLock booked(unsaved, erasures) {
                 val updated = judged?.let { offers.enrichPending(existing, it) } ?: existing
                 offers.touch(existing.id, observedAt)
                 updated.copy(lastSeenAt = maxOf(updated.lastSeenAt, observedAt))
@@ -72,14 +77,14 @@ class OfferRecorder @Inject constructor(
                 (if (km) threshold.redPerKmMxn else threshold.redPerHourMxn).toBigDecimal().toPlainString(),
                 version?.id, source, offer.paymentBasis, result.contributionDecimal, result.perKmDecimal,
                 result.perHourDecimal, result.verdict.unavailableReason, saved.rateBasis.name))
-        booked(row) {
+        booked(row, erasures) {
             val id = offers.insert(row)
             if (id == -1L) requireNotNull(offers.forSession(sessionId)) else row.copy(id = id)
         }
     }
 
-    private inline fun booked(judged: OfferEntity, write: () -> OfferEntity): OfferEntity = try {
-        write()
+    private suspend fun booked(judged: OfferEntity, erasures: Long, write: suspend () -> OfferEntity): OfferEntity = try {
+        history.write(erasures, write)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (error: Exception) {

@@ -225,6 +225,36 @@ class PrivacyViewModelsTest {
         assertFalse(delivering.await()); erasing.await()
         assertTrue(summaries().isEmpty())
     }
+    /**
+     * Codex final review, finding 1: "Borrar datos del teléfono" asked for while a ledger write of what the reader saw is
+     * under way waits for it, and then deletes it; a write of a reading from before the erase that comes after it is
+     * refused. Unserialized, the erase finished first and the row landed after it.
+     */
+    @Test fun `the erase waits for a ledger write under way and deletes it`() = runBlocking {
+        val history = HistoryErasures()
+        val reader = ReaderReadinessRepository(object : ReaderMemoryStore {
+            override fun load() = ReaderMemory()
+            override fun save(memory: ReaderMemory) {}
+        }, java.time.Clock.systemUTC(), history)
+        val eraser = LocalHistoryEraser(db.localDataDao(), settings, reader, privacy, delivery(), context)
+        val read = history.count()
+        val inside = java.util.concurrent.CountDownLatch(1)
+        val busy = java.util.concurrent.CountDownLatch(1)
+        val writing = async(Dispatchers.IO) {
+            history.write(read) {
+                inside.countDown(); busy.await()
+                db.offerDao().insert(OfferEntity(seenAt = 1, platform = "UBER", fareMxn = 100.0, distanceKm = 10.0, durationMin = 20.0))
+            }
+        }
+        assertTrue(inside.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val erasing = async(Dispatchers.IO) { eraser.erase() }
+        assertNull("The erase waits for the write under way", withTimeoutOrNull(500) { erasing.await() })
+        busy.countDown()
+        writing.await(); erasing.await()
+        assertEquals(0, db.openHelper.readableDatabase.query("SELECT count(*) FROM offers")
+            .use { it.moveToFirst(); it.getInt(0) })
+        assertTrue(runCatching { history.write(read) { fail("Written after the erase") } }.exceptionOrNull() is ErasedSince)
+    }
     @Test fun `local history transaction rolls back all rows when any delete fails`() = runBlocking {
         val id = seed()
         db.tripDao().insert(TripEntity(offerId = id, startedAt = 1, platform = "UBER", grossMxn = 100.0, distanceKm = 10.0, durationMin = 20.0))

@@ -9,6 +9,7 @@ import mx.kompara.data.db.dao.OfferDao
 import mx.kompara.data.db.dao.ShiftDao
 import mx.kompara.data.db.dao.TripDao
 import mx.kompara.data.db.entity.*
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.metrics.OfferRecorder
 import mx.kompara.metrics.TripOffer
 import javax.inject.Inject
@@ -23,6 +24,7 @@ class TripLifecycleTracker @Inject constructor(
     private val recorder: OfferRecorder,
     private val rollupTrigger: RollupTrigger,
     private val heuristics: TripStateHeuristics = TripStateHeuristics.DEFAULT,
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
     private val mutex = Mutex()
     /** The shift whose earlier trips this process has retired (see [ensureShift]). */
@@ -47,22 +49,42 @@ class TripLifecycleTracker @Inject constructor(
         }
     }
 
+    /**
+     * Codex final review, finding 1: a signal observed before "Borrar datos del teléfono" may wait here, or on a busy
+     * database, until the erase is done. Its writes run under [history] for the erase count it was observed under, so
+     * an erase since refuses them ([mx.kompara.data.service.ErasedSince], dropped as a failed write) and none lands
+     * after it. The recorder books an offer under its own lock and gates that write itself, so [history] is never held
+     * while the recorder's lock is awaited (the order is the recorder's lock, then [history]).
+     */
     suspend fun handle(signal: LifecycleSignal) = mutex.withLock {
+        if (signal is LifecycleSignal.OfferSeen) seen(signal) else history.write(signal.erasures) { observe(signal) }
+    }
+
+    private suspend fun seen(signal: LifecycleSignal.OfferSeen) {
+        val platform = PackagePlatform.of(signal.packageName).name
+        val now = signal.timestampMs
+        val card = signal.card
+        val session = card.sessionId ?: "${signal.packageName}:$now"
+        val shiftId: Long? = history.write(signal.erasures) {
+            ensureShift(now).id.also { offerDao.retireOlderPending(platform, card.sessionStartedAt ?: now, now) }
+        }
+        val row = recorder.record(session, card.sessionStartedAt ?: now,
+            TripOffer(platform.lowercase(), card.fare, card.pickupDistanceKm, card.pickupEtaMin,
+                card.tripDistanceKm, card.tripDurationMin, card.paymentBasis), card.captureSource, card.surge, observedAt = now,
+            erasures = signal.erasures)
+        history.write(signal.erasures) {
+            offerDao.attachShift(row.id, shiftId)
+            offerDao.touch(row.id, now)
+        }
+    }
+
+    private suspend fun observe(signal: LifecycleSignal) {
         val platform = PackagePlatform.of(signal.packageName).name
         val now = signal.timestampMs
         val shift = ensureShift(now)
         val shiftId: Long? = shift.id
         when (signal) {
-            is LifecycleSignal.OfferSeen -> {
-                val card = signal.card
-                val session = card.sessionId ?: "${signal.packageName}:$now"
-                offerDao.retireOlderPending(platform, card.sessionStartedAt ?: now, now)
-                val row = recorder.record(session, card.sessionStartedAt ?: now,
-                    TripOffer(platform.lowercase(), card.fare, card.pickupDistanceKm, card.pickupEtaMin,
-                        card.tripDistanceKm, card.tripDurationMin, card.paymentBasis), card.captureSource, card.surge, observedAt = now)
-                offerDao.attachShift(row.id, shiftId)
-                offerDao.touch(row.id, now)
-            }
+            is LifecycleSignal.OfferSeen -> Unit // [seen] books it
             is LifecycleSignal.TripStateEntered -> {
                 val open = tripDao.latestOpen(platform)
                 val pending = offerDao.latestPending(platform)

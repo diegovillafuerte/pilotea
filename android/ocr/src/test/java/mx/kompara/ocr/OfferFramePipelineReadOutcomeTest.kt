@@ -10,6 +10,9 @@ import mx.kompara.capture.telemetry.OcrReadOutcome.Kind.FAILED
 import mx.kompara.capture.telemetry.OcrReadOutcome.Kind.READ
 import mx.kompara.capture.telemetry.OcrReadOutcome.Kind.UNREAD
 import mx.kompara.capture.telemetry.OcrReadOutcomeBus
+import mx.kompara.data.service.ReaderMemory
+import mx.kompara.data.service.ReaderMemoryStore
+import mx.kompara.data.service.ReaderReadinessRepository
 import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.data.service.ScreenRect
 import mx.kompara.parsers.model.HostRect
@@ -50,21 +53,32 @@ class OfferFramePipelineReadOutcomeTest {
 
     /**
      * Frames 900 ms apart; a null frame is the end of capture (a host switch). [chipOn]: a run captured with our chip.
-     * [host]: the foreground app of every frame.
+     * [host]: the foreground app of every frame. [erasedAfter]: the run after which the driver taps "Borrar datos del
+     * teléfono" (the pipeline then reads under a reader).
      */
     private fun outcomes(vararg runs: Pair<List<OcrBlock>?, Int>, chipOn: Pair<Int, ScreenRect>? = null,
-        host: String = uber): List<OcrReadOutcome> = runBlocking {
+        host: String = uber, erasedAfter: Int? = null): List<OcrReadOutcome> = runBlocking {
         val seen = mutableListOf<OcrReadOutcome>()
         val collector = launch(Dispatchers.Unconfined) { OcrReadOutcomeBus.outcomes.collect { seen += it } }
         try {
-            val pipeline = OfferFramePipeline(null)
-            for ((run, frames) in runs.withIndex()) repeat(frames.second) {
-                val blocks = frames.first
-                ShadowSystemClock.advanceBy(Duration.ofMillis(900))
-                if (blocks == null) pipeline.onCaptureEnd(System.currentTimeMillis())
-                else pipeline.processOwnedFrame(blocks, chipOn?.takeIf { it.first == run }?.second, null,
-                    displayBounds = HostRect(0, 0, 1080, 2340), density = 3f, foregroundPackage = host)
-                yield()
+            val reader = erasedAfter?.let {
+                ReaderReadinessRepository(object : ReaderMemoryStore {
+                    override fun load() = ReaderMemory()
+                    override fun save(memory: ReaderMemory) = Unit
+                }, java.time.Clock.systemUTC()).apply { disclosure(true); bound(); supportedApps(setOf(uber)) }
+            }
+            val pipeline = OfferFramePipeline(reader)
+            for ((run, frames) in runs.withIndex()) {
+                repeat(frames.second) {
+                    val blocks = frames.first
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(900))
+                    if (blocks == null) pipeline.onCaptureEnd(System.currentTimeMillis())
+                    else pipeline.processOwnedFrame(blocks, chipOn?.takeIf { it.first == run }?.second, null,
+                        token = reader?.captureToken() ?: 0L, displayBounds = HostRect(0, 0, 1080, 2340), density = 3f,
+                        foregroundPackage = host)
+                    yield()
+                }
+                if (run == erasedAfter) requireNotNull(reader).forgetHistory {}
             }
         } finally { collector.cancelAndJoin() }
         seen
@@ -125,6 +139,16 @@ class OfferFramePipelineReadOutcomeTest {
         val didi = DidiOcrParser.DIDI_PACKAGE
         assertEquals(listOf(OcrReadOutcome(didi, UNREAD), OcrReadOutcome(didi, READ, "bid")),
             outcomes(ptpUnread to 4, ptpTall to 4, blank to 4, host = didi))
+    }
+
+    // Codex final review, finding 1b: "Borrar datos del teléfono" with an offer whose payment was never read, or a grey
+    // notice, still open in the tally. Its end was counted after the erase, into the counters the erase had just emptied.
+    // The card still up after it is a new offer, counted under the new erase count.
+    @Test fun `an offer or notice still open at Borrar datos is never counted after it`() {
+        assertEquals(listOf(OcrReadOutcome(uber, READ, "exclusive", erasures = 1)),
+            outcomes(paymentUnread to 8, readable to 4, blank to 4, erasedAfter = 0))
+        assertEquals("Not even when the notice's hold runs out", emptyList<OcrReadOutcome>(),
+            outcomes(contradictory to 4, blank to 20, erasedAfter = 0))
     }
 
     @Test fun `leaving the host and coming back to the same offer counts it once`() {

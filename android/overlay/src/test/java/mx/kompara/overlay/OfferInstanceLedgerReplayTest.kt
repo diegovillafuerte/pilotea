@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -22,6 +23,8 @@ import mx.kompara.capture.lifecycle.RollupTrigger
 import mx.kompara.capture.lifecycle.TripLifecycleTracker
 import mx.kompara.data.db.dao.*
 import mx.kompara.data.db.entity.*
+import mx.kompara.data.service.ErasedSince
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.data.service.ScreenRect
 import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.data.service.ReaderMemory
@@ -63,8 +66,11 @@ class OfferInstanceLedgerReplayTest {
         }
     }
 
-    /** [reader]: the readiness the pipelines read under, for "Borrar datos del teléfono" ([erase]); none by default. */
-    private class Replay(val reader: ReaderReadinessRepository? = null) {
+    /**
+     * [reader]: the readiness the pipelines read under, for "Borrar datos del teléfono" ([erase]); none by default.
+     * [history]: the reader's, which every writer of the ledger shares.
+     */
+    private class Replay(val reader: ReaderReadinessRepository? = null, history: HistoryErasures = HistoryErasures()) {
         var pipeline = OfferFramePipeline(reader)
         val offers = ReplayOfferDao()
         val trips = ReplayTripDao(offers)
@@ -78,7 +84,7 @@ class OfferInstanceLedgerReplayTest {
         }
         private val settings = SettingsRepository(store)
         val recorder = OfferRecorder(offers, CostProfileRepository(ReplayCostProfileDao()),
-            settings, NetProfitEngine())
+            settings, NetProfitEngine(), history)
         private val controller by lazy {
             val presentations = Proxy.newProxyInstance(OfferPresentationDao::class.java.classLoader,
                 arrayOf(OfferPresentationDao::class.java)) { _, method, _ ->
@@ -91,7 +97,11 @@ class OfferInstanceLedgerReplayTest {
             OverlayController::class.java.getDeclaredMethod("evaluate", OfferEvent.Parsed::class.java,
                 Continuation::class.java).apply { isAccessible = true }.invoke(controller, event, continuation)
         }
-        val tracker = TripLifecycleTracker(offers, trips, shifts, recorder, RollupTrigger {})
+        val tracker = TripLifecycleTracker(offers, trips, shifts, recorder, RollupTrigger {}, history = history)
+        /** Codex final review, finding 1: while set, what the reader emits waits, as on a busy database. */
+        var holding = false
+        val heldParsed = mutableListOf<OfferEvent.Parsed>()
+        val heldSignals = mutableListOf<LifecycleSignal>()
         val epochStart = System.currentTimeMillis()
         private var elapsedMs = 0L
         private var nextFrameMs = 0L
@@ -108,13 +118,18 @@ class OfferInstanceLedgerReplayTest {
             pipeline.processOwnedFrame(blocks, chip, null, capturedAtMs = epochStart + atMs,
                 token = reader?.captureToken() ?: 0L, displayBounds = HostRect(0, 0, 1080, 2340), density = 3f)
             yield()
+            if (holding) {
+                heldParsed += parsed.drop(parsedBefore); heldSignals += signals.drop(before)
+                return
+            }
             // The overlay records every parsed event and the lifecycle independently records
             // OfferSeen signals. Both real consumers must converge on one durable session row.
             parsed.drop(parsedBefore).forEach { event ->
                 recorder.record(requireNotNull(event.card.sessionId), requireNotNull(event.card.sessionStartedAt),
-                    OfferMapping.toTripOffer(event.card), event.card.captureSource, event.card.surge, event.timestampMs)
+                    OfferMapping.toTripOffer(event.card), event.card.captureSource, event.card.surge, event.timestampMs,
+                    event.erasures)
             }
-            signals.drop(before).forEach { tracker.handle(it) }
+            signals.drop(before).forEach { handle(it) }
             ledgerSnapshots += offers.all()
         }
         /** The driver leaves the host or locks the phone: capture ends, and its signal reaches the ledger as on the phone. */
@@ -122,7 +137,7 @@ class OfferInstanceLedgerReplayTest {
             val before = signals.size
             pipeline.onCaptureEnd(epochStart + atMs)
             yield()
-            signals.drop(before).forEach { tracker.handle(it) }
+            signals.drop(before).forEach { handle(it) }
         }
         /** F2: the reader is switched off and on; the silent lane hands its held offer to the pipeline it builds next. */
         suspend fun restart(atMs: Long) {
@@ -130,15 +145,21 @@ class OfferInstanceLedgerReplayTest {
             leave(atMs)
             pipeline = OfferFramePipeline(reader, resume = held)
         }
-        /** "Borrar datos del teléfono" as LocalHistoryEraser does it: the reader forgets, then the ledger is emptied. */
-        fun erase() {
-            requireNotNull(reader).forgetHistory()
-            offers.erase(); trips.erase(); shifts.erase()
+        /** A signal read before an erase and handled after it is refused, and the app's collector drops it; nothing else. */
+        suspend fun handle(signal: LifecycleSignal) = try {
+            tracker.handle(signal)
+        } catch (refused: ErasedSince) {
+            // dropped, as by the app's collector
+        }
+        /** "Borrar datos del teléfono" as LocalHistoryEraser does it: the reader forgets and the ledger is emptied. */
+        suspend fun erase() {
+            requireNotNull(reader).forgetHistory { offers.erase(); trips.erase(); shifts.erase() }
         }
     }
 
-    private fun replay(reader: ReaderReadinessRepository? = null, body: suspend Replay.() -> Unit): Replay = runBlocking {
-        val replay = Replay(reader)
+    private fun replay(reader: ReaderReadinessRepository? = null, history: HistoryErasures = HistoryErasures(),
+        body: suspend Replay.() -> Unit): Replay = runBlocking {
+        val replay = Replay(reader, history)
         val parsed = launch(Dispatchers.Unconfined) {
             OfferEventBus.events.collect { if (it is OfferEvent.Parsed) replay.parsed += it }
         }
@@ -572,7 +593,7 @@ class OfferInstanceLedgerReplayTest {
         )
         val written = cases.mapNotNull { (case, between) ->
             var erased = emptyList<String?>()
-            val result = replay(reader()) {
+            val result = erasable {
                 repeat(3) { frame(card, it * 850L, chip = null, host = didi) }
                 erased = parsed.map { it.card.sessionId }.distinct()
                 between()
@@ -590,12 +611,43 @@ class OfferInstanceLedgerReplayTest {
         assertEquals("Written back after the erase", emptyList<String>(), written)
     }
 
+    // Codex final review, finding 1: what the reader saw before "Borrar datos del teléfono" can still be on its way to the
+    // ledger when the driver confirms it: an OfferSeen in the app's collector and a Parsed in the overlay's evaluation,
+    // both waiting on a busy database. The erase ends first. Written after it, the erased offer came back with its old
+    // session, first-seen time and values (and its shift); now none of it is written, and the chip still judges the card.
+    @Test fun `an offer seen before Borrar datos and still on its way to the ledger is never written after it`() {
+        val didi = RealGeometryFixtures.DIDI
+        val card = RealGeometryFixtures.didiNext()
+        var verdicts = emptyList<VerdictChipState>()
+        val result = erasable {
+            holding = true
+            repeat(3) { frame(card, it * 850L, chip = null, host = didi) }
+            holding = false
+            erase()
+            verdicts = heldParsed.map { actualVerdict(it) }
+            tracker.collect(heldSignals.asFlow())
+        }
+        assertTrue("The reader saw the offer", result.heldParsed.isNotEmpty() &&
+            result.heldSignals.any { it is LifecycleSignal.OfferSeen })
+        assertEquals("No offer read before the erase is written after it", emptyList<OfferEntity>(), result.offers.all())
+        assertEquals("Nor its shift", emptyList<ShiftEntity>(), result.shifts.all())
+        assertEquals(emptyList<TripEntity>(), result.trips.all())
+        assertTrue("The chip still judges the card, unsaved",
+            verdicts.isNotEmpty() && verdicts.all { it.regla.band is ReglaBand.Rated })
+    }
+
+    /** A replay whose writers share its reader's erases. */
+    private fun erasable(body: suspend Replay.() -> Unit): Replay {
+        val history = HistoryErasures()
+        return replay(reader(history), history, body)
+    }
+
     /** A reader that may read both ride apps, as after the disclosure, the grant and a capture start. */
-    private fun reader() = ReaderReadinessRepository(object : ReaderMemoryStore {
+    private fun reader(history: HistoryErasures = HistoryErasures()) = ReaderReadinessRepository(object : ReaderMemoryStore {
         private var memory = ReaderMemory()
         override fun load() = memory
         override fun save(memory: ReaderMemory) { this.memory = memory }
-    }, java.time.Clock.systemDefaultZone()).apply {
+    }, java.time.Clock.systemDefaultZone(), history).apply {
         disclosure(true)
         observeEnvironment(permission = true, batteryRestricted = false)
         supportedApps(ReaderReadinessReducer.apps)

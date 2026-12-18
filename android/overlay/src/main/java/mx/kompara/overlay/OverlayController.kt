@@ -758,7 +758,7 @@ class OverlayController @Inject constructor(
         if (lastRecord == key) return
         lastRecord = key
         val at = System.currentTimeMillis()
-        persist("presentation row") { presentations.record(key.first, decision, rated, at) }
+        persist("presentation row") { presentations.record(key.first, decision, rated, at, current.erasures) }
     }
 
     /** A-05: a failed write (a full disk) costs that write, never the overlay and its reader-down tab. Types only. */

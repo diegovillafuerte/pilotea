@@ -5,7 +5,9 @@ package mx.kompara.capture.telemetry
  * for what the driver saw, never once per frame. Counters only: a host package, a kind and the parser's variant tag,
  * never a fare, a leg or any screen text.
  */
-data class OcrReadOutcome(val packageName: String, val kind: Kind, val variant: String? = null) {
+data class OcrReadOutcome(val packageName: String, val kind: Kind, val variant: String? = null,
+    /** The reader's erase count when it was counted: an erase since keeps it out of the counters (Codex final, finding 1). */
+    val erasures: Long = 0L) {
     enum class Kind {
         /** An offer session whose payment was read: the driver got a verdict. */
         READ,

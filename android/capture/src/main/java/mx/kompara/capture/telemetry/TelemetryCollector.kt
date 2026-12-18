@@ -7,6 +7,7 @@ import mx.kompara.capture.HostVersionCodes
 import mx.kompara.capture.OfferEvent
 import mx.kompara.data.db.dao.TelemetryCounterDao
 import mx.kompara.data.db.entity.TelemetryCounterEntity
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.parsers.snapshot.ParserSnapshot
 import mx.kompara.parsers.spec.SpecRegistry
 import java.time.Clock
@@ -48,6 +49,7 @@ class TelemetryCollector @Inject constructor(
     private val registry: SpecRegistry,
     private val versionCodes: HostVersionCodes,
     private val clock: Clock = Clock.systemUTC(),
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
 
     /** Collect the whole [events] flow forever, recording each outcome. Started from an initializer. */
@@ -71,24 +73,30 @@ class TelemetryCollector @Inject constructor(
         }
     }
 
-    /** READ is a success against its variant and the total; FAILED and UNREAD are failed reads on the total. */
+    /**
+     * READ is a success against its variant and the total; FAILED and UNREAD are failed reads on the total. The counts
+     * are phone history: an outcome counted before "Borrar datos del teléfono" is not added after it (Codex final
+     * review, finding 1; [mx.kompara.data.service.ErasedSince]).
+     */
     suspend fun record(outcome: OcrReadOutcome) {
         val packageName = outcome.packageName
         val versionCode = versionCodes.versionCodeOf(packageName) ?: UNKNOWN_VERSION
         val specVersion = specVersionFor(packageName, versionCode)
         val day = dayUtc()
-        when (outcome.kind) {
-            OcrReadOutcome.Kind.READ -> {
-                val variant = outcome.variant ?: TelemetryCounterEntity.TOTAL
-                dao.increment(hostPackage = packageName, hostVersionCode = versionCode, specVersion = specVersion,
-                    variant = variant, dayUtc = day, attempts = 1, successes = 1)
-                if (variant != TelemetryCounterEntity.TOTAL) dao.increment(hostPackage = packageName,
+        history.write<Unit>(outcome.erasures) {
+            when (outcome.kind) {
+                OcrReadOutcome.Kind.READ -> {
+                    val variant = outcome.variant ?: TelemetryCounterEntity.TOTAL
+                    dao.increment(hostPackage = packageName, hostVersionCode = versionCode, specVersion = specVersion,
+                        variant = variant, dayUtc = day, attempts = 1, successes = 1)
+                    if (variant != TelemetryCounterEntity.TOTAL) dao.increment(hostPackage = packageName,
+                        hostVersionCode = versionCode, specVersion = specVersion, variant = TelemetryCounterEntity.TOTAL,
+                        dayUtc = day, attempts = 1, successes = 1)
+                }
+                OcrReadOutcome.Kind.FAILED, OcrReadOutcome.Kind.UNREAD -> dao.increment(hostPackage = packageName,
                     hostVersionCode = versionCode, specVersion = specVersion, variant = TelemetryCounterEntity.TOTAL,
-                    dayUtc = day, attempts = 1, successes = 1)
+                    dayUtc = day, attempts = 1, failures = 1)
             }
-            OcrReadOutcome.Kind.FAILED, OcrReadOutcome.Kind.UNREAD -> dao.increment(hostPackage = packageName,
-                hostVersionCode = versionCode, specVersion = specVersion, variant = TelemetryCounterEntity.TOTAL,
-                dayUtc = day, attempts = 1, failures = 1)
         }
     }
 

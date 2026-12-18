@@ -39,7 +39,7 @@ class ReaderPauseUpgradeTest {
         reader.observeEnvironment(true, false); reader.bound(); reader.disclosure(true)
         assertTrue(reader.canRead())
         val queued = reader.captureToken()
-        reader.forgetHistory()
+        kotlinx.coroutines.runBlocking { reader.forgetHistory {} }
         assertFalse(reader.state.value.paused)
         assertNull(store.value.pauseUntil)
         assertTrue(reader.canRead())
