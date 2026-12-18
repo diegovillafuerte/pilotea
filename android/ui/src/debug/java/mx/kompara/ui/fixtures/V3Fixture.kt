@@ -26,7 +26,7 @@ class V3Fixture(context: Context) {
         LocalDate.parse(raw.getJSONObject("costs").getString("confirmed_on")).atStartOfDay(zone).toInstant().toEpochMilli())),
         listOf(raw.getJSONObject("car_cost").let { CarCostVersion(1, LocalDate.parse(it.getString("from")), it.decimal("weekly"), 0) }))
     val cost: BigDecimal = requireNotNull(costInputs.costPerKm)
-    val car: BigDecimal = requireNotNull(schedule.car.single().weeklyMxn).divide(BigDecimal(7), MONEY_CONTEXT)
+    val car: BigDecimal = schedule.billAt(date).total.divide(BigDecimal(7), MONEY_CONTEXT)
     private val shifts = raw.getJSONArray("today_shifts")
     private val green = raw.getJSONObject("chips").getJSONObject("verde")
     val week = raw.getJSONObject("weeks").getJSONObject("2026-10-12")

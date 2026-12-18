@@ -55,6 +55,7 @@ import mx.kompara.data.db.entity.WeeklyAggregateEntity
         PopulationStatEntity::class,
         FiscalConfigEntity::class,
         mx.kompara.data.db.entity.MonthlyIncentiveEntity::class,
+        mx.kompara.data.db.entity.FixedExpenseVersionEntity::class,
     ],
     // v2 (B-043): adds weekly_aggregates.lastSyncedAt (consented sync watermark) + the
     // population_stats benchmark cache table. See KomparaMigrations.MIGRATION_1_2.
@@ -64,7 +65,8 @@ import mx.kompara.data.db.entity.WeeklyAggregateEntity
     // pre-fix node path wrote. No schema change. See KomparaMigrations.MIGRATION_3_4.
     // v5 (S2): effective cost versions and exact contribution/provenance on rollups.
     // v10 (v4 launch): offers freeze the rate basis they were judged in; monthly_incentives table.
-    version = 10,
+    // v11 (S-026): the fixed_expense_versions table (rent or financing, insurance, cell phone).
+    version = 11,
     exportSchema = true,
 )
 abstract class KomparaDatabase : RoomDatabase() {
@@ -82,6 +84,7 @@ abstract class KomparaDatabase : RoomDatabase() {
     abstract fun populationStatDao(): PopulationStatDao
     abstract fun fiscalConfigDao(): FiscalConfigDao
     abstract fun monthlyIncentiveDao(): mx.kompara.data.db.dao.MonthlyIncentiveDao
+    abstract fun fixedExpenseDao(): mx.kompara.data.db.dao.FixedExpenseDao
 
     companion object {
         const val NAME = "kompara.db"

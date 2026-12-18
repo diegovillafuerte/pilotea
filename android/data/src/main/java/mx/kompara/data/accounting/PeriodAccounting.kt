@@ -105,7 +105,8 @@ data class PeriodWindow(val start: LocalDate, val endInclusive: LocalDate, val a
 }
 
 data class TimeInterval(val start: Long, val end: Long?)
-data class CarCharge(val date: LocalDate, val versionId: Long, val amount: BigDecimal)
+/** One day's seventh of the weekly bill (older surfaces only). */
+data class CarCharge(val date: LocalDate, val amount: BigDecimal)
 data class Contribution(
     val record: IncomeRecord,
     val runningCostVersion: RunningCostVersion?,
@@ -193,10 +194,9 @@ object PeriodAccounting {
                 it.source == MoneySource.CAPTURED_ESTIMATE && it.app == payment.record.app && it.coverage.overlaps(payment.record.coverage)
             }
         }
+        // Older surfaces only: the weekly bill (S-026, CostSchedule.billAt) charged per day. Never part of a rate.
         val charges = generateSequence(window.start) { it.plusDays(1) }.takeWhile { it <= window.elapsedEnd }.mapNotNull { date ->
-            costs.carAt(date)?.let { version -> version.weeklyMxn?.let {
-                CarCharge(date, version.id, it.divide(BigDecimal(7), MONEY_CONTEXT))
-            } }
+            costs.billAt(date).takeIf { it.configured }?.let { CarCharge(date, it.total.divide(BigDecimal(7), MONEY_CONTEXT)) }
         }.toList()
         val car = charges.map { it.amount }.sumDecimal()
         val payment = contributions.map { it.record.payment }.sumKnown()
