@@ -117,7 +117,7 @@ class GananciasFixture(context: Context) {
             else -> fixture.weekMoney to fixture.dayMoney
         }
         return WeekPresentation(WeekMoneySnapshot(money, daily, hasOffers = true,
-            car = CarWeek.of(fixture.schedule.car, money.window, daily.map { it?.tripContribution })))
+            car = CarWeek.of(fixture.schedule, money.window, daily.map { it?.tripContribution })))
     }
 
     fun weekState(frame: String) = week(frame).let { WeekUiState(it.start, loading = false, week = it) }

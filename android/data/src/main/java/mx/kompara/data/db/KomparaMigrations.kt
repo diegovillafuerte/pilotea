@@ -211,5 +211,15 @@ object KomparaMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+    /**
+     * v11 (S-026): only creates `fixed_expense_versions`, empty. `car_cost_versions` and every other table are left as
+     * they are, so a driver who updates has exactly the weekly bill they had.
+     */
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS `fixed_expense_versions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `category` TEXT NOT NULL, `effectiveFrom` TEXT NOT NULL, `amountMxn` TEXT, `frequency` TEXT, `recordedAt` INTEGER NOT NULL, `provider` TEXT, `plan` TEXT, `coversApps` TEXT, `dataGb` TEXT, `unlimitedData` INTEGER NOT NULL)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
 }

@@ -151,6 +151,23 @@ class PrivacyViewModelsTest {
         assertNull(reader.state.value.apps[ReaderReadinessReducer.UBER]?.lastReadAt)
         assertTrue(db.costProfileDao().observeVersions().first().isNotEmpty()); assertEquals(0, deletes)
     }
+    /**
+     * S-026: "Borrar datos del teléfono" treats the fixed expenses exactly as the weekly car amount: both are costs, which
+     * the erase dialog says are kept ("Tu cuenta, tus costos y tus límites se conservan").
+     */
+    @Test fun `local erase keeps the fixed expenses as it keeps the weekly car amount`() = runBlocking {
+        seed()
+        val day = java.time.LocalDate.parse("2026-12-14")
+        CarCostRepository(db.carCostDao()).save(java.math.BigDecimal(1500), day, 1L)
+        val expenses = mx.kompara.data.settings.FixedExpenseRepository(db.fixedExpenseDao())
+        expenses.save(mx.kompara.data.accounting.ExpenseVersion(0, mx.kompara.data.accounting.ExpenseCategory.PHONE, day,
+            java.math.BigDecimal(299), mx.kompara.data.accounting.PaymentFrequency.MONTH, 1L, "Telcel"))
+        val car = db.carCostDao().versions(); val entries = expenses.get()
+        eraser.erase()
+        assertEquals(0, db.openHelper.readableDatabase.query("SELECT count(*) FROM offers").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(car, db.carCostDao().versions())
+        assertEquals(entries, expenses.get())
+    }
     // TD-V4-33: the erase names what it keeps and what it removes; "Enviar conteos de lectura" stays as the driver left it.
     @Test fun `local erase keeps the driver's choice to send reading counts`() = runBlocking {
         val periodic = { WorkManager.getInstance(context).getWorkInfosForUniqueWork(TelemetryUploadWorker.PERIODIC_WORK_NAME).get().single().state }

@@ -75,4 +75,7 @@ object DatabaseModule {
 
     @Provides
     fun provideMonthlyIncentiveDao(db: KomparaDatabase): mx.kompara.data.db.dao.MonthlyIncentiveDao = db.monthlyIncentiveDao()
+
+    @Provides
+    fun provideFixedExpenseDao(db: KomparaDatabase): mx.kompara.data.db.dao.FixedExpenseDao = db.fixedExpenseDao()
 }

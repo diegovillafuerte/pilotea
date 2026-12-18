@@ -22,13 +22,17 @@ class PeriodMoneyRepository @Inject constructor(
 ) {
     suspend fun snapshot(window: PeriodWindow): PeriodMoney = daySnapshot(window).money
 
+    /** Running costs, the earlier weekly car amount and the fixed expenses (S-026), read inside the caller's transaction. */
+    private suspend fun costSchedule() = CostSchedule(runningCosts.runningVersions(), carCosts.get(),
+        database.fixedExpenseDao().versions().map { it.toDomain() })
+
     fun observeMonth(window: PeriodWindow): kotlinx.coroutines.flow.Flow<MonthMoneySnapshot> =
         database.invalidationTracker.createFlow("offers", "trips", "shifts", "running_cost_versions",
-            "car_cost_versions", "weekly_aggregates", "import_statements", "import_selections").map { monthSnapshot(window) }
+            "car_cost_versions", "fixed_expense_versions", "weekly_aggregates", "import_statements", "import_selections").map { monthSnapshot(window) }
 
     suspend fun monthSnapshot(window: PeriodWindow): MonthMoneySnapshot = database.withTransaction {
         val captured = daySnapshot(window)
-        val costs = CostSchedule(runningCosts.runningVersions(), carCosts.get())
+        val costs = costSchedule()
         val history = database.aggregateDao().allWeekly()
         val statements = database.importDao().statements().map { it.income() } + history.filter { it.source == "IMPORTED" }.mapNotNull { row ->
             val start = runCatching { java.time.LocalDate.parse(row.weekStart) }.getOrNull() ?: return@mapNotNull null
@@ -46,11 +50,11 @@ class PeriodMoneyRepository @Inject constructor(
     /** Week, days, source records and cost versions are read atomically, at the caller's clock. */
     fun observeWeek(window: PeriodWindow): kotlinx.coroutines.flow.Flow<WeekMoneySnapshot> =
         database.invalidationTracker.createFlow("offers", "trips", "shifts", "running_cost_versions",
-            "car_cost_versions", "weekly_aggregates", "import_statements", "import_selections").map { weekSnapshot(window) }
+            "car_cost_versions", "fixed_expense_versions", "weekly_aggregates", "import_statements", "import_selections").map { weekSnapshot(window) }
 
     suspend fun weekSnapshot(window: PeriodWindow): WeekMoneySnapshot = database.withTransaction {
         val captured = daySnapshot(window)
-        val costs = CostSchedule(runningCosts.runningVersions(), carCosts.get())
+        val costs = costSchedule()
         val rows = database.aggregateDao().allWeekly()
         // Legacy imports have no field coverage/payment-basis evidence. Preserve their payment as
         // an explicitly unconfirmed, undated scope; never substitute net/km or infer verification.
@@ -75,7 +79,7 @@ class PeriodMoneyRepository @Inject constructor(
             database.importDao().selections().map { "statement:${it.statementId}" }.filter { id ->
                 (week.contributions + week.paymentOnly).any { it.record.id == id }
             }.toSet(), localStatements.mapNotNull { it.confirmedStatement() },
-            CarWeek.of(costs.car, window, days.map { it?.tripContribution }), captured.unreadFares, captured.unreadFareDays)
+            CarWeek.of(costs, window, days.map { it?.tripContribution }), captured.unreadFares, captured.unreadFareDays)
     }
 
     /** Rows, presentations and money come from one transaction and one as-of instant. */
@@ -87,7 +91,7 @@ class PeriodMoneyRepository @Inject constructor(
         val offers = database.offerDao().withTripEvidence(visibleOffers, trips)
         val records = capturedIncomeRecords(trips, offers, window.asOf.toEpochMilli(), window.zone)
         val shifts = database.shiftDao().overlapping(from, until)
-        val costs = CostSchedule(runningCosts.runningVersions(), carCosts.get())
+        val costs = costSchedule()
         // B-08: an offer seen at 23:59:50 and taken at 00:00:02 keeps its trip's status and cancel control on
         // the day it is listed; its money stays with the day its trip started.
         val counted = trips.mapNotNull { it.offerId }.toSet()
@@ -110,7 +114,7 @@ class PeriodMoneyRepository @Inject constructor(
 
     fun observeToday(asOf: java.time.Instant, zone: java.time.ZoneId): kotlinx.coroutines.flow.Flow<TodayMoneySnapshot> =
         database.invalidationTracker.createFlow(
-            "offers", "trips", "shifts", "offer_presentations", "running_cost_versions", "car_cost_versions").map {
+            "offers", "trips", "shifts", "offer_presentations", "running_cost_versions", "car_cost_versions", "fixed_expense_versions").map {
             database.withTransaction {
                 val date = asOf.atZone(zone).toLocalDate()
                 val today = daySnapshot(PeriodWindow(date, date, asOf, zone))

@@ -99,9 +99,9 @@ data class WeekPresentation(val snapshot: WeekMoneySnapshot) {
         fun share(part: BigDecimal, whole: BigDecimal) =
             if (whole.signum() <= 0) 0f else part.divide(whole, 6, RoundingMode.HALF_UP).toFloat().coerceIn(0f, 1f)
         return if (covered != null) WeekCar(share(bill, car.earned), true,
-            "El coche, cubierto el ${covered.getDisplayName(TextStyle.FULL, weekSpanish)}", Formatters.formatMxnWhole(bill),
+            billCovered(car.holds, covered.getDisplayName(TextStyle.FULL, weekSpanish)), Formatters.formatMxnWhole(bill),
             "Tuyo", Formatters.formatMxnWhole(car.yours!!))
-        else WeekCar(share(car.earned, bill), false, "El coche",
+        else WeekCar(share(car.earned, bill), false, billName(car.holds),
             "${Formatters.formatMxnWhole(car.earned)} de ${Formatters.formatMxnWhole(bill)}",
             if (open) "Te faltan" else "Te faltaron", Formatters.formatMxnWhole(car.missing!!))
     }

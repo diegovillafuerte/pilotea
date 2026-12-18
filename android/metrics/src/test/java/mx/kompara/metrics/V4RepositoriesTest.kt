@@ -197,6 +197,45 @@ class V4RepositoriesTest {
         assertEquals(BigDecimal("13.33"), slices.byApp.getValue("UBER").rate(PreferredMetric.IPK, RateBasis.GROSS)!!.setScale(2, RoundingMode.HALF_UP))
     }
 
+    /**
+     * S-026: fixed expenses add to the week's bill and to nothing else. The same offer gets the same verdict, rate and
+     * counter-offers with every expense saved; the days and the week keep their figures; only the bill changes.
+     */
+    @Test fun `fixed expenses change no verdict, rate or figure, only the week's bill`() = runBlocking {
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine())
+        settings.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 150.0), PreferredMetric.IPK, RateBasis.NET)
+        taken("UBER", "2026-10-12T09:00", 1_000.0, 10.0)
+        taken("DIDI", "2026-10-13T09:00", 600.0, 10.0)
+        val window = PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 18), asOf, zone)
+        // Under the mínimo, so Pon Tu Precio has fares to suggest: $50 for 12 km nets 50 − 12 × 34.1/12 = $15.90, $1.33 a km.
+        val offer = TripOffer("DIDI", 50.0, 2.0, 4.0, 10.0, 20.0)
+        val before = recorder.record("a", at("2026-10-19T14:32"), offer, "OCR", false)
+        assertEquals("RED", before.verdict)
+        // $6 a km needs 72 + 34.10 = $106.10 → $107; $8 a km, 96 + 34.10 = $130.10 → $131.
+        assertEquals(CounterOffers(107, 131), recorder.counterOffers(before))
+        val weekBefore = periods.weekSnapshot(window)
+        val dayBefore = periods.daySnapshot(PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 12), asOf, zone))
+        CarCostRepository(db.carCostDao()).save(BigDecimal(1500), LocalDate.of(2026, 9, 28), 0)
+        val expenses = mx.kompara.data.settings.FixedExpenseRepository(db.fixedExpenseDao())
+        for (category in mx.kompara.data.accounting.ExpenseCategory.entries) expenses.save(mx.kompara.data.accounting.ExpenseVersion(0, category,
+            LocalDate.of(2026, 10, 1), BigDecimal(1200), mx.kompara.data.accounting.PaymentFrequency.MONTH, 0))
+        val after = recorder.record("b", at("2026-10-19T14:33"), offer, "OCR", false)
+        assertEquals(before.verdict, after.verdict)
+        assertEquals(before.evaluation!!.copy(evaluatedAt = 0), after.evaluation!!.copy(evaluatedAt = 0))
+        assertEquals(CounterOffers(107, 131), recorder.counterOffers(after))
+        val weekAfter = periods.weekSnapshot(window)
+        val dayAfter = periods.daySnapshot(PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 12), asOf, zone))
+        assertEquals(weekBefore.money.contributions, weekAfter.money.contributions)
+        assertEquals(weekBefore.money.byApp, weekAfter.money.byApp)
+        assertEquals(weekBefore.days.map { it?.tripContribution }, weekAfter.days.map { it?.tripContribution })
+        assertEquals(dayBefore.money.contributions, dayAfter.money.contributions)
+        assertEquals(weekBefore.car.days, weekAfter.car.days)
+        // 1,500 + 3 × 1,200 × 12 ÷ 52 = 2,330.77
+        assertEquals(null, weekBefore.car.bill)
+        assertEquals(BigDecimal("2330.77"), weekAfter.car.bill!!.setScale(2, RoundingMode.HALF_UP))
+        assertEquals(mx.kompara.data.accounting.BillHolds.CAR_AND_PHONE, weekAfter.car.holds)
+    }
+
     @Test fun `the week carries its car bill`() = runBlocking {
         CarCostRepository(db.carCostDao()).save(BigDecimal(1500), LocalDate.of(2026, 9, 28), 0)
         taken("UBER", "2026-10-12T09:00", 1_000.0, 10.0) // Monday: 1,000 − 28.42 = 971.58
