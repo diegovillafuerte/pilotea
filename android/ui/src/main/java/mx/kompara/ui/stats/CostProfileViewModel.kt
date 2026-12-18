@@ -52,7 +52,9 @@ class CostProfileViewModel @Inject constructor(
     val state = mutable.asStateFlow()
     init {
         load()
-        viewModelScope.launch { settings.settings.collect { prefs -> mutable.update { it.copy(basis = prefs.rateBasis) } } }
+        // TD-V4-110: shown under "El semáforo muestra"; switchBasis's write re-reads the stored basis in its own transaction,
+        // so a basis kept through a failed read can only make a tap do nothing.
+        viewModelScope.launch { settings.settings.retryDisplayReads().collect { prefs -> mutable.update { it.copy(basis = prefs.rateBasis) } } }
         viewModelScope.launch { car.versions.collect { rows ->
             val weekly = CostSchedule(emptyList(), rows.map { it.toDomain() }).carAt(Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate())?.weeklyMxn
             mutable.update { it.copy(car = weekly?.let { amount -> "${Formatters.formatMxnWhole(amount)} a la semana" } ?: "Sin agregar") }
