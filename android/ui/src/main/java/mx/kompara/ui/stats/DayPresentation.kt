@@ -127,15 +127,15 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
         val km = raw.distanceKm?.takeUnless { legacy }
         val minutes = raw.durationMin?.takeIf { it > 0 && !legacy }
         val expense = km?.toBigDecimal()?.let { cost?.inputs?.costPerKm?.multiply(it) }
-        // F9: the whole pesos shown add up. When the amount is the fare less this cost, the cost takes the rounding (its
-        // exact km × rate is under it): $185.40 − $24.90 = $160.50 showed $185 − $25 = $161.
+        // F9: $185.40 − $24.90 = $160.50 shows $185 − $25 and $161. As in Cómo se calculó, each figure is rounded on its
+        // own and the sheet says why they do not add up, when the amount is the fare less this cost; the same trip shows
+        // the same cost on both (the final review's screens lens).
         val fare = raw.fareMxn?.takeUnless { legacy }?.toBigDecimal()
         val amount = evaluation?.contribution?.toBigDecimalOrNull()?.takeIf { row.contributionLabel != null }
-        val shownExpense = if (expense == null || fare == null || amount == null ||
-            fare.subtract(expense).subtract(amount).abs() > BigDecimal("0.01")) expense
-            else fare.setScale(0, RoundingMode.HALF_UP).subtract(amount.setScale(0, RoundingMode.HALF_UP))
+        val note = if (expense == null || fare == null || amount == null ||
+            fare.subtract(expense).subtract(amount).abs() > BigDecimal("0.01")) null else roundingNote(fare, expense, amount)
         val running = CalculationRow(if (cost?.inputs?.mode == RunningCostMode.ELECTRIC) "Energía y desgaste" else "Gasolina y desgaste",
-            shownExpense?.negate()?.let(Formatters::formatMxnWhole) ?: "—",
+            expense?.negate()?.let(Formatters::formatMxnWhole) ?: "—",
             if (km != null && cost?.inputs?.costPerKm != null) "${Formatters.formatKm(km)} × ${Formatters.formatMxn(cost.inputs.costPerKm!!)}"
             else "No conservamos todos los datos del cálculo")
         val otherMetric = if (metric == PreferredMetric.IPK) PreferredMetric.IPH else PreferredMetric.IPK
@@ -158,7 +158,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
             CalculationRow("Tarifa", raw.fareMxn?.takeUnless { legacy }?.let(Formatters::formatMxnWhole) ?: "—",
                 if (raw.paymentBasis != "DRIVER_PAYMENT") "No confirmamos que sea tu pago" else null),
             running, other,
-            trip?.id?.takeIf { row.outcome == OfferOutcome.ACCEPTED && trip.lifecycle in ELIGIBLE_TRIP_LIFECYCLES })
+            trip?.id?.takeIf { row.outcome == OfferOutcome.ACCEPTED && trip.lifecycle in ELIGIBLE_TRIP_LIFECYCLES }, note)
     }
 }
 
@@ -205,4 +205,6 @@ data class OfferDetailModel(
     val offerId: Long, val mark: OfferMarkState, val title: String, val label: String?, val amount: String?,
     val rate: String?, val why: String, val suppression: String?,
     val fare: CalculationRow, val running: CalculationRow, val other: CalculationRow?, val cancellableTripId: Long?,
+    /** [ROUNDING_NOTE] when the whole pesos shown do not add up. */
+    val note: String? = null,
 )
