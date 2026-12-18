@@ -1264,7 +1264,7 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK` in production.
 - **Context:** S-025. The prompt (`ASK_SYSTEM_PROMPT`) and effort `low` are untested against real driver questions; every test fakes the model.
 - **Why deferred:** needs an API key, a set of real questions over real fact sheets, and the founder's judgement on the Spanish.
-- **When to fix:** before switching it on: a live check that the API accepts the exact request, the cache is read on the second request, latency and thinking tokens at `low`, answer quality in Mexican Spanish, injection questions answered as out of scope, and the validator's pass rate (on the server and, through `AskAnswerCheck`, on the phone).
+- **When to fix:** before switching it on: a live check that the API accepts the exact request, the cache is read on the second request, latency and thinking tokens at `low`, answer quality in Mexican Spanish, injection questions answered as out of scope, questions about a live offer refused as out of scope (both checks would pass "Acepta esta oferta si supera tu meta de {ajustes.meta}.", so only the model keeps that line), and the validator's pass rate (on the server and, through `AskAnswerCheck`, on the phone).
 
 ## TD-V4-85: decide whether asking needs sign-in before Ask Kompara is switched on
 
@@ -1290,14 +1290,14 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 ## TD-V4-88: the privacy policy and Play data safety do not mention Ask Kompara yet
 
 - **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK`.
-- **Context:** S-025. After consent, the question and a summary of the driver's figures go to Claude (Anthropic) through Kompara's server; voice dictation is the phone's own service. `docs/privacy-policy.md` and `docs/play-compliance.md` were left untouched as asked; B-095's report has the exact lines they and the data safety form would need. The in-app consent and Tus datos already say it. Play's AI-generated content policy may also ask for a way to report an answer from inside the app; the screen has none (answers are constrained to the app's own figures in a fixed alphabet, but they are still model-written).
+- **Context:** S-025. After consent, the question exactly as typed or spoken and a summary of the driver's figures go to Claude (Anthropic) through Kompara's server, with the install's identifier (`X-Device-Id`, which the server links to the account of a signed-in driver) to count the day's questions; voice dictation is the phone's own service. `docs/privacy-policy.md` and `docs/play-compliance.md` were left untouched as asked; B-095's report has the exact lines they and the data safety form would need. The in-app consent and Tus datos already say it. Play's AI-generated content policy may also ask for a way to report an answer from inside the app; the screen has none (answers are constrained to the app's own figures in a fixed alphabet, but they are still model-written).
 - **Why deferred:** both documents wait on counsel (B-038).
 - **When to fix:** before switching it on: add the lines, have counsel read them (and say whether a report control is needed), and update the Play data safety answers in the same release.
 
 ## TD-V4-89: Ask Kompara's voice has not been tried on a phone
 
 - **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK`.
-- **Context:** S-025. The speech activity, the text-to-speech engine and the network-voice avoidance are tested on Robolectric only. Unknown on the S25: whether Google's dictation hears es-MX well in a car, whether the speech engine reads "$1,234", "−$266" and "4 h 50 min" as pesos and hours, whether an on-device Spanish voice exists (else the answer is read by a network voice, or not at all), whether speech stops at once when the screen leaves, and how TalkBack reads a reply as it arrives.
+- **Context:** S-025. Tested on Robolectric: `TtsSpeaker`'s own voice choice and fallbacks against Robolectric's `TextToSpeech` shadow (an installed Spanish voice chosen over a network one, silence with only network voices, a voice still to download, network synthesis, no Spanish voice, a failed start or a refused `setVoice`, and the active voice checked again before each answer; `TtsSpeakerTest`), and whether the phone has a speech activity (`AskScreenTest`). Not tested anywhere: a real engine's voices and their features, and the dictation itself. Unknown on the S25: whether Google's dictation hears es-MX well in a car, whether the installed Spanish voice reads "$1,234", "−$217" and "4 h 50 min" as pesos and hours, whether the S25 has an installed Spanish voice at all (without one the answer is shown and not read), whether speech stops at once when the screen leaves, and how TalkBack reads a reply as it arrives.
 - **Why deferred:** no device in this run.
 - **When to fix:** before switching it on: a device session with the server on staging, at 1× and 2× text.
 
@@ -1308,9 +1308,16 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Why deferred:** a figure no screen shows would be a second calculation, which the rule forbids.
 - **When to fix:** when a screen gains a figure (for example weekday × hour), add its fact from that screen's presentation.
 
-## TD-V4-91: the entry icon follows a config cached for up to 6 hours
+## TD-V4-91: the entry icon follows a cached config that switching Ask off does not reach
 
 - **Date / severity:** 2026-12-18 / Low.
-- **Context:** S-025. `askEnabled` comes from `GET /v1/config/app` through `PaywallConfigRepository`, refreshed at start with its 6-hour TTL. After the founder switches Ask on, the icon can take up to 6 hours to appear; after switching it off, a phone can show the icon that long, and a question then gets "Por ahora no puedo contestar" (the route answers 404).
-- **Why deferred:** harmless either way; a shorter TTL polls a near-static flag.
-- **When to fix:** if switching it off must be immediate: hide the icon after a 404 from `POST /v1/ask`, or force a config refresh when the screen opens.
+- **Context:** S-025 (corrected after Codex's review). `askEnabled` comes from `GET /v1/config/app` through `PaywallConfigRepository`, refreshed only at application start, and only past its 6-hour TTL. The 6 hours are not a bound: while the app's process stays alive no refresh runs, and a failed refresh keeps the last answer, so after the founder switches Ask off a phone can keep the icon for as long as that lasts. An open Ask screen keeps taking questions, which get "Por ahora no puedo contestar" (the route answers 404). Switching it on can likewise take until the next start past the TTL.
+- **Why deferred:** nothing wrong is said either way; the server is the gate.
+- **When to fix:** before relying on the switch to take Ask away: refresh the config when the app comes to the foreground, and hide the icon (and close the screen's input) after a definitive 404 from `POST /v1/ask`.
+
+## TD-V4-92: Android's Recents thumbnail can show an Ask Kompara conversation
+
+- **Date / severity:** 2026-12-18 / Low.
+- **Context:** S-025, Codex review. Kompara stores nothing of a question or a reply, but Android takes a thumbnail of the screen for Recents as it does for any app, so the conversation on screen when the driver leaves can show there until the task is replaced or closed.
+- **Why deferred:** it is the system's, as for every screen; the figures are the driver's own and on their own phone.
+- **When to fix:** if the founder wants it hidden: on API 33+ call `Activity.setRecentsScreenshotEnabled(false)` while the Ask screen is open (and back on when it closes); older versions would need `FLAG_SECURE`, which the app does not use (it would block the driver's own screenshots, `docs/play-compliance.md`).
