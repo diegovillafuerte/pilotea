@@ -25,7 +25,8 @@ backend/
     index.ts            # server entrypoint (boots Hono on PORT)
     shutdown.ts         # SIGTERM/SIGINT drain: finish in-flight requests, close the pool, exit
     app.ts              # createApp(db) — wires routes; testable factory
-    features.ts         # ENABLE_IMPORTS / ENABLE_BILLING / ENABLE_REFERRALS (all off by default)
+    features.ts         # ENABLE_IMPORTS / ENABLE_BILLING / ENABLE_REFERRALS / ENABLE_ASK (all off by default)
+    ask/ask.ts          # Ask Kompara: prompt, Claude call, answer validator (route: routes/ask.ts)
     db/
       schema.ts         # Drizzle schema v1
       client.ts         # runtime Postgres client (lazy)
@@ -90,7 +91,7 @@ drizzle's migrator applies only the journal entries dated (`when` in
 every earlier one; `src/db/migrations.test.ts` fails otherwise, and it also
 stops a database after every entry and checks that migrating it to the end
 gives the full schema. Never edit an applied migration or its date. Apply
-migrations only with `pnpm db:migrate`: 0011 to 0013 create their objects
+migrations only with `pnpm db:migrate`: 0011 to 0013 (and 0017's two Ask Kompara counter tables) create their objects
 without checking for them first, so running their SQL by hand on a database
 that already has them fails.
 
@@ -132,7 +133,8 @@ until both are done.
 1. Confirm the start-up settings in Render. `kompara-backend` needs all four
    `TWILIO_*` values (the approved WhatsApp sender, with or without its
    `whatsapp:` prefix, never the sandbox's `+14155238886`; an approved `HX…`
-   template SID) and all four `R2_*` values (see Setup). Render's build runs
+   template SID) and all four `R2_*` values (see Setup), plus
+   `ANTHROPIC_API_KEY` if `ENABLE_ASK=true` (see `POST /v1/ask`). Render's build runs
    `pnpm db:migrate` before `pnpm start` checks them, so a missing value leaves
    the database migrated and the new instance down (the previous one keeps
    serving).
@@ -195,6 +197,7 @@ again.
 | POST | `/v1/referrals/redeem` | redeem a referral/partner code (bearer) — see below. Off unless `ENABLE_REFERRALS=true` |
 | POST | `/v1/admin/partners` | mint a partner code (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
 | GET | `/v1/admin/partners` | partner attribution export (ADMIN_TOKEN). Off unless `ENABLE_REFERRALS=true` |
+| POST | `/v1/ask` | "Ask Kompara": words an answer from facts the phone computed (`X-Device-Id`) — see below. Off unless `ENABLE_ASK=true` |
 
 The Android 0.3.x app calls none of the routes marked "Off unless": each is
 mounted only when its variable is exactly `true` (`src/features.ts`) and
@@ -229,6 +232,83 @@ parser-config posture used by the Android capture engine). Requires
 real Anthropic call (so a key is still needed for a live call).
 
 Secrets are provided via env only and are never committed.
+
+### `POST /v1/ask` — Ask Kompara (S-025)
+
+The app computes every number; the model only words the answer. The phone
+sends the driver's question and the facts it computed; the answer comes back
+as a template in which every figure is a `{fact_id}` placeholder, and the
+phone substitutes the values, so an answer can only show figures the app
+itself shows. The model never calculates, never invents a figure and never
+judges a live trip offer. Authenticated with `X-Device-Id` (a registered
+device; no account needed).
+
+Request (anything else is a 400 `{ "error": "invalid_request" }`):
+
+```json
+{
+  "question": "¿Cómo me fue hoy?",
+  "facts": [
+    { "id": "hoy.viajes_pago", "label": "Hoy: lo que pagaron tus viajes, menos gasolina y desgaste", "value": "$1,234" }
+  ],
+  "missing": ["Aún no hay viajes de esta semana"]
+}
+```
+
+- `question`: 1 to 300 characters after trimming.
+- `facts`: 0 to 150; `id` matches `^[a-z][a-z0-9_.]{0,63}$` and is unique;
+  `label` 1 to 160 characters; `value` 1 to 60.
+- `missing` (optional): up to 20 strings of up to 160 characters, things the
+  app has no data for.
+
+The body is bounded at 64 KiB like every route but imports (413 over it). A
+request at every bound in ASCII is about 51 KB; one at every bound written
+mostly in multi-byte characters can pass 64 KiB.
+
+Response 200: `{ "kind": "answer" | "missing_data" | "out_of_scope", "answer": "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes." }`.
+`answer` is 1 to 500 characters of Mexican Spanish. Before it is returned the
+server checks that every `{...}` names a fact id of the request, and that no
+digit (any Unicode numeric character) and no number word of `NUMBER_WORDS` in
+`src/ask/ask.ts` appears outside a placeholder. A reply that fails, a model
+refusal, a `max_tokens` stop, a reply that is not JSON, or an upstream error
+(after the SDK's own retries) answers 503 `{ "error": "unavailable" }`.
+
+The model call (`src/ask/ask.ts`): one request to `ASK_MODEL`, effort `low`,
+structured output `{ kind, answer }`, a fixed (cached) system prompt with the
+question and facts in the user message, and the server-side refusal fallback
+(`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`).
+
+Settings, read at start-up when `ENABLE_ASK=true`:
+
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Required: the server refuses to start without it (blank counts as unset) |
+| `ASK_MODEL` | `claude-opus-5-5` | |
+| `ASK_DAILY_CAP` | `20` | Requests per device per calendar day in Mexico City; over it, 429 `{ "error": "daily_limit" }` |
+| `ASK_GLOBAL_DAILY_CAP` | `2000` | Requests across every device per day; over it, 503 `{ "error": "unavailable" }` |
+
+A cap that is not a whole number from 1 to 999999999 also stops start-up. Both
+caps are checked before the model is called and count each accepted request
+(one that passed auth and validation), whether or not the model then answers.
+Each counter is one `INSERT … ON CONFLICT DO UPDATE … WHERE count < cap
+RETURNING count`, and both run in one transaction, so concurrent requests
+cannot pass a cap and a request the global cap refuses gives its device count
+back.
+
+**What is stored and logged.** Only counters: `ask_device_counts` (device id,
+Mexico City day, count; earlier days' rows are deleted on the way, and a
+device's rows go with it, so account deletion removes them) and
+`ask_global_counts` (day, count; kept as a daily usage record). The question,
+the facts and the answer are never stored or logged, not even on errors: each
+request logs one JSON line with `"event":"ask"`, its outcome (`answered` with
+its kind, `daily_limit`, `global_limit`, `refusal` with its category,
+`max_tokens`, `unexpected_stop`, `parse_failed`, `invalid_output` with the
+rule that failed, `upstream_error` with the error class and status), and the
+token usage (input, output, cache read and write, thinking, the model that
+served it and whether a fallback did). The SDK client is built with its own
+logging capped at `warn` and OpenTelemetry off, so `ANTHROPIC_LOG=debug` or a
+tracing setup cannot write the bodies either. Anthropic receives the question
+and facts to answer them.
 
 ### Referrals & partners (B-056)
 

@@ -1,0 +1,521 @@
+/**
+ * POST /v1/ask tests — pglite database, fake model client, no network.
+ *
+ * Covers: the flag (404 when off), start-up settings, device auth (401), every body bound (400),
+ * the happy path (the model's template returned untouched), every 503 the model can cause, the
+ * per-device cap (429) and its Mexico City day, the global cap, concurrency against both caps, and
+ * that nothing of a request's body reaches the logs or the database.
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from "vitest";
+import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { eq, sql } from "drizzle-orm";
+import Anthropic from "@anthropic-ai/sdk";
+import { createApp } from "../app.js";
+import { askDeviceCounts, askGlobalCounts, devices } from "../db/schema.js";
+import { makeTestDb, type TestDb } from "../test/db.js";
+import { askRoutes, askSettingsFromEnv, type AskSettings } from "./ask.js";
+import { ASK_SYSTEM_PROMPT, type AskModel, type AskModelReply } from "../ask/ask.js";
+
+type AppDb = Parameters<typeof createApp>[0];
+
+const ANSWER = { kind: "answer", answer: "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes." };
+
+function reply(text: string, overrides: Partial<AskModelReply> = {}): AskModelReply {
+  return {
+    stopReason: "end_turn",
+    refusalCategory: null,
+    text,
+    model: "claude-opus-5-5",
+    fallback: false,
+    usage: {
+      inputTokens: 1000,
+      outputTokens: 80,
+      cacheReadInputTokens: 900,
+      cacheCreationInputTokens: 0,
+      thinkingTokens: 30,
+    },
+    ...overrides,
+  };
+}
+
+class FakeModel implements AskModel {
+  calls: { system: string; user: string }[] = [];
+  respond: () => Promise<AskModelReply> = async () => reply(JSON.stringify(ANSWER));
+
+  async complete(prompt: { system: string; user: string }): Promise<AskModelReply> {
+    this.calls.push(prompt);
+    return this.respond();
+  }
+}
+
+let db: TestDb;
+let model: FakeModel;
+let deviceId: string;
+let consoleSpies: MockInstance[];
+
+/** Everything written to the console during the test, one entry per call. */
+function logged(): string[] {
+  return consoleSpies.flatMap((spy) => spy.mock.calls).map((args) => args.map(String).join(" "));
+}
+
+const SETTINGS: AskSettings = { model: "claude-opus-5-5", dailyCap: 20, globalDailyCap: 2000 };
+
+function buildApp(settings: Partial<AskSettings> = {}): Hono {
+  const app = new Hono();
+  app.route("/v1", askRoutes(db as unknown as AppDb, { ...SETTINGS, ...settings }, model));
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    throw err;
+  });
+  return app;
+}
+
+function validBody(overrides: Record<string, unknown> = {}) {
+  return {
+    question: "¿Cómo me fue hoy?",
+    facts: [
+      { id: "hoy.viajes_pago", label: "Hoy: lo que pagaron tus viajes, menos gasolina y desgaste", value: "$1,234" },
+      { id: "hoy.viajes", label: "Hoy: viajes", value: "9" },
+    ],
+    missing: ["Aún no hay viajes de esta semana"],
+    ...overrides,
+  };
+}
+
+function post(app: Hono, body: unknown, device: string | null = deviceId) {
+  return app.request("/v1/ask", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(device === null ? {} : { "x-device-id": device }) },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+async function registerDevice(): Promise<string> {
+  const id = randomUUID();
+  await db.insert(devices).values({ deviceId: id, lastSeenAt: new Date() });
+  return id;
+}
+
+async function deviceCount(id: string): Promise<number> {
+  const rows = await db.select().from(askDeviceCounts).where(eq(askDeviceCounts.deviceId, id));
+  return rows.reduce((sum, row) => sum + row.count, 0);
+}
+
+async function globalCount(): Promise<number> {
+  const rows = await db.select().from(askGlobalCounts);
+  return rows.reduce((sum, row) => sum + row.count, 0);
+}
+
+beforeEach(async () => {
+  consoleSpies = (["log", "info", "warn", "error", "debug", "trace"] as const).map((method) =>
+    vi.spyOn(console, method).mockImplementation(() => {}),
+  );
+  db = await makeTestDb();
+  model = new FakeModel();
+  deviceId = await registerDevice();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("the ENABLE_ASK flag", () => {
+  const none = { imports: false, billing: false, referrals: false, ask: false };
+
+  it("leaves POST /v1/ask answering 404 when off", async () => {
+    const app = createApp(db as unknown as AppDb, undefined, undefined, none);
+    const res = await post(app as unknown as Hono, validBody());
+    expect(res.status).toBe(404);
+  });
+
+  it("refuses to build the app when on without ANTHROPIC_API_KEY", () => {
+    const saved = process.env.ANTHROPIC_API_KEY;
+    try {
+      process.env.ANTHROPIC_API_KEY = "  ";
+      expect(() => createApp(db as unknown as AppDb, undefined, undefined, { ...none, ask: true })).toThrow(
+        /ANTHROPIC_API_KEY/,
+      );
+    } finally {
+      if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = saved;
+    }
+  });
+});
+
+describe("askSettingsFromEnv", () => {
+  it("defaults the model to claude-opus-5-5 and the caps to 20 and 2000", () => {
+    expect(askSettingsFromEnv({ ANTHROPIC_API_KEY: "k" })).toEqual({
+      model: "claude-opus-5-5",
+      dailyCap: 20,
+      globalDailyCap: 2000,
+    });
+  });
+
+  it("reads ASK_MODEL, ASK_DAILY_CAP and ASK_GLOBAL_DAILY_CAP", () => {
+    expect(
+      askSettingsFromEnv({
+        ANTHROPIC_API_KEY: "k",
+        ASK_MODEL: "claude-sonnet-5-5",
+        ASK_DAILY_CAP: "5",
+        ASK_GLOBAL_DAILY_CAP: "300",
+      }),
+    ).toEqual({ model: "claude-sonnet-5-5", dailyCap: 5, globalDailyCap: 300 });
+  });
+
+  it.each(["0", "-1", "2.5", "abc", "1e3", "1000000000"])("refuses a cap of %s", (value) => {
+    expect(() => askSettingsFromEnv({ ANTHROPIC_API_KEY: "k", ASK_DAILY_CAP: value })).toThrow(/ASK_DAILY_CAP/);
+    expect(() => askSettingsFromEnv({ ANTHROPIC_API_KEY: "k", ASK_GLOBAL_DAILY_CAP: value })).toThrow(
+      /ASK_GLOBAL_DAILY_CAP/,
+    );
+  });
+
+  it("refuses to start without the key", () => {
+    expect(() => askSettingsFromEnv({})).toThrow(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe("device auth", () => {
+  it.each([
+    ["a missing device id", null],
+    ["a malformed device id", "not-a-uuid"],
+    ["an unregistered device", "00000000-0000-4000-8000-000000000000"],
+  ])("answers 401 for %s, and counts nothing", async (_case, device) => {
+    const res = await post(buildApp(), validBody(), device);
+    expect(res.status).toBe(401);
+    expect(model.calls).toHaveLength(0);
+    expect(await globalCount()).toBe(0);
+  });
+});
+
+describe("a device's counts never outlive it", () => {
+  it("go with the device when it is deleted (account deletion)", async () => {
+    expect((await post(buildApp(), validBody())).status).toBe(200);
+    await db.delete(devices).where(eq(devices.deviceId, deviceId));
+    expect(await db.select().from(askDeviceCounts)).toHaveLength(0);
+  });
+
+  it("answer 401 and count nothing when the device goes after the device check", async () => {
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== "transaction") return Reflect.get(target, prop, receiver);
+        return async (...args: Parameters<TestDb["transaction"]>) => {
+          await target.delete(devices).where(eq(devices.deviceId, deviceId));
+          return target.transaction(...args);
+        };
+      },
+    });
+    const app = new Hono();
+    app.route("/v1", askRoutes(racing as unknown as AppDb, SETTINGS, model));
+    app.onError((err, c) => {
+      if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+      throw err;
+    });
+    const res = await post(app, validBody());
+    expect(res.status).toBe(401);
+    expect(model.calls).toHaveLength(0);
+    expect(await db.select().from(askDeviceCounts)).toHaveLength(0);
+    expect(await globalCount()).toBe(0);
+  });
+});
+
+describe("request body bounds", () => {
+  const fact = (i: number) => ({ id: `f.n${i}`, label: "Etiqueta", value: "$1" });
+
+  it.each([
+    ["a missing question", { question: undefined }],
+    ["a question that is only spaces", { question: "   " }],
+    ["a question over 300 characters", { question: "a".repeat(301) }],
+    ["a question that is not a string", { question: 5 }],
+    ["missing facts", { facts: undefined }],
+    ["151 facts", { facts: Array.from({ length: 151 }, (_, i) => fact(i)) }],
+    ["an id starting with a digit", { facts: [{ id: "1hoy", label: "L", value: "V" }] }],
+    ["an id with an upper-case letter", { facts: [{ id: "hoy.Viajes", label: "L", value: "V" }] }],
+    ["an id with a hyphen", { facts: [{ id: "hoy-viajes", label: "L", value: "V" }] }],
+    ["an id over 64 characters", { facts: [{ id: `a${"b".repeat(64)}`, label: "L", value: "V" }] }],
+    ["an empty id", { facts: [{ id: "", label: "L", value: "V" }] }],
+    ["duplicate ids", { facts: [fact(1), fact(1)] }],
+    ["an empty label", { facts: [{ id: "a", label: "", value: "V" }] }],
+    ["a label over 160 characters", { facts: [{ id: "a", label: "l".repeat(161), value: "V" }] }],
+    ["an empty value", { facts: [{ id: "a", label: "L", value: "" }] }],
+    ["a value over 60 characters", { facts: [{ id: "a", label: "L", value: "v".repeat(61) }] }],
+    ["a fact with another key", { facts: [{ id: "a", label: "L", value: "V", unit: "km" }] }],
+    ["21 missing items", { missing: Array.from({ length: 21 }, () => "x") }],
+    ["a missing item over 160 characters", { missing: ["m".repeat(161)] }],
+    ["a missing item that is not a string", { missing: [3] }],
+    ["another top-level key", { history: [] }],
+  ])("answers 400 for %s, before counting or calling the model", async (_case, overrides) => {
+    const res = await post(buildApp(), validBody(overrides));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_request" });
+    expect(model.calls).toHaveLength(0);
+    expect(await globalCount()).toBe(0);
+  });
+
+  it("answers 400 for a body that is not JSON", async () => {
+    const res = await post(buildApp(), "{not json");
+    expect(res.status).toBe(400);
+    expect(model.calls).toHaveLength(0);
+  });
+
+  it("accepts every bound at its limit, no facts, and no missing list", async () => {
+    const app = buildApp();
+    const atLimits = {
+      question: ` ${"q".repeat(300)} `,
+      facts: [
+        { id: `a${"b".repeat(63)}`, label: "l".repeat(160), value: "v".repeat(60) },
+        ...Array.from({ length: 149 }, (_, i) => fact(i)),
+      ],
+      missing: Array.from({ length: 20 }, () => "m".repeat(160)),
+    };
+    model.respond = async () => reply(JSON.stringify({ kind: "answer", answer: "Listo." }));
+    expect((await post(app, atLimits)).status).toBe(200);
+    model.respond = async () => reply(JSON.stringify({ kind: "missing_data", answer: "Aún no tengo datos." }));
+    expect((await post(app, { question: "¿Cómo voy?", facts: [] })).status).toBe(200);
+  });
+});
+
+describe("answering", () => {
+  it("returns the model's template untouched", async () => {
+    const res = await post(buildApp(), validBody());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(ANSWER);
+    expect(model.calls).toHaveLength(1);
+    expect(await deviceCount(deviceId)).toBe(1);
+    expect(await globalCount()).toBe(1);
+  });
+
+  it("sends the question, facts and missing items in the user message, and a fixed system prompt", async () => {
+    const app = buildApp();
+    await post(app, validBody());
+    await post(
+      app,
+      validBody({
+        question: "¿Y esta semana?",
+        facts: [{ id: "semana.horas", label: "Semana: horas conectado", value: "31 h" }],
+        missing: [],
+      }),
+    );
+    expect(model.calls).toHaveLength(2);
+    const [first, second] = model.calls as [{ system: string; user: string }, { system: string; user: string }];
+
+    expect(first.system).toBe(ASK_SYSTEM_PROMPT);
+    expect(second.system).toBe(first.system);
+    expect(first.system).not.toContain("¿Cómo me fue hoy?");
+
+    const data = JSON.parse(first.user.slice(first.user.indexOf("\n") + 1));
+    expect(data).toEqual({
+      question: "¿Cómo me fue hoy?",
+      facts: validBody().facts,
+      missing: ["Aún no hay viajes de esta semana"],
+    });
+    expect(second.user).toContain("¿Y esta semana?");
+    expect(second.user).toContain("semana.horas");
+    expect(second.user).toContain("Semana: horas conectado");
+    expect(second.user).toContain("31 h");
+  });
+
+  it("sends the question trimmed", async () => {
+    await post(buildApp(), validBody({ question: "  ¿Cómo voy?  " }));
+    expect(model.calls[0]!.user).toContain('"question":"¿Cómo voy?"');
+  });
+
+  const failures: [string, () => Promise<AskModelReply>][] = [
+    ["a placeholder for a fact the request did not send", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: "Llevas {hoy.km}." }))],
+    ["a digit outside a placeholder", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: "Llevas 9 viajes por {hoy.viajes_pago}." }))],
+    ["a number word outside a placeholder", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: "Llevas nueve viajes por {hoy.viajes_pago}." }))],
+    ["an answer over 500 characters", async () =>
+      reply(JSON.stringify({ kind: "answer", answer: `Llevas {hoy.viajes}${" y más".repeat(100)}.` }))],
+    ["an unknown kind", async () => reply(JSON.stringify({ kind: "advice", answer: "Descansa." }))],
+    ["a reply that is not JSON", async () => reply("Hoy llevas {hoy.viajes}.")],
+    ["a refusal", async () => reply("", { stopReason: "refusal", refusalCategory: "cyber" })],
+    ["a max_tokens stop", async () => reply('{"kind":"answer","answer":"Hoy lle', { stopReason: "max_tokens" })],
+    ["another stop reason", async () => reply(JSON.stringify(ANSWER), { stopReason: "pause_turn" })],
+    ["an upstream API error", async () => {
+      throw new Anthropic.InternalServerError(529, { type: "overloaded_error" }, "Overloaded", new Headers());
+    }],
+    ["a connection error", async () => {
+      throw new Anthropic.APIConnectionError({ message: "Connection error." });
+    }],
+  ];
+
+  it.each(failures)("answers 503 unavailable for %s, and the request still counts", async (_case, respond) => {
+    model.respond = respond;
+    const res = await post(buildApp(), validBody());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "unavailable" });
+    expect(model.calls).toHaveLength(1);
+    expect(await deviceCount(deviceId)).toBe(1);
+  });
+});
+
+describe("the per-device daily cap", () => {
+  it("answers 429 daily_limit on the request after the cap, without calling the model; another device is unaffected", async () => {
+    const app = buildApp({ dailyCap: 3 });
+    for (let i = 0; i < 3; i++) expect((await post(app, validBody())).status).toBe(200);
+
+    const over = await post(app, validBody());
+    expect(over.status).toBe(429);
+    expect(await over.json()).toEqual({ error: "daily_limit" });
+    expect(model.calls).toHaveLength(3);
+    expect(await deviceCount(deviceId)).toBe(3);
+
+    const other = await registerDevice();
+    expect((await post(app, validBody(), other)).status).toBe(200);
+  });
+
+  it("starts again at midnight in Mexico City, not at midnight UTC", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const app = buildApp({ dailyCap: 1 });
+
+    vi.setSystemTime(new Date("2026-12-18T23:30:00Z")); // 17:30 on the 18th in Mexico City
+    expect((await post(app, validBody())).status).toBe(200);
+
+    vi.setSystemTime(new Date("2026-12-19T00:30:00Z")); // a new UTC day; still 18:30 on the 18th there
+    expect((await post(app, validBody())).status).toBe(429);
+
+    vi.setSystemTime(new Date("2026-12-19T05:59:00Z")); // 23:59 on the 18th there
+    expect((await post(app, validBody())).status).toBe(429);
+
+    vi.setSystemTime(new Date("2026-12-19T06:00:00Z")); // 00:00 on the 19th there
+    expect((await post(app, validBody())).status).toBe(200);
+
+    // The 18th's device row is gone; the global rows stay, one per day.
+    const rows = await db.select().from(askDeviceCounts);
+    expect(rows).toEqual([{ deviceId, day: "2026-12-19", count: 1 }]);
+    const totals = await db.select().from(askGlobalCounts).orderBy(askGlobalCounts.day);
+    expect(totals).toEqual([
+      { day: "2026-12-18", count: 1 },
+      { day: "2026-12-19", count: 1 },
+    ]);
+  });
+});
+
+describe("the global daily cap", () => {
+  it("answers 503 unavailable once every device together reaches it, and gives back that device's count", async () => {
+    const app = buildApp({ globalDailyCap: 2 });
+    const second = await registerDevice();
+    const third = await registerDevice();
+    expect((await post(app, validBody())).status).toBe(200);
+    expect((await post(app, validBody(), second)).status).toBe(200);
+
+    const over = await post(app, validBody(), third);
+    expect(over.status).toBe(503);
+    expect(await over.json()).toEqual({ error: "unavailable" });
+    expect(model.calls).toHaveLength(2);
+    expect(await globalCount()).toBe(2);
+    expect(await deviceCount(third)).toBe(0);
+    expect(logged()).toContainEqual(expect.stringContaining('"outcome":"global_limit"'));
+  });
+});
+
+describe("concurrent requests", () => {
+  it("cannot pass a device's cap", async () => {
+    const app = buildApp({ dailyCap: 3 });
+    const results = await Promise.all(Array.from({ length: 10 }, () => post(app, validBody())));
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 200, 200, 429, 429, 429, 429, 429, 429, 429]);
+    expect(model.calls).toHaveLength(3);
+    expect(await deviceCount(deviceId)).toBe(3);
+    expect(await globalCount()).toBe(3);
+  });
+
+  it("cannot pass the global cap, and devices refused by it keep no count", async () => {
+    const app = buildApp({ globalDailyCap: 4 });
+    const ids = [deviceId, ...(await Promise.all(Array.from({ length: 7 }, registerDevice)))];
+    const results = await Promise.all(ids.map((id) => post(app, validBody(), id)));
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 200, 200, 200, 503, 503, 503, 503]);
+    expect(model.calls).toHaveLength(4);
+    expect(await globalCount()).toBe(4);
+    const perDevice = await Promise.all(ids.map(deviceCount));
+    expect(perDevice.reduce((a, b) => a + b, 0)).toBe(4);
+  });
+});
+
+describe("privacy: nothing from the request body is logged or stored", () => {
+  const MARK = {
+    question: "zqxmarkquestion",
+    id: "zqxmarkid",
+    label: "zqxmarklabel",
+    value: "zqxmarkvalue",
+    missing: "zqxmarkmissing",
+    answer: "zqxmarkanswer",
+  };
+  const marked = {
+    question: `¿Qué tal ${MARK.question}?`,
+    facts: [{ id: MARK.id, label: MARK.label, value: MARK.value }],
+    missing: [MARK.missing],
+  };
+
+  async function everyRow(): Promise<string> {
+    const tables = await db.execute<{ table_name: string }>(
+      sql`select table_name from information_schema.tables where table_schema = 'public'`,
+    );
+    const dumps: string[] = [];
+    for (const { table_name } of tables.rows) {
+      const rows = await db.execute(sql.raw(`select * from "${table_name}"`));
+      dumps.push(JSON.stringify(rows.rows));
+    }
+    return dumps.join("\n");
+  }
+
+  it("on every outcome, in the logs and in every table", async () => {
+    const app = buildApp({ dailyCap: 8 });
+    const outcomes: (() => Promise<AskModelReply>)[] = [
+      async () => reply(JSON.stringify({ kind: "answer", answer: `Llevas {${MARK.id}}, ${MARK.answer}.` })),
+      async () => reply(JSON.stringify({ kind: "answer", answer: `Llevas 9, ${MARK.answer}.` })),
+      async () => reply(`${MARK.answer} is not JSON`),
+      async () => reply(`{"kind":"answer","answer":"${MARK.answer}`, { stopReason: "max_tokens" }),
+      async () => reply(MARK.answer, { stopReason: "refusal", refusalCategory: "bio" }),
+      async () => {
+        throw new Anthropic.BadRequestError(400, { message: MARK.question }, `bad: ${MARK.question}`, new Headers());
+      },
+      async () => {
+        throw new Error(`boom ${MARK.question} ${MARK.label}`);
+      },
+    ];
+    for (const respond of outcomes) {
+      model.respond = respond;
+      await post(app, marked);
+    }
+    await post(app, { ...marked, facts: [...marked.facts, ...marked.facts] }); // 400
+    await post(app, marked); // the 8th accepted request
+    await post(app, marked); // 429
+
+    expect(model.calls).toHaveLength(8);
+    expect(model.calls.some((call) => call.user.includes(MARK.question))).toBe(true); // the markers were sent
+
+    const lines = logged().join("\n");
+    expect(lines).toContain('"event":"ask"');
+    for (const mark of Object.values(MARK)) expect(lines).not.toContain(mark);
+
+    const stored = await everyRow();
+    expect(stored).toContain(deviceId);
+    for (const mark of Object.values(MARK)) expect(stored).not.toContain(mark);
+  });
+
+  it("logs the outcome and token usage of an answer", async () => {
+    await post(buildApp(), validBody());
+    expect(logged()).toHaveLength(1);
+    const line = JSON.parse(logged()[0]!);
+    expect(line).toEqual({
+      event: "ask",
+      outcome: "answered",
+      kind: "answer",
+      model: "claude-opus-5-5",
+      fallback: false,
+      inputTokens: 1000,
+      outputTokens: 80,
+      cacheReadInputTokens: 900,
+      cacheCreationInputTokens: 0,
+      thinkingTokens: 30,
+    });
+  });
+});

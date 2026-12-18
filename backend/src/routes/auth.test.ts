@@ -490,7 +490,7 @@ describe("DELETE /v1/me (account deletion)", () => {
     vi.spyOn(AnthropicVisionClient.prototype, "callClaudeVision").mockRejectedValue(
       new Error("offline in tests"),
     );
-    app = createApp(asDb(db), sender, storage, { imports: true, billing: false, referrals: false });
+    app = createApp(asDb(db), sender, storage, { imports: true, billing: false, referrals: false, ask: false });
     const token = await login();
     const form = new FormData();
     form.set("platform", "uber");

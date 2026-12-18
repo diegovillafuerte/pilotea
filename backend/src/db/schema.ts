@@ -20,6 +20,7 @@ import {
   jsonb,
   uniqueIndex,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 // ─── drivers ───────────────────────────────────────────────────
@@ -91,6 +92,30 @@ export const otpCodes = pgTable(
 export const otpSendCounts = pgTable("otp_send_counts", {
   hour: timestamp("hour", { withTimezone: true }).primaryKey(),
   sends: integer("sends").notNull(),
+});
+
+// ─── ask_device_counts / ask_global_counts ─────────────────────
+// POST /v1/ask requests accepted per device per Mexico City calendar day, and
+// across every device per day: the two caps checked before the model is called.
+// Counters only: nothing of a question, its facts or its answer is stored.
+// Device rows from earlier days are deleted on the way, and a device's rows go
+// with it (a cascading key), so account deletion removes them; the global rows
+// stay as a daily usage record (they hold no device).
+export const askDeviceCounts = pgTable(
+  "ask_device_counts",
+  {
+    deviceId: uuid("device_id")
+      .notNull()
+      .references(() => devices.deviceId, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    count: integer("count").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.deviceId, table.day] })],
+);
+
+export const askGlobalCounts = pgTable("ask_global_counts", {
+  day: date("day").primaryKey(),
+  count: integer("count").notNull(),
 });
 
 // ─── sessions ──────────────────────────────────────────────────

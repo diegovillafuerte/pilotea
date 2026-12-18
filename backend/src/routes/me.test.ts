@@ -9,6 +9,8 @@ import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import {
+  askDeviceCounts,
+  askGlobalCounts,
   devices,
   drivers,
   fixtureReports,
@@ -272,6 +274,7 @@ describe("DELETE /v1/me — stored import originals", () => {
  * fails the erasure test below until it is placed here, so account deletion is decided for it.
  */
 const DRIVER_LINKED_TABLES = [
+  "ask_device_counts",
   "devices",
   "drivers",
   "fixture_reports",
@@ -286,6 +289,7 @@ const DRIVER_LINKED_TABLES = [
 ];
 const UNLINKED_TABLES = [
   "app_config",
+  "ask_global_counts",
   "fiscal_config",
   "otp_send_counts",
   "parser_bundle_revision",
@@ -334,6 +338,11 @@ describe("DELETE /v1/me — erases every row tied to the account", () => {
       { deviceId: SECOND_DEVICE, driverId },
     ]);
     await db.insert(fixtureReports).values([snapshot(DEVICE), snapshot(SECOND_DEVICE)]);
+    await db.insert(askDeviceCounts).values([
+      { deviceId: DEVICE, day: "2026-12-18", count: 3 },
+      { deviceId: SECOND_DEVICE, day: "2026-12-18", count: 1 },
+    ]);
+    await db.insert(askGlobalCounts).values({ day: "2026-12-18", count: 5 });
     await db.insert(weeklyAggregates).values({
       driverId,
       platform: "uber",
@@ -362,6 +371,7 @@ describe("DELETE /v1/me — erases every row tied to the account", () => {
     });
     await db.insert(devices).values({ deviceId: STRANGER_DEVICE });
     await db.insert(fixtureReports).values(snapshot(STRANGER_DEVICE));
+    await db.insert(askDeviceCounts).values({ deviceId: STRANGER_DEVICE, day: "2026-12-18", count: 1 });
     await db.insert(premiumGrants).values({ driverId: otherId, days: 14, reason: "referral_referrer" });
 
     const tables = (
@@ -390,6 +400,8 @@ describe("DELETE /v1/me — erases every row tied to the account", () => {
     expect(await rowsMentioning("otp_codes", OTHER_PHONE)).toBe(1);
     expect(await rowsMentioning("devices", STRANGER_DEVICE)).toBe(1);
     expect(await rowsMentioning("fixture_reports", STRANGER_DEVICE)).toBe(1);
+    expect(await rowsMentioning("ask_device_counts", STRANGER_DEVICE)).toBe(1);
+    expect(await db.select().from(askGlobalCounts)).toEqual([{ day: "2026-12-18", count: 5 }]);
     expect(await rowsMentioning("premium_grants", otherId)).toBe(1);
   });
 });
