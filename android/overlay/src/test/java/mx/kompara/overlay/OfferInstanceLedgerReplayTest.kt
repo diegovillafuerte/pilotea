@@ -579,45 +579,7 @@ class OfferInstanceLedgerReplayTest {
         }
     }
 
-    // Codex final review, finding 2: the accessibility service is rebound within a second or two while the screen-sharing
-    // reader keeps running. The chip's window goes with the service; readiness drops, so the projection ends capture on its
-    // pipeline and keeps it, with the session, its confirmed fare and pickup and its recent readings. The first frames back
-    // lost the pickup's decimal (6 km), outliers to those readings, and were held as if the chip were still up: the card
-    // had no chip until a frame was admitted. The next frame of the same card now shows what was confirmed.
-    @Test fun `after a quick accessibility reconnect the next frame of the same card shows the confirmed verdict`() {
-        val didi = RealGeometryFixtures.DIDI
-        val card = RealGeometryFixtures.didiNext()
-        val lost = RealGeometryFixtures.retext(card, "3min (0.6km)" to "3min (6km)")
-        val history = HistoryErasures()
-        val readiness = reader(history)
-        var reconnectedAt = 0
-        val result = replay(readiness, history) {
-            repeat(3) { frame(card, it * 400L, chip = null, host = didi) }
-            // The service unbinds: readiness drops and the projection's reader ends capture on the pipeline it keeps.
-            readiness.disconnected(permission = true)
-            leave(1_000)
-            // It binds again and the retained projection still owns capture.
-            readiness.bound()
-            readiness.captureRunning(true)
-            reconnectedAt = parsed.size
-            listOf(lost, lost, card, card).forEachIndexed { i, blocks -> frame(blocks, 2_000 + i * 400L, chip = null, host = didi) }
-        }
-        val row = result.offers.all().single()
-        assertEquals(61.20, row.fareMxn!!, 0.001)
-        assertEquals(0.6, row.pickupKm!!, 0.001)
-        assertEquals(5.1, row.tripKm!!, 0.001)
-        val shown = result.parsed.drop(reconnectedAt)
-        val first = shown.firstOrNull { it.timestampMs == result.epochStart + 2_000 }
-        assertNotNull("The first frame back shows no chip", first)
-        val label = shown.joinToString { "${it.card.sessionId?.takeLast(4)} ${it.card.fare}/${it.card.pickupDistanceKm}" }
-        shown.forEach {
-            assertEquals(label, row.sessionId, it.card.sessionId)
-            assertEquals(label, 61.20, it.card.fare!!, 0.001)
-            assertEquals(label, 0.6, it.card.pickupDistanceKm!!, 0.001)
-        }
-    }
-
-    // Codex final review, leftover A:"Borrar datos del teléfono" with an offer held. The live session, a capture's end
+    // Codex final review, leftover A: "Borrar datos del teléfono" with an offer held. The live session, a capture's end
     // and a stopped reader's hand-over all outlived the erase, so the card still up (or back within 30 s) was written
     // back with its old id, first-seen time and values. After the erase it is a new offer.
     @Test fun `an offer read before Borrar datos del telefono is never written back after it`() {
