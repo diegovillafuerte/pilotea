@@ -629,13 +629,18 @@ sharing on; the Monday notice on a DiDi week; a night sheet on a real screen.
 **Late additions (2026-12-17, evening).** Android: the debug recorder keeps its 1,500-file cap without listing the
 folder on every frame; "Borrar datos del teléfono" keeps the driver's "Enviar conteos de lectura" choice (account
 deletion still turns it off); content that continues under a fixed footer fades at the scroll edge, never over a
-field being typed in (gaps: TD-V4-60); the projection reader is rebuilt at the display's size after a rotation; CI
-builds, lints and checks an unsigned release APK. Backend (not deployed): account deletion removes every row tied
-to the driver; sign-in codes are single use under concurrency with a global send bound; imports, billing and
-referrals are off unless configured on; the parser-config version rises on every change, kill switches included;
-production refuses development sign-in or storage; the health check queries the database; production dependency
-audit is clean. Deploy steps are in `backend/README.md`. Open: TD-V4-50 to TD-V4-53. Tests: 2,455 Android, 273
-backend.
+field being typed in nor where the footer scrolls with the content, as the disclosure's buttons do (gaps: TD-V4-60);
+the projection reader is rebuilt at the display's size after a rotation and reads its first frame at once; an erase
+during a reading-count upload sends nothing it erased; CI builds, lints and checks an unsigned release APK, comparing
+its values literally. Backend (not deployed): account deletion removes every row tied to the driver, and a
+diagnostics report goes with its device; sign-in codes are single use under concurrency, only a phone's newest code
+counts, and issuing, verifying and account deletion take one lock per phone; the global send bound counts the codes
+the deploy's hour already sent; imports, billing and referrals are off unless configured on; the parser-config
+version rises on every change, kill switches included, and starts 1,000 above the highest spec version (confirmed on
+deploy day); production refuses development or sandbox sign-in, or development storage; the health check queries the
+database, one query at a time; telemetry clamps a bucket above the per-upload cap (as a 0.3.0 phone sends after a
+long shift), and a batch id names one payload; production dependency audit is clean. Deploy steps are in
+`backend/README.md`. Open: TD-V4-50 to TD-V4-53. Tests: 2,459 Android, 293 backend.
 
 ### Device checklist for 0.3.1 (S25)
 
