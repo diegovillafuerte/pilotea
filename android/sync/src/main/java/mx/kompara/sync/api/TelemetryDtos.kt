@@ -23,6 +23,8 @@ data class TelemetryCounterBody(
     val failures: Int,
     /** UTC day `YYYY-MM-DD`. */
     val day: String,
+    /** TD-V4-23: the upload's UUID; a retry carries the same id and counts, and the backend adds it once. */
+    val batchId: String,
 )
 
 /** A scrubbed accessibility node (structural fields only; text already masked). */

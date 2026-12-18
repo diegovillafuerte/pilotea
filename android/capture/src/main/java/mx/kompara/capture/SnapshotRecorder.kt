@@ -43,19 +43,67 @@ class FileSnapshotRecorder @Inject constructor(
 
     private val json = Json { prettyPrint = true }
 
+    /** The snapshot directory [kept] was listed from; null until the first write of the process. */
+    private var directory: File? = null
+    /** The snapshot files counted against [MAX_SNAPSHOT_FILES], oldest first. */
+    private val kept = LinkedHashSet<File>()
+
     override fun record(snapshot: ParserSnapshot, outcome: String) {
         if (!enabled || !looksLikeOffer(snapshot)) return
         runCatching {
             val dir = File(context.getExternalFilesDir(null), DebugRecordings.SNAPSHOTS).apply { mkdirs() }
             val safePkg = snapshot.packageName.replace('.', '_')
-            File(dir, "${safePkg}_${snapshot.timestampMs}_$outcome.json")
-                .writeText(json.encodeToString(ParserSnapshot.serializer(), snapshot))
+            val file = File(dir, "${safePkg}_${snapshot.timestampMs}_$outcome.json")
+            file.writeText(json.encodeToString(ParserSnapshot.serializer(), snapshot))
+            recorded(file)
         }
     }
+
+    /**
+     * TD-V4-25: keep the newest [MAX_SNAPSHOT_FILES], by the rule the OCR recorder keeps its frames with
+     * (`mx.kompara.ocr.FixtureFiles`): the directory is listed once, at the process's first write, oldest first by the
+     * milliseconds in the names, and each write then deletes the oldest files over the cap. A file whose deletion fails
+     * stays counted and is tried again with the next write; a newer one goes in its place meanwhile. Codex review: a
+     * listing that fails is tried again with the next write, and a write tries at most [MAX_DELETIONS_PER_WRITE]
+     * deletions, so a large excess left by an earlier process drains over several writes instead of stalling the first.
+     */
+    @Synchronized
+    private fun recorded(file: File) {
+        val dir = requireNotNull(file.parentFile)
+        if (directory != dir) {
+            val names = dir.list() ?: return
+            directory = dir
+            kept.clear()
+            names.mapNotNull { name -> recordedAt(name)?.let { File(dir, name) to it } }
+                .sortedBy { it.second }.mapTo(kept) { it.first }
+        }
+        kept.remove(file)
+        kept.add(file)
+        val oldestFirst = kept.iterator()
+        var tries = 0
+        while (kept.size > MAX_SNAPSHOT_FILES && tries++ < MAX_DELETIONS_PER_WRITE && oldestFirst.hasNext()) {
+            if (delete(oldestFirst.next())) oldestFirst.remove()
+        }
+    }
+
+    /** The milliseconds in a `<package>_<ms>_<outcome>.json` name; null for any other name. */
+    private fun recordedAt(name: String): Long? = name.takeIf { it.endsWith(".json") }?.removeSuffix(".json")
+        ?.split('_')?.firstOrNull { part -> part.isNotEmpty() && part.all(Char::isDigit) }?.toLongOrNull()
+
+    /** Gone from disk, by this call or before it. */
+    private fun delete(file: File) = runCatching { file.delete() || !file.exists() }.getOrDefault(false)
 
     private fun looksLikeOffer(snapshot: ParserSnapshot): Boolean {
         val text = snapshot.nodes.asSequence().mapNotNull { it.text }.joinToString(" ")
         return text.contains("$") &&
             (text.contains("km", ignoreCase = true) || text.contains("min", ignoreCase = true))
+    }
+
+    companion object {
+        /** As many node snapshots as the OCR recorder keeps frames (`OfferFramePipeline.MAX_FIXTURE_FILES`). */
+        const val MAX_SNAPSHOT_FILES = 1_500
+
+        /** The most deletions one write tries; steady state needs one. */
+        const val MAX_DELETIONS_PER_WRITE = 10
     }
 }
