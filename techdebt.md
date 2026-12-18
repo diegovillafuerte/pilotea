@@ -1188,3 +1188,17 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** Codex final review, finding 1. Every ledger writer (`OfferRecorder`, `TripLifecycleTracker`, `PresentationRecorder`, `TelemetryCollector` for OCR outcomes) now books a reading only under the erase count it was observed under (`HistoryErasures`), and the OCR pipeline stamps everything it emits. The node path (`OfferEventPipeline`, `OfferEventLifecycleMapper`) does not: its events carry count 0. The accessibility service listens only to the three OCR-owned packages and every node consumer drops them, so it books nothing today. If a node-readable host were added, its readings would be refused after the first erase of the process (fail closed), and its node-path telemetry (`TelemetryCollector.collect`) is not gated.
 - **Why deferred:** no host uses it; stamping at observation means carrying the count on `ScreenSnapshot` from its creation.
 - **When to fix:** before any host is read through the node path: stamp `ScreenSnapshot` with `HistoryErasures.count()` when it is built, carry it into the events it yields, and gate the node-path telemetry the same way.
+
+## TD-V4-74: after an accessibility rebind on the screen-sharing lane the chip can stay away for a few frames
+
+- **Date / severity:** 2026-12-17 / Low (the chip is missing, never wrong; screen-sharing lane only).
+- **Context:** Codex final review, finding 2. When the accessibility service is rebound while the screen share survives, the overlay is rebuilt but the pipeline keeps its session; if the first frames back are outliers, nothing is published until a frame the outlier guard admits (up to about 3 s). A fix that republished the confirmed verdict on the next frame of the session was written and reverted the same night: a review showed it could put the previous offer's verdict over a different DiDi card whose first frame lost its fare and minutes, because the session id outlives the first disagreeing frame. A second gap would have remained anyway: the rebuilt overlay can still be loading its settings when that frame is published, and the offer bus replays nothing.
+- **Why deferred:** a missing chip for a moment is the safe side; any republication needs a frame that positively matches the confirmed card (fare or both legs), and a device frame of the real sequence to test against.
+- **When to fix:** with a recorded rebind on a phone: republish only on positive agreement with the confirmed card, and have the rebuilt overlay ask for the live session's last publication.
+
+## TD-V4-75: an offer's session id can be written back to the reader's proof during a stalled erase
+
+- **Date / severity:** 2026-12-17 / Low (an opaque id in preferences; no fare, route or ledger row survives).
+- **Context:** Codex review of the erase lock. `forget()` clears the reading proof and advances the capture token, then waits for the history lock. If a ledger write holds that lock on a busy database and the driver returns to a card still on screen during the wait, the reader gets a new token while its pipeline still holds the old session, and `readOffer()` stores that session id again; the erase then clears the database but not that entry.
+- **Why deferred:** needs a long database stall exactly across the confirmation.
+- **When to fix:** with the next change to `ReaderReadinessRepository.forget`: clear the proof again after the count advances, under the same lock.
