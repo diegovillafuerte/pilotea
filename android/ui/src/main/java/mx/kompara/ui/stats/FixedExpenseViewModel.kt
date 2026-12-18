@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import mx.kompara.data.accounting.*
@@ -53,30 +54,40 @@ class FixedExpenseViewModel @Inject constructor(
 ) : ViewModel() {
     private val mutable = MutableStateFlow(ExpenseSheetState())
     val state = mutable.asStateFlow()
+    /** The open sheet's reading of the day; declared before `init`, which can open a restored sheet. */
+    private var sheet: Job? = null
     init { handle.get<String>(OPEN)?.let { open(ExpenseCategory.valueOf(it)) } }
 
     fun open(category: ExpenseCategory) {
         val restoring = handle.get<String>(OPEN) == category.name
         if (!restoring) DRAFT.forEach { handle.remove<String>(it) }
         handle[OPEN] = category.name
-        viewModelScope.launch {
+        sheet?.cancel()
+        sheet = viewModelScope.launch {
+            var loaded = false
             try {
-                val today = Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate()
-                val schedule = CostSchedule(emptyList(), car.get(), expenses.get())
-                val saved = schedule.expenseAt(category, today)?.takeIf { it.amount != null }
-                fun <T> draft(key: String, kept: T, parse: (String) -> T): T = if (handle.contains(key)) parse(handle.get<String>(key)!!) else kept
-                mutable.value = ExpenseSheetState(category,
-                    amount = draft(AMOUNT, saved?.amount?.stripTrailingZeros()?.toPlainString().orEmpty()) { it },
-                    frequency = draft(EVERY, saved?.frequency) { PaymentFrequency.valueOf(it) },
-                    provider = draft(PROVIDER, saved?.provider.orEmpty()) { it },
-                    plan = draft(PLAN, saved?.plan) { it.ifEmpty { null }?.let(ExpensePlan::valueOf) },
-                    coversApps = draft(APPS, saved?.coversApps) { it.ifEmpty { null }?.let(AppCoverage::valueOf) },
-                    dataGb = draft(GB, saved?.dataGb?.stripTrailingZeros()?.toPlainString().orEmpty()) { it },
-                    unlimitedData = draft(UNLIMITED, saved?.unlimitedData ?: false) { it.toBoolean() },
-                    earlier = schedule.carAt(today)?.weeklyMxn?.takeIf { category.car && it.signum() > 0 },
-                    today = today, canRemove = saved != null)
+                // TD-V4-79: while open, the notice, Quitar and the removal dialog's date follow the day; the draft never resets.
+                clock.moments().map { it.atZone(zone).toLocalDate() }.distinctUntilChanged().collect { today ->
+                    val schedule = CostSchedule(emptyList(), car.get(), expenses.get())
+                    val saved = schedule.expenseAt(category, today)?.takeIf { it.amount != null }
+                    val earlier = schedule.carAt(today)?.weeklyMxn?.takeIf { category.car && it.signum() > 0 }
+                    if (loaded) { mutable.update { it.copy(earlier = earlier, today = today, canRemove = saved != null) }; return@collect }
+                    fun <T> draft(key: String, kept: T, parse: (String) -> T): T = if (handle.contains(key)) parse(handle.get<String>(key)!!) else kept
+                    mutable.value = ExpenseSheetState(category,
+                        amount = draft(AMOUNT, saved?.amount?.stripTrailingZeros()?.toPlainString().orEmpty()) { it },
+                        frequency = draft(EVERY, saved?.frequency) { PaymentFrequency.valueOf(it) },
+                        provider = draft(PROVIDER, saved?.provider.orEmpty()) { it },
+                        plan = draft(PLAN, saved?.plan) { it.ifEmpty { null }?.let(ExpensePlan::valueOf) },
+                        coversApps = draft(APPS, saved?.coversApps) { it.ifEmpty { null }?.let(AppCoverage::valueOf) },
+                        dataGb = draft(GB, saved?.dataGb?.stripTrailingZeros()?.toPlainString().orEmpty()) { it },
+                        unlimitedData = draft(UNLIMITED, saved?.unlimitedData ?: false) { it.toBoolean() },
+                        earlier = earlier, today = today, canRemove = saved != null)
+                    loaded = true
+                }
             } catch (e: Exception) { if (e is CancellationException) throw e
-                mutable.value = ExpenseSheetState(category, error = "No pudimos cargar este gasto. Inténtalo otra vez.") }
+                // A re-read at midnight that fails keeps the open sheet as it is and only adds the error (Reintentar opens it again).
+                val error = "No pudimos cargar este gasto. Inténtalo otra vez."
+                if (loaded) mutable.update { it.copy(error = error) } else mutable.value = ExpenseSheetState(category, error = error) }
         }
     }
 
@@ -104,6 +115,7 @@ class FixedExpenseViewModel @Inject constructor(
         if (next) edit(GB, "") { it.copy(dataGb = "") }
     }
     fun dismiss() { if (!state.value.saving) {
+        sheet?.cancel()
         handle.remove<String>(OPEN); DRAFT.forEach { handle.remove<String>(it) }
         mutable.value = ExpenseSheetState()
     } }

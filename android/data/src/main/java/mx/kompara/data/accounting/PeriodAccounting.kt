@@ -105,8 +105,13 @@ data class PeriodWindow(val start: LocalDate, val endInclusive: LocalDate, val a
 }
 
 data class TimeInterval(val start: Long, val end: Long?)
-/** One day's seventh of the weekly bill (older surfaces only). */
-data class CarCharge(val date: LocalDate, val amount: BigDecimal)
+/**
+ * One day's seventh of the weekly bill (older surfaces only). TD-V4-81: [weekly] is the bill in force that day, kept as
+ * it is, and divided once for the day's share, so the weekly figure is never rebuilt from a rounded seventh.
+ */
+data class CarCharge(val date: LocalDate, val weekly: BigDecimal) {
+    val amount: BigDecimal get() = weekly.divide(BigDecimal(7), MONEY_CONTEXT)
+}
 data class Contribution(
     val record: IncomeRecord,
     val runningCostVersion: RunningCostVersion?,
@@ -196,7 +201,7 @@ object PeriodAccounting {
         }
         // Older surfaces only: the weekly bill (S-026, CostSchedule.billAt) charged per day. Never part of a rate.
         val charges = generateSequence(window.start) { it.plusDays(1) }.takeWhile { it <= window.elapsedEnd }.mapNotNull { date ->
-            costs.billAt(date).takeIf { it.configured }?.let { CarCharge(date, it.total.divide(BigDecimal(7), MONEY_CONTEXT)) }
+            costs.billAt(date).takeIf { it.configured }?.let { CarCharge(date, it.total) }
         }.toList()
         val car = charges.map { it.amount }.sumDecimal()
         val payment = contributions.map { it.record.payment }.sumKnown()

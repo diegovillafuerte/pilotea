@@ -37,7 +37,7 @@ class CostEditorsViewModelTest {
         val car = CarCostRepository(db.carCostDao())
         val expenses = FixedExpenseRepository(db.fixedExpenseDao())
         val zone = ZoneId.of("America/Mexico_City")
-        val now = LocalDate.parse("2026-10-19").atTime(7, 30).atZone(zone).toInstant()
+        var now: Instant = LocalDate.parse("2026-10-19").atTime(7, 30).atZone(zone).toInstant()
         var failRollup = false
         val trips = object : mx.kompara.data.db.dao.TripDao by db.tripDao() {
             override suspend fun startedBetween(from: Long, until: Long): List<mx.kompara.data.db.entity.TripEntity> {
@@ -131,6 +131,7 @@ class CostEditorsViewModelTest {
         Harness().use { h ->
             h.seed(); val handle = SavedStateHandle(); val vm = h.carVm(handle); vm.open()
             withTimeout(10000) { vm.state.first { it.open } }
+            assertEquals(true, handle.get<Boolean>("carOpen"))
             assertFalse(vm.state.value.canRemove); assertEquals("", vm.state.value.amount)
             vm.amount("1500"); vm.date(LocalDate.parse("2026-09-28"))
             val restored = h.carVm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
@@ -235,6 +236,32 @@ class CostEditorsViewModelTest {
             // Removed from today: the earlier row leaves, the phone stays.
             h.car.remove(today, h.now.toEpochMilli())
             assertEquals("En total: $254 a la semana", withTimeout(10000) { vm.state.first { !it.showEarlier } }.weekly)
+        }
+    }
+    /** TD-V4-79: left open across midnight, Tus costos shows the new day's bill with nothing saved or reopened. */
+    @Test fun `Tus costos follows the day across midnight`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val today = h.now.atZone(h.zone).toLocalDate()
+            h.expenses.save(ExpenseVersion(0, ExpenseCategory.PHONE, today, BigDecimal("299"), PaymentFrequency.MONTH, 0))
+            h.car.save(BigDecimal("1500"), today.plusDays(1), h.now.toEpochMilli())
+            val vm = h.costVm(); vm.ready()
+            withTimeout(10000) { vm.state.first { it.weekly == "En total: $69 a la semana" } }
+            h.now = today.plusDays(1).atStartOfDay(h.zone).toInstant()
+            assertEquals("En total: $1,569 a la semana", withTimeout(10000) { vm.state.first { it.weekly != "En total: $69 a la semana" } }.weekly)
+        }
+    }
+    /** TD-V4-79: the car sheet's removal dialog says the day it is shown on, and the draft stays as typed. */
+    @Test fun `the car sheet's removal dialog takes the date when it is shown`() = runBlocking {
+        Harness().use { h ->
+            h.car.save(BigDecimal("1500"), LocalDate.parse("2026-09-28"), h.now.toEpochMilli())
+            val vm = h.carVm(); vm.open()
+            val opened = withTimeout(10000) { vm.state.first { it.open } }
+            vm.amount("1600")
+            h.now = h.now.plus(Duration.ofDays(1))
+            vm.confirmRemove(true)
+            assertEquals(LocalDate.parse("2026-10-20"), vm.state.value.today)
+            assertEquals("1600", vm.state.value.amount); assertEquals(opened.from, vm.state.value.from)
         }
     }
     @Test fun `the earlier row stays for an amount scheduled later or older per-day amounts to confirm`() = runBlocking {

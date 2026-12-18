@@ -44,10 +44,11 @@ class CarCostViewModel @Inject constructor(private val car: CarCostRepository,
         try {
             val today = Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate()
             val (selected, legacy) = earlierCar(car.get(), today, costs.get(clock.nowMs()))
+            // Saved before it is shown: a copy of the handle taken once the sheet reads open must restore it open.
+            handle["carOpen"] = true
             mutable.value = CarCostState(true, handle["carAmount"] ?: (selected?.weeklyMxn ?: legacy)?.stripTrailingZeros()?.toPlainString().orEmpty(),
                 handle.get<String>("carFrom")?.let(LocalDate::parse) ?: selected?.effectiveFrom ?: today,
                 today, selected != null, legacy != null)
-            handle["carOpen"] = true
         } catch (e: Exception) { if (e is CancellationException) throw e
             mutable.value = state.value.copy(open = true, error = "No pudimos cargar el coche. Inténtalo otra vez.") }
     } }
@@ -57,7 +58,9 @@ class CarCostViewModel @Inject constructor(private val car: CarCostRepository,
         handle["carOpen"] = false; handle.remove<String>("carAmount"); handle.remove<String>("carFrom")
         mutable.value = state.value.copy(open = false, confirmRemove = false)
     } }
-    fun confirmRemove(show: Boolean) { if (!state.value.saving) mutable.value = state.value.copy(confirmRemove = show) }
+    /** TD-V4-79: the dialog says the day it is shown on ("desde hoy, {fecha}"), not the day the sheet opened. */
+    fun confirmRemove(show: Boolean) { if (!state.value.saving) mutable.value = state.value.copy(confirmRemove = show,
+        today = if (show) Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate() else state.value.today) }
     fun save(remove: Boolean = false) {
         val s = state.value
         if (s.saving || (remove && !s.canRemove)) return

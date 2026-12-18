@@ -104,6 +104,28 @@ class CarWeekTest {
         assertNull(week.missing); assertEquals(0, BigDecimal.ZERO.compareTo(week.yours))
     }
 
+    /**
+     * TD-V4-80: covered, "Te faltan" and "Tuyo" are decided on both sides rounded to the centavo, half up. A residue under
+     * the bill is covered and leaves "Tuyo" at zero, never below; a centavo short is still short.
+     */
+    @Test fun `coverage is decided to the centavo`() {
+        val bill = BigDecimal(200)
+        fun week(vararg days: String) = CarWeek(bill, days.map { BigDecimal(it) } + List(7 - days.size) { null })
+        for (residue in listOf("199.999999999999999999999999999999996", "199.995")) {
+            val covered = week(residue)
+            assertEquals(residue, DayOfWeek.MONDAY, covered.coveredOn); assertNull(covered.missing)
+            assertEquals(residue, 0, BigDecimal.ZERO.compareTo(covered.yours))
+        }
+        for (short in listOf("199.99", "199.9949")) {
+            val under = week(short)
+            assertNull(short, under.coveredOn); assertNull(short, under.yours)
+            assertEquals(short, BigDecimal(200).subtract(BigDecimal(short)), under.missing)
+        }
+        // A running total that dips a residue under the bill and comes back stays covered from the first day.
+        assertEquals(DayOfWeek.MONDAY, week("200", "-0.004", "0").coveredOn)
+        assertNull(week("200", "-0.006").coveredOn) // 199.994 is 199.99
+    }
+
     @Test fun `no car, a removed car or a zero amount is no bill`() {
         val days = listOf<BigDecimal?>(BigDecimal(900), null, null, null, null, null, null)
         val window = PeriodWindow(LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 25), Instant.parse("2026-10-20T20:00:00Z"), zone)

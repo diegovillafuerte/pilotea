@@ -60,8 +60,9 @@ class CostProfileViewModel @Inject constructor(
     init {
         load()
         viewModelScope.launch { settings.settings.collect { prefs -> mutable.update { it.copy(basis = prefs.rateBasis) } } }
-        viewModelScope.launch { combine(car.versions, expenses.versions, ::Pair).collect { (rows, entries) ->
-            val today = Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate()
+        // TD-V4-79: by day too, as Ajustes does, so a screen left open across midnight shows the new day's bill.
+        val days = clock.moments().map { it.atZone(zone).toLocalDate() }.distinctUntilChanged()
+        viewModelScope.launch { combine(car.versions, expenses.versions, days, ::Triple).collect { (rows, entries, today) ->
             val versions = rows.map { it.toDomain() }
             val old = try { costs.get(clock.nowMs()) } catch (e: Exception) { if (e is CancellationException) throw e; null }
             val fixed = fixedCostRows(CostSchedule(emptyList(), versions, entries), today, earlierCar(versions, today, old).present)

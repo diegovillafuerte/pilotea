@@ -174,6 +174,24 @@ class CostsScreenTest {
         compose.onNodeWithContentDescription("Costo por km").performTextInput("0")
         assertEquals(java.math.BigDecimal.ZERO, CostPreview.compute(state.draft!!)!!.perKm)
     }
+    /**
+     * TD-V4-82: Gasolina / Eléctrico are one choice, so TalkBack hears two radio buttons in a group, the chosen one selected.
+     * The last state is synthetic: opening the fuel sheet clears a typed cost (`CostProfileViewModel.open`, F7), so a draft
+     * with `direct` set only stands for the row's rule that a typed cost is neither fuel.
+     */
+    @Test fun `the fuel rows say which fuel is chosen, and a draft holding a typed cost selects neither`() {
+        var state by mutableStateOf(settings.costs("J3").copy(field = CostField.FUEL))
+        compose.setContent { KomparaTheme { SheetContent("Combustible") { CostInputContent(state, { state = state.copy(draft = it) }, {}) } } }
+        fun row(label: String) = compose.onNode(hasText(label) and isSelectable() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        row("Gasolina").assertIsSelected(); row("Eléctrico").assertIsNotSelected()
+        row("Eléctrico").performClick()
+        assertTrue(state.draft!!.isEv)
+        row("Eléctrico").assertIsSelected(); row("Gasolina").assertIsNotSelected()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)).assertExists()
+        // A typed cost per km is neither fuel: both rows read not selected.
+        compose.runOnIdle { state = state.copy(draft = state.draft!!.copy(direct = true)) }
+        row("Gasolina").assertIsNotSelected(); row("Eléctrico").assertIsNotSelected()
+    }
     @Test fun `efficiency steps update preview and large type keeps footer reachable`() {
         var state by mutableStateOf(fixture.editor("A5"))
         var saves = 0; var direct = 0

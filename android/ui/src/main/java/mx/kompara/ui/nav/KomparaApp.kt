@@ -95,7 +95,10 @@ fun KomparaApp(
         if (limitsSnackbar.message != null) { kotlinx.coroutines.delay(4_000); limitsSnackbar.clear() }
     }
     // S-025: the icon beside the gear shows only while the server says Pregúntale a Kompara is on.
-    val ask by hiltViewModel<mx.kompara.ui.ask.AskEntryViewModel>().enabled.collectAsStateWithLifecycle()
+    val askEntry = hiltViewModel<mx.kompara.ui.ask.AskEntryViewModel>()
+    val ask by askEntry.enabled.collectAsStateWithLifecycle()
+    // TD-V4-91: back in the foreground, the config is read again under its TTL (no request within it).
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) { askEntry.foreground() }
     androidx.compose.runtime.CompositionLocalProvider(mx.kompara.ui.components.LocalLimitsSnackbar provides limitsSnackbar) {
         KomparaShell(navController, modifier, askEnabled = ask) {
             tabScreens(navController)

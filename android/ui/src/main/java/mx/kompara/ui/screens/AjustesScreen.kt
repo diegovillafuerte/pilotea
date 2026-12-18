@@ -72,13 +72,15 @@ internal fun AjustesContent(state: AjustesState? = AjustesState(), actions: Ajus
 
 /**
  * Settings labels are regular; identity alone uses the money headline. Kept for Tu perfil and Tu plan. With [checked] the
- * row is a checkbox to TalkBack (its [glyph] carries no semantics), [enabled] or not; without it, a plain clickable row.
+ * row is a checkbox to TalkBack (its [glyph] carries no semantics), [enabled] or not; with [selected], one option of a
+ * single choice, a radio button (TD-V4-82: put its rows in a `selectableGroup`); with neither, a plain clickable row.
  */
 @Composable
 internal fun SettingsValueRow(label: String, detail: String? = null, glyph: StatusGlyph? = null,
-    onClick: () -> Unit, identity: Boolean = false, checked: Boolean? = null, enabled: Boolean = true) {
+    onClick: () -> Unit, identity: Boolean = false, checked: Boolean? = null, enabled: Boolean = true, selected: Boolean? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-        .then(if (checked == null) Modifier.clickable(onClick = onClick)
+        .then(if (selected != null) Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            else if (checked == null) Modifier.clickable(onClick = onClick)
             else Modifier.toggleable(checked, enabled, Role.Checkbox) { onClick() }).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {

@@ -7,6 +7,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import mx.kompara.sync.api.ApiClient
 import mx.kompara.sync.api.ApiException
+import mx.kompara.sync.config.PaywallConfigRepository
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,7 +18,7 @@ import javax.inject.Singleton
  * or the reply is logged or stored here.
  */
 @Singleton
-class AskService @Inject constructor(private val api: ApiClient) : AskClient {
+class AskService @Inject constructor(private val api: ApiClient, private val config: PaywallConfigRepository) : AskClient {
     override suspend fun ask(question: String, facts: List<AskFact>, missing: List<String>): AskOutcome {
         val reply = try {
             api.ask(AskRequestBody(question, facts, missing))
@@ -29,6 +30,9 @@ class AskService @Inject constructor(private val api: ApiClient) : AskClient {
                 e.status == 400 -> AskOutcome.Rejected
                 else -> AskOutcome.Unavailable
             }
+        } catch (_: AskNotFoundException) {
+            // TD-V4-91: a 404 on the question only switches Ask off when the app config, fetched now, says it is off.
+            return if (config.confirmAskOff()) AskOutcome.SwitchedOff else AskOutcome.Unavailable
         } catch (_: IOException) {
             // No network, a dropped connection or a timeout (Ktor's timeouts are IOExceptions too).
             return AskOutcome.NoConnection

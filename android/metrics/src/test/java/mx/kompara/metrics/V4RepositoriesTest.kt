@@ -298,6 +298,26 @@ class V4RepositoriesTest {
         assertEquals(mx.kompara.data.accounting.BillHolds.CAR_AND_PHONE, weekAfter.car.holds)
     }
 
+    /**
+     * TD-V4-80, Codex's case: $8,000 a year of insurance and $200 a month of phone are $200 a week, and one $234.10 trip of
+     * 12 km at typical costs leaves 234.10 − 12 × 34.10/12 = $200. Both are $200 to the centavo: covered, nothing missing.
+     * The trip's contribution itself is not changed (it stays a residue under $200, from the rounded cost per km).
+     */
+    @Test fun `a week whose trips earn exactly its bill is covered`() = runBlocking {
+        val expenses = mx.kompara.data.settings.FixedExpenseRepository(db.fixedExpenseDao())
+        expenses.save(mx.kompara.data.accounting.ExpenseVersion(0, mx.kompara.data.accounting.ExpenseCategory.INSURANCE,
+            LocalDate.of(2026, 10, 1), BigDecimal(8000), mx.kompara.data.accounting.PaymentFrequency.YEAR, 0))
+        expenses.save(mx.kompara.data.accounting.ExpenseVersion(0, mx.kompara.data.accounting.ExpenseCategory.PHONE,
+            LocalDate.of(2026, 10, 1), BigDecimal(200), mx.kompara.data.accounting.PaymentFrequency.MONTH, 0))
+        taken("UBER", "2026-10-12T09:00", 234.10, 12.0)
+        val week = periods.weekSnapshot(PeriodWindow(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 18), asOf, zone))
+        assertEquals(0, BigDecimal(200).compareTo(week.car.bill))
+        assertTrue("the contribution is untouched", week.car.earned < BigDecimal(200))
+        assertEquals(BigDecimal("200.00"), week.car.earned.setScale(2, RoundingMode.HALF_UP))
+        assertEquals(DayOfWeek.MONDAY, week.car.coveredOn)
+        assertEquals(null, week.car.missing); assertEquals(0, BigDecimal.ZERO.compareTo(week.car.yours))
+    }
+
     @Test fun `the week carries its car bill`() = runBlocking {
         CarCostRepository(db.carCostDao()).save(BigDecimal(1500), LocalDate.of(2026, 9, 28), 0)
         taken("UBER", "2026-10-12T09:00", 1_000.0, 10.0) // Monday: 1,000 − 28.42 = 971.58

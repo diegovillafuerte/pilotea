@@ -73,8 +73,8 @@ fun monthCalculation(month: MonthPresentation): DayCalculation {
     val base = dayCalculation(money)
     val dated = if (month.open) "Del 1 de ${monthName(month.month)} hasta hoy a las ${money.window.asOf.atZone(money.window.zone).format(DateTimeFormatter.ofPattern("HH:mm"))}" else null
     return base.copy(title = "Cómo se calculó · ${monthName(month.month)}", rows = base.rows.map { row -> when {
-        row.label == "Lo del coche" -> row.copy(detail = if (money.carCharges.map { it.amount.stripTrailingZeros() }.distinct().size == 1)
-            "${Formatters.formatMxnWhole(money.carCharges.first().amount.multiply(BigDecimal(7)))} ÷ 7 × ${money.carCharges.size} días" else "Según el costo vigente de cada día")
+        row.label == "Lo del coche" -> row.copy(detail = if (money.carCharges.map { it.weekly.stripTrailingZeros() }.distinct().size == 1)
+            "${Formatters.formatMxnWhole(money.carCharges.first().weekly)} ÷ 7 × ${money.carCharges.size} días" else "Según el costo vigente de cada día")
         row.total -> row.copy(label = "${month.totalLabel} · aprox.", detail = dated)
         else -> row
     } }, notes = base.notes.filter { it != "El pago final lo confirma tu resumen de la app. Antes de impuestos." } + listOfNotNull(month.roundingNote) +

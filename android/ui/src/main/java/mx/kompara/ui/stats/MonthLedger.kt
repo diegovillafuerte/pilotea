@@ -30,7 +30,7 @@ fun dayCalculation(money: PeriodMoney): DayCalculation {
     val rows = buildList {
         add(CalculationRow(money.tripCount(), money.payment?.let(Formatters::formatMxnWhole) ?: "—", (if (money.inProgress > 0) "${money.inProgress} en curso · " else "") + before))
         add(CalculationRow(money.energy().replaceFirstChar { it.titlecase() } + " y desgaste", money.runningExpense?.negate()?.let(Formatters::formatMxnWhole) ?: "—", km?.let { Formatters.formatKm(it.toDouble()) } ?: "Faltan kilómetros"))
-        if (money.carConfigured) add(CalculationRow("Lo del coche", Formatters.formatMxnWhole(money.carCost.negate()), "${Formatters.formatMxnWhole(money.carCost.multiply(BigDecimal(7)))} ÷ 7 días"))
+        if (money.carConfigured) add(CalculationRow("Lo del coche", Formatters.formatMxnWhole(money.carCost.negate()), "${Formatters.formatMxnWhole(money.carCharges.first().weekly)} ÷ 7 días"))
         add(CalculationRow(money.dayLabel(), money.periodResult?.let(Formatters::formatMxnWhole) ?: "—", total = true))
     }
     val roundedParts = if (money.payment != null && money.runningExpense != null) money.payment!!.setScale(0, RoundingMode.HALF_UP)

@@ -5,10 +5,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mx.kompara.sync.api.ApiClient
+import mx.kompara.sync.api.AppConfigResponse
 import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,6 +38,7 @@ class PaywallConfigRepository @Inject constructor(
     private val api: ApiClient,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    private val refreshing = Mutex()
 
     /** Outcome of a [refresh] call, for the worker/caller and tests. */
     enum class RefreshResult {
@@ -69,25 +74,45 @@ class PaywallConfigRepository @Inject constructor(
      * older than [TTL_MS]; otherwise no-ops. Never throws — a failure returns [RefreshResult.FAILED]
      * and leaves the cache (or the safe default) intact.
      *
+     * One refresh at a time (TD-V4-91): the app start and the app coming to the foreground both call this, and the second
+     * waits for the first and finds the cache fresh, so they make one request between them.
+     *
      * @param force when true, ignore the TTL and re-fetch.
      */
-    suspend fun refresh(force: Boolean = false): RefreshResult {
+    suspend fun refresh(force: Boolean = false): RefreshResult = refreshing.withLock {
         val fetchedAt = dataStore.data.first()[KEY_FETCHED_AT]
         if (!force && fetchedAt != null && clock.millis() - fetchedAt < TTL_MS) {
-            return RefreshResult.FRESH_CACHE
+            return@withLock RefreshResult.FRESH_CACHE
         }
 
-        return runCatching { api.getAppConfig() }.fold(
+        runCatching { api.getAppConfig() }.fold(
             onSuccess = { response ->
-                dataStore.edit { prefs ->
-                    prefs[KEY_PAYWALL_ENABLED] = response.paywallEnabled
-                    prefs[KEY_ASK_ENABLED] = response.askEnabled
-                    prefs[KEY_FETCHED_AT] = clock.millis()
-                }
+                cache(response)
                 RefreshResult.FETCHED
             },
             onFailure = { RefreshResult.FAILED },
         )
+    }
+
+    /**
+     * TD-V4-91: `POST /v1/ask` answered 404, which a proxy or a page can do too, so it is only a candidate. Fetch the config
+     * now, past the TTL and under the same lock as [refresh] (an older refresh finishes first, and a later one finds this
+     * fetch fresh). True only when it says `askEnabled = false`. A successful fetch is cached exactly as [refresh] caches
+     * one: the paywall flag as the server says it, Ask's flag, and the fetch time the TTL runs from. A fetch that fails, or
+     * whose answer cannot be cached, is not a confirmation and writes nothing.
+     */
+    suspend fun confirmAskOff(): Boolean = refreshing.withLock {
+        try { !api.getAppConfig().also { cache(it) }.askEnabled }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+    }
+
+    /** What every successful fetch caches: both flags as the server says them, and the time the TTL runs from. */
+    private suspend fun cache(response: AppConfigResponse) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PAYWALL_ENABLED] = response.paywallEnabled
+            prefs[KEY_ASK_ENABLED] = response.askEnabled
+            prefs[KEY_FETCHED_AT] = clock.millis()
+        }
     }
 
     companion object {

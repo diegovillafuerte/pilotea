@@ -144,7 +144,8 @@ private fun AskChat(state: AskUiState, voice: Boolean, onAsk: (String) -> Unit, 
                 Rule()
             }
         }
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+        // TD-V4-91: switched off on the server, what was said stays and nothing more can be asked.
+        if (!state.closed) Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
             Rule()
             Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 BasicTextField(text, { text = it.take(AskFact.MAX_QUESTION) },

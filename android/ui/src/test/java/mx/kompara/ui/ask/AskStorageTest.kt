@@ -7,13 +7,24 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.sync.api.ApiClient
 import mx.kompara.sync.ask.AskClient
@@ -27,6 +38,9 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * S-025: a store that cannot be read or written fails closed (no consent, no icon) and never crashes. runTest fails a test
@@ -87,6 +101,52 @@ class AskStorageTest {
         vm.ask("¿Cómo me fue hoy?", spoken = false)
         advanceUntilIdle()
         assertEquals(listOf("¿Cómo me fue hoy?"), sent)
+    }
+
+    /**
+     * TD-V4-91: coming to the foreground reads `GET /v1/config/app` again once its TTL has passed and never more often, so
+     * a resume adds no request; a switch-off read then hides the icon.
+     */
+    @Test fun `coming to the foreground refreshes the config only past its TTL`() = runBlocking {
+        var requests = 0
+        val http = HttpClient(MockEngine {
+            requests++
+            respond("""{"paywallEnabled":true,"askEnabled":false}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }
+        var now = 0L
+        val clock = object : Clock() {
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId?): Clock = this
+            override fun instant(): Instant = Instant.ofEpochMilli(now)
+        }
+        val store = Store(initial = preferencesOf(booleanPreferencesKey("ask_enabled") to true))
+        val vm = AskEntryViewModel(PaywallConfigRepository(store, ApiClient(http, "http://test.local", { null }, { "device" }), clock))
+        val enabled = launch(Dispatchers.Unconfined) { vm.enabled.collect {} }
+        try {
+            withTimeout(10_000) { vm.enabled.first { it } } // the cached "on"
+            vm.foreground()
+            withTimeout(10_000) { store.state.first { it[booleanPreferencesKey("ask_enabled")] == false } }
+            withTimeout(10_000) { vm.enabled.first { !it } } // the server said off: the icon goes
+            assertEquals(1, requests)
+            now = PaywallConfigRepository.TTL_MS - 1
+            repeat(3) { vm.foreground() }
+            delay(200)
+            assertEquals("within the TTL a resume makes no request", 1, requests)
+            now = PaywallConfigRepository.TTL_MS
+            vm.foreground()
+            withTimeout(10_000) { while (requests < 2) delay(10) }
+            delay(200)
+            assertEquals(2, requests)
+        } finally { enabled.cancel() }
+    }
+
+    @Test fun `coming to the foreground with a config store that cannot be read crashes nothing`() = runTest {
+        val api = ApiClient(HttpClient(MockEngine { error("not called") }), "http://test.local", { null }, { "device" })
+        val vm = AskEntryViewModel(PaywallConfigRepository(Store(readFails = true), api, Clock.systemUTC()))
+        backgroundScope.launch { vm.enabled.collect {} }
+        vm.foreground()
+        advanceUntilIdle()
+        assertFalse(vm.enabled.value)
     }
 
     /** The shell collects this for every driver, Ask on or off: it must never be what crashes the app. */

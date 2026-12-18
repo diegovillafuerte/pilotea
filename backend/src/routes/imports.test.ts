@@ -610,6 +610,8 @@ describe("dry_run preview", () => {
       .where(eq(weeklyAggregates.driverId, driverId));
     expect(aggs).toHaveLength(1);
     expect(aggs[0]!.source).toBe("imported");
+    // TD-018: the preview stored nothing; the real import stored its one original.
+    expect(storage.keys()).toEqual([`${driverId}/${body.import_id}.pdf`]);
   });
 });
 

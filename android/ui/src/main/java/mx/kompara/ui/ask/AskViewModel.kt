@@ -36,9 +36,11 @@ data class AskExchange(val question: String, val spoken: Boolean, val reply: Ask
 
 /**
  * [consent] is null until the setting is read, and false when it cannot be read. [consentFailed]: "Acepto" could not be
- * saved, so the consent screen stays, with a line to try again.
+ * saved, so the consent screen stays, with a line to try again. [closed]: the server has Ask switched off (TD-V4-91), so
+ * the screen keeps what was said and takes no more questions.
  */
-data class AskUiState(val consent: Boolean? = null, val exchanges: List<AskExchange> = emptyList(), val consentFailed: Boolean = false) {
+data class AskUiState(val consent: Boolean? = null, val exchanges: List<AskExchange> = emptyList(), val consentFailed: Boolean = false,
+    val closed: Boolean = false) {
     val waiting: Boolean get() = exchanges.lastOrNull()?.reply == null && exchanges.isNotEmpty()
 }
 
@@ -111,6 +113,7 @@ class AskViewModel @Inject constructor(
 ) : ViewModel() {
     private val exchanges = MutableStateFlow<List<AskExchange>>(emptyList())
     private val consentFailed = MutableStateFlow(false)
+    private val closed = MutableStateFlow(false)
     /** Bumped by a saved "Acepto": a read that failed ended its collection, and the next one starts here. */
     private val reads = MutableStateFlow(0)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -120,7 +123,7 @@ class AskViewModel @Inject constructor(
             emit(false)
         }
     }.distinctUntilChanged()
-    val state: StateFlow<AskUiState> = combine(consent, exchanges, consentFailed, ::AskUiState)
+    val state: StateFlow<AskUiState> = combine(consent, exchanges, consentFailed, closed, ::AskUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AskUiState())
     private var busy = false
     private var shown = true
@@ -139,7 +142,7 @@ class AskViewModel @Inject constructor(
 
     fun ask(text: String, spoken: Boolean) {
         val question = text.trim().take(AskFact.MAX_QUESTION)
-        if (question.isEmpty() || busy) return
+        if (question.isEmpty() || busy || closed.value) return
         busy = true
         speaker.stop()
         viewModelScope.launch {
@@ -170,6 +173,8 @@ class AskViewModel @Inject constructor(
             AskOutcome.Rejected -> AskReply(AskReplyKind.FAILED, AskLines.FAILED)
             AskOutcome.DailyLimit -> AskReply(AskReplyKind.DAILY_LIMIT, AskLines.DAILY_LIMIT)
             AskOutcome.Unavailable -> AskReply(AskReplyKind.UNAVAILABLE, AskLines.UNAVAILABLE)
+            // TD-V4-91: switched off on the server: said once, then no more questions on this screen.
+            AskOutcome.SwitchedOff -> AskReply(AskReplyKind.UNAVAILABLE, AskLines.UNAVAILABLE).also { closed.value = true }
             AskOutcome.NoConnection -> AskReply(AskReplyKind.NO_CONNECTION, AskLines.NO_CONNECTION)
         }
     }
@@ -187,9 +192,19 @@ class AskViewModel @Inject constructor(
  * collects this for every driver, Ask on or off, so a config store that cannot be read hides the icon and crashes nothing.
  */
 @HiltViewModel
-class AskEntryViewModel @Inject constructor(config: mx.kompara.sync.config.PaywallConfigRepository) : ViewModel() {
+class AskEntryViewModel @Inject constructor(private val config: mx.kompara.sync.config.PaywallConfigRepository) : ViewModel() {
     val enabled: StateFlow<Boolean> = config.askEnabled.catch { e ->
         if (e is CancellationException) throw e
         emit(false)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /**
+     * TD-V4-91: the app came to the foreground: read the config again under its own TTL, so switching Ask off reaches a
+     * phone whose process stayed alive, and a resume within the TTL makes no request. A failure keeps the last answer.
+     */
+    fun foreground() {
+        viewModelScope.launch {
+            try { config.refresh() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
 }
