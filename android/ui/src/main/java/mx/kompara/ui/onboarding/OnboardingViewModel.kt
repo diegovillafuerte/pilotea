@@ -81,7 +81,10 @@ class OnboardingViewModel @Inject constructor(
             }
             go(when (entry) {
                 OnboardingEntry.FIRST_RUN -> OnboardingPage.PITCH
-                OnboardingEntry.RECOVERY -> if (consent == true) OnboardingPage.ACCESSIBILITY else OnboardingPage.DISCLOSURE
+                // A "No acepto" in this process wins over the stored yes, also when its save failed: the disclosure is asked
+                // again, or the reader would stay closed with no way back to it (Codex).
+                OnboardingEntry.RECOVERY -> if (consent == true && reader.state.value.disclosureAccepted != false)
+                    OnboardingPage.ACCESSIBILITY else OnboardingPage.DISCLOSURE
                 OnboardingEntry.BATTERY -> OnboardingPage.BATTERY
             })
             _loaded.value = true
