@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -129,18 +131,26 @@ class CostsScreenTest {
         compose.onNodeWithText("sigue contando", substring = true).assertDoesNotExist() // the phone is not part of the earlier amount
         compose.onNodeWithText("Quitar").performScrollTo().performClick(); assertEquals(listOf("save", "remove"), calls)
     }
-    /** "Datos ilimitados" is the fuel sheet's on/off row: it can be tapped, shows the check when on, and then hides the GB field. */
-    @Test fun `unlimited data is a check row that hides the GB field`() {
+    /**
+     * "Datos ilimitados" looks like the fuel sheet's on/off row and is a checkbox to TalkBack (Codex review): its check glyph
+     * has no semantics, so the row itself says on or off. Checked, the GB field is cleared and hidden; saving, it is disabled.
+     */
+    @Test fun `unlimited data is a checkbox row that hides the GB field`() {
         var state by mutableStateOf(settings.expense("celular"))
         compose.setContent { KomparaTheme { SheetContent("Celular") { FixedExpenseContent(state, ExpenseActions(
             unlimited = { state = state.copy(unlimitedData = !state.unlimitedData, dataGb = "") })) } } }
+        val row = hasText("Datos ilimitados") and isToggleable() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)
         compose.onNodeWithContentDescription("Datos, en GB").assert(hasText("5"))
-        compose.onNode(hasText("Datos ilimitados") and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(row).performScrollTo().assertIsOff().assertIsEnabled().performClick()
         assertTrue(state.unlimitedData)
+        compose.onNode(row).assertIsOn()
         compose.onNodeWithContentDescription("Datos, en GB").assertDoesNotExist()
-        compose.onNode(hasText("Datos ilimitados") and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(row).performClick()
         assertFalse(state.unlimitedData)
+        compose.onNode(row).assertIsOff()
         compose.onNodeWithContentDescription("Datos, en GB").assertExists()
+        compose.runOnIdle { state = state.copy(saving = true) }
+        compose.onNode(row).assertIsNotEnabled()
     }
     @Test fun `the applied switch says the converted limits under the choice`() {
         compose.setContent { KomparaTheme { CostProfileContent(settings.costs("J3").copy(basis = mx.kompara.data.settings.RateBasis.GROSS,

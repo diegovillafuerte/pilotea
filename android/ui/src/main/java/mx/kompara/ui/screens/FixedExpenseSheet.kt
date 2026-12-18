@@ -71,8 +71,10 @@ fun FixedExpenseContent(state: ExpenseSheetState, actions: ExpenseActions = Expe
     if (category == ExpenseCategory.PHONE) {
         Spacer(Modifier.height(8.dp))
         if (!state.unlimitedData) CostNumberField("Datos, en GB", state.dataGb, actions.dataGb)
-        // The fuel sheet's on/off row (Gasolina / Eléctrico): checked when unlimited, which clears and hides the GB field.
-        SettingsValueRow("Datos ilimitados", glyph = if (state.unlimitedData) StatusGlyph.DONE else null, onClick = actions.unlimited)
+        // The fuel sheet's on/off row (Gasolina / Eléctrico), and a checkbox to TalkBack: checked when unlimited, which clears
+        // and hides the GB field.
+        SettingsValueRow("Datos ilimitados", glyph = if (state.unlimitedData) StatusGlyph.DONE else null, onClick = actions.unlimited,
+            checked = state.unlimitedData, enabled = !state.saving)
     }
     Spacer(Modifier.height(16.dp))
     // The bill is drawn on the week; no figure subtracts it and no verdict uses it (v4 plan 4.1, 4.5).

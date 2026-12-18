@@ -782,7 +782,7 @@ figure is dropped.
 - Each sheet: "Cuánto pagas", "Cada" semana · quincena · mes · año, "Opcional", the provider ("A quién le pagas",
   "Aseguradora", "Compañía"), the plan ("Tipo" Renta · Crédito; "Cobertura" Amplia · Limitada · Responsabilidad civil and
   "¿Cubre viajes por app?" Sí · No · No sé; "Tipo" Prepago · Plan mensual, "Datos, en GB" and the fuel sheet's check
-  row "Datos ilimitados", which clears and hides the GB field; a chosen word tapped again is cleared; a GB entry that is not
+  row "Datos ilimitados" (a checkbox to TalkBack), which clears and hides the GB field; a chosen word tapped again is cleared; a GB entry that is not
   one clean figure, such as "5 GB + 2 GB" or "-5", is dropped at save and the expense still saves), "Lo ves en tu semana. No cambia el semáforo.", Guardar, and Quitar once saved ("¿Quitar
   el seguro?" · "Deja de aparecer en tu semana desde hoy, lunes 14 dic. Lo anterior se conserva."). While an earlier
   amount is in force, rent and insurance say: "Tu monto de Renta, crédito o seguro ($1,500 a la semana) sigue contando.
@@ -796,7 +796,7 @@ figure is dropped.
 `KomparaDatabaseMigrationTest` has 10 → 11 and 1 → 11 (not run: no device). Baselines re-recorded: `costs_J3_*` (4),
 `costs_electric_day_393_1.0`, `costs_direct_day_393_1.0`; new: `costs_gastos_*` (2), `costs_renta_day_393_1.0`,
 `costs_seguro_*` (2), `costs_celular_*` (2, the sheets at 2× on 360 dp). Gate (`verifyReadOnlyCapture assembleDebug
-testDebugUnitTest lintDebug lintRelease`): 2,511 unit tests, none failed or skipped. Open debt: TD-V4-76 to TD-V4-79.
+testDebugUnitTest lintDebug lintRelease`): 2,511 unit tests, none failed or skipped. Open debt: TD-V4-76 to TD-V4-82.
 
 **Codex review fixes (2026-12-18).** The bill adds yearly amounts and divides once (above; `FixedExpensesTest`,
 `CarWeekTest`, `AjustesViewModelTest` assert $237.50 shown $238, exactly $300 and the $300 week covered); the phone's data
