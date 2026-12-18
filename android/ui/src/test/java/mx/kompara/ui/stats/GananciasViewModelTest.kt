@@ -141,6 +141,7 @@ class GananciasViewModelTest {
                 assertEquals(HoyMode.OFF, off.mode)
                 assertEquals(GananciasStatus("Semáforo apagado", "falta otro permiso", StatusGlyph.OFF, false), off.status)
                 assertEquals("Este teléfono necesita otro permiso", off.off!!.headline)
+                assertTrue("F4: it asks for the whole screen", "Elige compartir toda la pantalla, no una sola app." in off.off!!.body)
                 assertEquals("Continuar", off.off!!.primary)
                 assertEquals(OffAction.CAPTURE, off.off!!.action)
                 // Sharing the screen starts: the first day's promise holds again.
