@@ -89,6 +89,47 @@ class CostsScreenTest {
         compose.onNodeWithText("Bruto").performScrollTo().performClick()
         assertEquals(listOf(mx.kompara.data.settings.RateBasis.GROSS), bases)
     }
+    /** S-026: three rows open their own sheets; the earlier row only for a driver who has something there. */
+    @Test fun `fixed expense rows open their sheets and the earlier row shows only when there is one`() {
+        val opened = mutableListOf<mx.kompara.data.accounting.ExpenseCategory>(); var car = 0
+        var state by mutableStateOf(settings.costs("gastos"))
+        compose.setContent { KomparaTheme { CostProfileContent(state, {}, {}, openCar = { car++ }, openExpense = { opened += it }) } }
+        compose.onNodeWithText("Tus gastos fijos").performScrollTo().assertExists()
+        compose.onNodeWithText("El coche").assertDoesNotExist()
+        compose.onNodeWithText("$9,600 al año · Qualitas").performScrollTo().assertExists()
+        compose.onNodeWithText("$299 al mes · Telcel").performScrollTo().assertExists()
+        compose.onNodeWithText("En total: $1,754 a la semana").performScrollTo().assertExists()
+        compose.onNodeWithText("Lo ves en tu semana. No cambia el semáforo.").performScrollTo().assertExists()
+        for (row in listOf("Renta o crédito", "Seguro", "Celular")) compose.onNodeWithText(row).performScrollTo().performClick()
+        assertEquals(mx.kompara.data.accounting.ExpenseCategory.entries, opened)
+        compose.onNodeWithText("Renta, crédito o seguro").performScrollTo().performClick(); assertEquals(1, car)
+        compose.runOnIdle { state = state.copy(showEarlier = false, weekly = null) }
+        compose.onNodeWithText("Renta, crédito o seguro").assertDoesNotExist()
+        compose.onNodeWithText("En total", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Lo ves en tu semana. No cambia el semáforo.").performScrollTo().assertExists()
+    }
+    @Test fun `an expense sheet takes an amount and a frequency, then the optional plan, and says the earlier amount still counts`() {
+        var state by mutableStateOf(settings.expense("renta"))
+        val calls = mutableListOf<String>()
+        compose.setContent { KomparaTheme { SheetContent("Renta o crédito") { FixedExpenseContent(state, ExpenseActions(
+            amount = { state = state.copy(amount = it) }, frequency = { state = state.copy(frequency = it) },
+            plan = { state = state.copy(plan = it) }, save = { calls += "save" }, remove = { calls += "remove" })) } } }
+        compose.onNodeWithText("Tu monto de Renta, crédito o seguro ($1,500 a la semana) sigue contando. " +
+            "Si ya incluye este gasto, quítalo ahí para no contarlo dos veces.").assertExists()
+        compose.onNodeWithText("Quitar").assertDoesNotExist() // nothing saved yet
+        compose.onNodeWithContentDescription("Cuánto pagas").performTextInput("3000")
+        compose.onNodeWithText("semana").performClick()
+        assertEquals(mx.kompara.data.accounting.PaymentFrequency.WEEK, state.frequency)
+        compose.onNode(hasText("semana") and isSelectable()).assertIsSelected()
+        compose.onNodeWithText("Crédito").performScrollTo().performClick()
+        assertEquals(mx.kompara.data.accounting.ExpensePlan.FINANCING, state.plan)
+        compose.onNodeWithText("Lo ves en tu semana. No cambia el semáforo.").performScrollTo().assertExists()
+        compose.onNodeWithText("Guardar").performScrollTo().performClick(); assertEquals(listOf("save"), calls)
+        compose.runOnIdle { state = settings.expense("celular") }
+        compose.onNodeWithText("sigue contando", substring = true).assertDoesNotExist() // the phone is not part of the earlier amount
+        compose.onNodeWithText("Datos ilimitados").performScrollTo().assertExists()
+        compose.onNodeWithText("Quitar").performScrollTo().performClick(); assertEquals(listOf("save", "remove"), calls)
+    }
     @Test fun `the applied switch says the converted limits under the choice`() {
         compose.setContent { KomparaTheme { CostProfileContent(settings.costs("J3").copy(basis = mx.kompara.data.settings.RateBasis.GROSS,
             basisResult = "Tu meta y tu mínimo pasan a $11.00 y $9.00."), {}, {}) } }

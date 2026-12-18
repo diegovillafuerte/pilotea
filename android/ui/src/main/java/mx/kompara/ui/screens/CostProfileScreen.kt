@@ -33,13 +33,15 @@ import mx.kompara.ui.theme.KomparaType
 
 @Composable
 fun CostProfileScreen(onBack: () -> Unit, efficiency: Boolean = false,
-    modifier: Modifier = Modifier, viewModel: CostProfileViewModel = hiltViewModel(), carModel: CarCostViewModel = hiltViewModel()) {
+    modifier: Modifier = Modifier, viewModel: CostProfileViewModel = hiltViewModel(), carModel: CarCostViewModel = hiltViewModel(),
+    expenseModel: FixedExpenseViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val car by carModel.state.collectAsStateWithLifecycle()
+    val expense by expenseModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.finished) { if (state.finished) onBack() }
     if (efficiency && state.saved?.isEv != true && state.saved?.direct != true) {
         EfficiencyContent(state, onBack, viewModel::edit, { viewModel.save(finish = true) }, { viewModel.open(CostField.DIRECT) }, modifier)
-    } else CostProfileContent(state, onBack, viewModel::open, viewModel::load, modifier, carModel::open, viewModel::switchBasis)
+    } else CostProfileContent(state, onBack, viewModel::open, viewModel::load, modifier, carModel::open, viewModel::switchBasis, expenseModel::open)
     state.field?.let { field ->
         SheetScaffold(field.title, viewModel::dismiss) {
             CostInputContent(state, viewModel::edit, { viewModel.save(finish = efficiency) })
@@ -47,6 +49,9 @@ fun CostProfileScreen(onBack: () -> Unit, efficiency: Boolean = false,
     }
     if (car.open) CarCostSheet(car, carModel::amount, carModel::date, { carModel.save() }, carModel::dismiss,
         carModel::confirmRemove, { carModel.save(remove = true) }, carModel::open)
+    if (expense.open) FixedExpenseSheet(expense, ExpenseActions(expenseModel::amount, expenseModel::frequency, expenseModel::provider,
+        expenseModel::plan, expenseModel::coversApps, expenseModel::dataGb, expenseModel::unlimited, { expenseModel.save() },
+        retry = { expense.category?.let(expenseModel::open) }), expenseModel::dismiss, expenseModel::confirmRemove, { expenseModel.save(remove = true) })
     if (state.confirmHistory) AlertDialog(onDismissRequest = viewModel::dismissHistory,
         title = { Text("¿Aplicar también a tus viajes anteriores?", style = KomparaType.title) },
         text = { Text("Desde ${state.historyFrom?.let { costDate(java.time.LocalDate.parse(it)) }}. Conservamos el precio de cada fecha y el semáforo que viste.", style = KomparaType.body) },
@@ -56,11 +61,12 @@ fun CostProfileScreen(onBack: () -> Unit, efficiency: Boolean = false,
 
 /**
  * J3: the cost per km as the headline, the same neto/bruto choice as J2 applied at once, 0.2.20's
- * editors, then the car's weekly amount (v4 plan 4.8).
+ * editors, then the fixed expenses (S-026) and, for a driver who has one, the earlier weekly amount (v4 plan 4.8).
  */
 @Composable
 fun CostProfileContent(state: CostEditorState, back: () -> Unit, open: (CostField) -> Unit,
-    retry: () -> Unit = {}, modifier: Modifier = Modifier, openCar: () -> Unit = {}, choose: (RateBasis) -> Unit = {}) {
+    retry: () -> Unit = {}, modifier: Modifier = Modifier, openCar: () -> Unit = {}, choose: (RateBasis) -> Unit = {},
+    openExpense: (mx.kompara.data.accounting.ExpenseCategory) -> Unit = {}) {
     ScreenScaffold("Tus costos", modifier, ScreenKind.DRILL, back) {
         val inputs = state.saved
         if (inputs == null) {
@@ -94,9 +100,14 @@ fun CostProfileContent(state: CostEditorState, back: () -> Unit, open: (CostFiel
             AjustesRow("Desgaste", value = "${costDecimal(inputs.maintenancePerKmMxn)?.let(Formatters::formatMxn) ?: "—"} por km", onClick = { open(CostField.WEAR) })
         }
         AjustesRow("Escribir mi costo por km", onClick = { open(CostField.DIRECT) })
-        Text("El coche", Modifier.padding(top = 28.dp, bottom = 4.dp), style = KomparaType.section.copy(fontSize = 20.sp, lineHeight = 24.sp))
-        AjustesRow("Renta, crédito o seguro", state.car, onClick = openCar)
-        Text("Lo ves en tu semana. No cambia el semáforo.", Modifier.padding(top = 12.dp), style = RowDetail, color = KomparaTheme.colors.inkSecondary)
+        Text("Tus gastos fijos", Modifier.padding(top = 28.dp, bottom = 4.dp), style = KomparaType.section.copy(fontSize = 20.sp, lineHeight = 24.sp))
+        mx.kompara.data.accounting.ExpenseCategory.entries.forEach { category ->
+            AjustesRow(expenseTitle(category), state.expenses[category] ?: "Agregar", onClick = { openExpense(category) })
+        }
+        if (state.showEarlier) AjustesRow("Renta, crédito o seguro", state.car, onClick = openCar)
+        state.weekly?.let { Text(it, Modifier.padding(top = 12.dp), style = KomparaType.bodyStrong) }
+        Text("Lo ves en tu semana. No cambia el semáforo.", Modifier.padding(top = if (state.weekly != null) 4.dp else 12.dp),
+            style = RowDetail, color = KomparaTheme.colors.inkSecondary)
         state.error?.let { InkNotice(it) }
     }
 }
