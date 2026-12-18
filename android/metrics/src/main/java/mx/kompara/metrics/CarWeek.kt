@@ -4,6 +4,7 @@ import mx.kompara.data.accounting.BillHolds
 import mx.kompara.data.accounting.CostSchedule
 import mx.kompara.data.accounting.PeriodWindow
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.DayOfWeek
 
 /**
@@ -23,14 +24,18 @@ data class CarWeek(
     /**
      * "Cubierto el martes": the first day from which the week's running total never falls below the
      * bill again; null while the running total is under it, even after it once reached it.
+     *
+     * TD-V4-80: the one place covered, "Te faltan" and "Tuyo" are decided, on both sides rounded to the centavo (half up).
+     * A trip's contribution uses the cost per km already rounded, so a week that earns exactly its bill can sit a residue
+     * under it; the contributions themselves are not changed.
      */
     val coveredOn: DayOfWeek? get() {
-        val bill = bill ?: return null
+        val bill = bill?.centavos() ?: return null
         var total = BigDecimal.ZERO
         var from: DayOfWeek? = null
         days.forEachIndexed { i, day ->
             total = total.add(day ?: BigDecimal.ZERO)
-            from = if (total < bill) null else from ?: DayOfWeek.of(i + 1)
+            from = if (total.centavos() < bill) null else from ?: DayOfWeek.of(i + 1)
         }
         return from
     }
@@ -38,8 +43,10 @@ data class CarWeek(
     /** "Te faltan" / "Te faltaron": bill − earned, while not covered. */
     val missing: BigDecimal? get() = bill?.takeIf { coveredOn == null }?.subtract(earned)
 
-    /** "Tuyo": earned − bill, once covered; never negative. */
-    val yours: BigDecimal? get() = bill?.takeIf { coveredOn != null }?.let { earned.subtract(it) }
+    /** "Tuyo": earned − bill, once covered; never negative (covered can be a residue under the bill). */
+    val yours: BigDecimal? get() = bill?.takeIf { coveredOn != null }?.let { earned.subtract(it).max(BigDecimal.ZERO) }
+
+    private fun BigDecimal.centavos(): BigDecimal = setScale(2, RoundingMode.HALF_UP)
 
     companion object {
         /** The bill in force on the week's last elapsed day ([CostSchedule.billAt]) applies to the whole week. */
