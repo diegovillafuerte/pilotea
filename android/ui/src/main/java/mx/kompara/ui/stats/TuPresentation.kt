@@ -23,8 +23,24 @@ data class Emphasis(val lead: String, val strong: String = "", val tail: String 
  */
 data class TuBar(val label: String, val fraction: Float?, val value: String?, val best: Boolean = false, val low: Boolean = false)
 
-/** One question of K1: its sentence, its chart and the chart's accessible reading. */
-data class TuQuestion(val finding: String, val bars: List<TuBar>, val description: String)
+/** One drawn group as the chart is read aloud: its [key] (platform, weekday or hour block name), name and printed rate. */
+data class TuReading(val key: String, val name: String, val value: String)
+
+/**
+ * What a question's sentence states, part by part, each as the sentence prints it (S-025: Pregúntale a Kompara sends
+ * these, so it never compares figures itself). [best] leads, by [gap] over [worst]; [same] pay the same; [only] is the one
+ * app with trips. Null parts are not in the sentence.
+ */
+data class TuClaim(val best: String? = null, val worst: String? = null, val gap: String? = null, val same: String? = null,
+    val only: String? = null)
+
+/**
+ * One question of K1: its sentence, its chart and the chart's accessible reading ([readings], joined). [claim] is null when
+ * the sentence says the groups cannot be compared yet.
+ */
+data class TuQuestion(val finding: String, val bars: List<TuBar>, val readings: List<TuReading>, val claim: TuClaim?) {
+    val description: String get() = readings.joinToString(", ") { "${it.name} ${it.value}" }
+}
 
 /** Comparar · Tú (plan 4.6): the driver's own taken trips of the last 28 days, compared with each other. */
 sealed interface TuPresentation {
@@ -54,14 +70,20 @@ sealed interface TuPresentation {
 
             val apps = slices.byApp.entries.sortedBy { (app, _) -> Platform.entries.indexOfFirst { it.name == app }.let { if (it < 0) Int.MAX_VALUE else it } }
             val appChart = chart.rank(apps.map { appName(it.key) }, apps.map { it.value }, labelAll = true, labelLow = false)
-            val appBars = appChart.bars.indices.sortedWith(compareBy<Int> { appChart.printed[it] == null }.thenByDescending { appChart.printed[it] })
-                .map { appChart.bars[it] }
+            val appOrder = appChart.bars.indices.sortedWith(compareBy<Int> { appChart.printed[it] == null }.thenByDescending { appChart.printed[it] })
+            val appBars = appOrder.map { appChart.bars[it] }
             val appGap = appChart.gap
+            val appClaim = when {
+                apps.size == 1 -> TuClaim(only = appName(apps.single().key))
+                appGap == null -> null
+                appGap.signum() == 0 -> TuClaim(same = together(appChart.drawnLabels))
+                else -> TuClaim(best = appChart.bestLabel, gap = chart.show(appGap))
+            }
             val appFinding = when {
-                apps.size == 1 -> "Solo tienes viajes de ${appName(apps.single().key)} en estas semanas."
-                appGap == null -> "Aún no podemos comparar tus apps."
-                appGap.signum() == 0 -> "${together(appChart.drawnLabels)} $leavesMany lo mismo $per."
-                else -> "${appChart.bestLabel} $leaves ${chart.show(appGap)} más $per."
+                appClaim == null -> "Aún no podemos comparar tus apps."
+                appClaim.only != null -> "Solo tienes viajes de ${appClaim.only} en estas semanas."
+                appClaim.same != null -> "${appClaim.same} $leavesMany lo mismo $per."
+                else -> "${appClaim.best} $leaves ${appClaim.gap} más $per."
             }
 
             val days = DayOfWeek.entries.map { slices.byWeekday[it] }
@@ -69,27 +91,33 @@ sealed interface TuPresentation {
             val dayGap = dayChart.gap
             // The days sentence says its unit, as the apps sentence does (C-10: K1 drew the per-km one without it).
             val dayPer = " $per"
+            val dayClaim = when {
+                dayGap == null -> null
+                dayGap.signum() == 0 && dayChart.drawn >= 3 -> TuClaim(same = "Todos tus días")
+                dayGap.signum() == 0 -> TuClaim(same = together(dayChart.drawnIndices.map { "el ${dayNames[it]}" }).replaceFirstChar { it.uppercase() })
+                else -> TuClaim(best = dayNames[dayChart.best!!], worst = dayNames[dayChart.worst!!], gap = chart.show(dayGap))
+            }
             val dayFinding = when {
-                dayGap == null -> "Aún no podemos comparar tus días."
-                dayGap.signum() == 0 && dayChart.drawn >= 3 -> "Todos tus días $leavesMany lo mismo$dayPer."
-                dayGap.signum() == 0 -> "${together(dayChart.drawnIndices.map { "el ${dayNames[it]}" }).replaceFirstChar { it.uppercase() }} " +
-                    "$leavesMany lo mismo$dayPer."
-                else -> "El ${dayNames[dayChart.best!!]} $leaves ${chart.show(dayGap)} más$dayPer que el ${dayNames[dayChart.worst!!]}."
+                dayClaim == null -> "Aún no podemos comparar tus días."
+                dayClaim.same != null -> "${dayClaim.same} $leavesMany lo mismo$dayPer."
+                else -> "El ${dayClaim.best} $leaves ${dayClaim.gap} más$dayPer que el ${dayClaim.worst}."
             }
 
             val blocks = HourBlock.entries
             val hourChart = chart.rank(blocks.map { "${it.fromHour}–${it.untilHour}" }, blocks.map { slices.byHourBlock[it] }, labelAll = false, labelLow = false)
             // Blocks that print the best figure are all named, in the order of the day.
-            val bestHours = hourChart.drawnIndices.filter { hourChart.printed[it]!!.compareTo(hourChart.printed[hourChart.best!!]) == 0 }
-            val hourFinding = if (hourChart.drawn < 2) "Aún no podemos comparar tus horas."
-                else "${together(bestHours.mapIndexed { i, b -> blockName(blocks[b]).let { if (i == 0) it else it.replaceFirstChar(Char::lowercase) } })} " +
-                    "es cuando más $leaves."
+            val hourClaim = if (hourChart.drawn < 2) null else {
+                val bestHours = hourChart.drawnIndices.filter { hourChart.printed[it]!!.compareTo(hourChart.printed[hourChart.best!!]) == 0 }
+                TuClaim(best = together(bestHours.mapIndexed { i, b -> blockName(blocks[b]).let { if (i == 0) it else it.replaceFirstChar(Char::lowercase) } }))
+            }
+            val hourFinding = if (hourClaim == null) "Aún no podemos comparar tus horas." else "${hourClaim.best} es cuando más $leaves."
 
             return Ready("Tus viajes · últimas 4 semanas, hasta ayer · $per, ${if (gross) "bruto" else "neto"}",
                 // Read aloud in the order drawn, best first; every drawn app prints its rate.
-                TuQuestion(appFinding, appBars, appBars.filter { it.value != null }.joinToString(", ") { "${it.label} ${it.value}" }),
-                TuQuestion(dayFinding, dayChart.bars, chart.describe(dayNames, dayChart)),
-                TuQuestion(hourFinding, hourChart.bars, chart.describe(blocks.map(::blockName), hourChart)))
+                TuQuestion(appFinding, appBars, appOrder.filter { appChart.bars[it].value != null }
+                    .map { TuReading(apps[it].key, appChart.bars[it].label, appChart.bars[it].value!!) }, appClaim),
+                TuQuestion(dayFinding, dayChart.bars, chart.readings(DayOfWeek.entries.map { it.name }, dayNames, dayChart), dayClaim),
+                TuQuestion(hourFinding, hourChart.bars, chart.readings(blocks.map { it.name }, blocks.map(::blockName), hourChart), hourClaim))
         }
 
         private fun blockName(block: HourBlock) = "De ${block.fromHour} a ${block.untilHour} h"
@@ -130,6 +158,6 @@ private class TuChart(private val unit: PreferredMetric, private val basis: Rate
         return Ranked(labels, bars, printed, best, worst)
     }
 
-    fun describe(names: List<String>, ranked: Ranked): String = names.indices.filter { ranked.printed[it] != null }
-        .joinToString(", ") { "${names[it]} ${show(ranked.printed[it]!!)}" }
+    fun readings(keys: List<String>, names: List<String>, ranked: Ranked): List<TuReading> = names.indices.filter { ranked.printed[it] != null }
+        .map { TuReading(keys[it], names[it], show(ranked.printed[it]!!)) }
 }
