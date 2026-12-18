@@ -1238,3 +1238,10 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** opening a month notice saves its month in the settings (`NoticeNavigation.route`, `NoticeContractTest` ~108-113), but IMSS shows the month in its own `SavedStateHandle` (`ImssViewModel.kt` ~75-85), so the driver can see the current month even when the save works.
 - **Why deferred:** no month notice is posted in this build; a 0.2.x one still in the shade opens IMSS on the current month.
 - **When to fix:** before month notices are scheduled again: pass the month through navigation (the route's argument, as the week notice does).
+
+## TD-V4-102: after a saved "No acepto" the disclosure's actions come back before onboarding closes
+
+- **Date / severity:** 2026-12-18 / Low (it is in 0.3.1; found by Codex's last check of the disclosure's saving state).
+- **Context:** once a refusal is saved, `finish()` starts a separate write that marks onboarding completed (`OnboardingViewModel.kt` ~110-114, ~175-186). If that write is slow, "Acepto" and "No acepto" are enabled again before the screen closes. A new answer tapped then is processed, but its error line could go unseen if onboarding closes first.
+- **Why deferred:** it needs a slow completion write and a second tap in that window, and no tap is dropped.
+- **When to fix:** with the next change to the first run: keep the saving state until the completion write has answered.
