@@ -26,6 +26,8 @@ import mx.kompara.metrics.imss.ImssMonthRepository
 import mx.kompara.metrics.imss.ImssState
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -75,6 +77,20 @@ class V4RepositoriesTest {
             durationMin = minutes, sessionId = "s$id", outcome = if (accepted) "ACCEPTED" else "NOT_TAKEN"))
         db.tripDao().insert(TripEntity(id = id, offerId = id, startedAt = at(local), endedAt = at(local) + 600_000, platform = app,
             grossMxn = fare, distanceKm = km, durationMin = minutes))
+    }
+
+    /** S-025: Pregúntale a Kompara's history is a taken trip, one whose fare was never read included; declined offers are none. */
+    @Test fun `a ledger of declined offers has no taken trip, an accepted one with no fare read has`() = runBlocking {
+        db.offerDao().insert(OfferEntity(seenAt = at("2026-10-19T09:00"), platform = "UBER", fareMxn = 120.0, distanceKm = 10.0,
+            durationMin = 20.0, sessionId = "declined", outcome = "NOT_TAKEN"))
+        assertFalse(periods.hasTakenTrip(asOf))
+        val offer = db.offerDao().insert(OfferEntity(seenAt = at("2026-10-19T14:00"), platform = "DIDI", fareMxn = null, distanceKm = 3.3,
+            durationMin = 22.0, sessionId = "bid", paymentBasis = "UNCONFIRMED"))
+        db.tripDao().accept(TripEntity(offerId = offer, startedAt = at("2026-10-19T14:00") + 5_000, platform = "DIDI",
+            grossMxn = null, distanceKm = null, durationMin = null))
+        assertTrue(periods.hasTakenTrip(asOf))
+        // Not yet at an instant before it started.
+        assertFalse(periods.hasTakenTrip(java.time.Instant.ofEpochMilli(at("2026-10-19T13:59"))))
     }
 
     @Test fun `OfferRecorder freezes the basis it judged in`() = runBlocking {

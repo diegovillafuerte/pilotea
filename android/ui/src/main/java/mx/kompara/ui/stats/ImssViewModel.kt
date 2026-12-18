@@ -20,6 +20,12 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
+/**
+ * The instant IMSS reads its month at: the start of the minute, so a trip read after it counts at the next tick and the days
+ * left follow midnight. Pregúntale a Kompara reads IMSS at the same one (S-025).
+ */
+fun imssInstant(now: Instant): Instant = now.truncatedTo(ChronoUnit.MINUTES)
+
 /** [view] is null while loading or after an [error]. */
 data class ImssUiState(
     val month: YearMonth,
@@ -81,7 +87,7 @@ class ImssViewModel @Inject constructor(
 
     val uiState: StateFlow<ImssUiState> = combine(selected, refresh) { month, _ -> month }.flatMapLatest { choice ->
         // "Now" moves by the minute: a trip read after it counts at the next tick, and the days left follow midnight.
-        clock.moments().map { it.truncatedTo(ChronoUnit.MINUTES) }.distinctUntilChanged().flatMapLatest { now ->
+        clock.moments().map(::imssInstant).distinctUntilChanged().flatMapLatest { now ->
             months.observe(month(choice, now.atZone(zone).toLocalDate()), now, zone)
         }.map { ImssUiState(it.month, it.today, it) }
             .onStart { today().let { emit(ImssUiState(month(choice, it), it)) } }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.map
 import mx.kompara.data.accounting.*
 import mx.kompara.data.db.KomparaDatabase
 import mx.kompara.data.rollup.capturedIncomeRecords
+import mx.kompara.data.rollup.takenTrips
 import mx.kompara.data.rollup.unreadFareTrips
 import mx.kompara.data.settings.CarCostRepository
 import mx.kompara.data.settings.CostProfileRepository
@@ -111,6 +112,17 @@ class PeriodMoneyRepository @Inject constructor(
             val money = daySnapshot(PeriodWindow(window.start, window.endInclusive, asOf, zone)).money
             DriverSlices.of(window.start, window.endInclusive, money.contributions, zone)
         }
+
+    /**
+     * S-025: whether any trip had been taken by [asOf], one whose fare was never read included, as Ganancias counts trips.
+     * Offers seen, declined or left do not count. Newest first, so a driver with history answers on the first row.
+     */
+    suspend fun hasTakenTrip(asOf: java.time.Instant): Boolean = database.withTransaction {
+        val until = asOf.toEpochMilli()
+        database.tripDao().startedBetween(Long.MIN_VALUE, until + 1).asReversed().any { trip ->
+            takenTrips(listOf(trip), listOfNotNull(trip.offerId?.let { database.offerDao().findById(it) }), until).isNotEmpty()
+        }
+    }
 
     fun observeToday(asOf: java.time.Instant, zone: java.time.ZoneId): kotlinx.coroutines.flow.Flow<TodayMoneySnapshot> =
         database.invalidationTracker.createFlow(

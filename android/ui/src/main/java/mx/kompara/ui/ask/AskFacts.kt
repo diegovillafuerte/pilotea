@@ -16,15 +16,19 @@ import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Everything Pregúntale a Kompara draws its facts from, read at one "now" (S-025). */
+/**
+ * Everything Pregúntale a Kompara draws its facts from (S-025), each read at the instant its own screen reads it.
+ * [hasTrips]: at least one trip was ever taken, one whose fare was never read included; without one nothing is sent.
+ */
 data class AskSources(
+    val hasTrips: Boolean,
     val today: TodayMoneySnapshot,
     /** The week in progress, Monday to Sunday. */
     val week: WeekMoneySnapshot,
     val lastWeek: WeekMoneySnapshot,
     /** Comparar · Tú's 28 days before today. */
     val slices: DriverSlices,
-    /** IMSS's month in progress. */
+    /** IMSS's month in progress, at [imssInstant]. */
     val imss: ImssMonth,
     val settings: Settings,
 )
@@ -39,7 +43,9 @@ data class AskFactSheet(val facts: List<AskFact>, val missing: List<String>, val
  * IMSS and Ajustes show, each value taken from the presentation those screens draw ([DayPresentation], [WeekPresentation],
  * [TuPresentation], [ImssPresentation], [ThresholdEditor], [Formatters]), never computed again, so a fact cannot differ
  * from its screen. Comparisons and "best" claims are facts of their own, as the screens state them: the model is told
- * never to compare figures itself. Nothing about a single offer or trip, no address, passenger, id or time of a trip.
+ * never to compare figures itself. A fact is sent only when its screen shows that figure in that state: a fare never read
+ * is said as the screen says it (a missing fare), never as $0. Nothing about a single offer or trip, no address,
+ * passenger, id or time of a trip.
  */
 object AskFacts {
     private val spanish = Locale.forLanguageTag("es-MX")
@@ -47,32 +53,32 @@ object AskFacts {
         DayOfWeek.THURSDAY to "jueves", DayOfWeek.FRIDAY to "viernes", DayOfWeek.SATURDAY to "sabado", DayOfWeek.SUNDAY to "domingo")
 
     fun of(sources: AskSources): AskFactSheet {
-        if (!sources.today.hasHistory) return AskFactSheet.NO_HISTORY
+        if (!sources.hasTrips) return AskFactSheet.NO_HISTORY
         val facts = mutableListOf<AskFact>()
         val missing = mutableListOf<String>()
         fun fact(id: String, label: String, value: String?) { if (value != null) facts += AskFact(id, label, value) }
         val settings = sources.settings
         val cost = sources.today.today.activeCost
-        val running = if (cost?.inputs?.mode == RunningCostMode.ELECTRIC) "energía y desgaste" else "gasolina y desgaste"
 
         // Ganancias · Hoy (L1), and the day before as its own screen shows it (L6).
         val day = DayPresentation(sources.today.today, settings)
         fact("hoy.fecha", "La fecha de hoy", day.title)
         fact("manana.dia", "Qué día es mañana", day.date.plusDays(1).dayOfWeek.getDisplayName(TextStyle.FULL, spanish))
-        day(facts, missing, "hoy", "Hoy", day, "Hoy llevas: lo que pagaron tus viajes de hoy, ya restados $running")
+        day(facts, missing, "hoy", "Hoy", day, "Hoy llevas: lo que pagaron tus viajes de hoy, ya restados ${running(day.money)}")
         val yesterday = DayPresentation(sources.today.yesterday, settings)
         fact("ayer.fecha", "La fecha de ayer", yesterday.title)
-        day(facts, missing, "ayer", "Ayer", yesterday, "Ayer ganaste: lo que pagaron tus viajes de ayer, ya restados $running")
+        day(facts, missing, "ayer", "Ayer", yesterday, "Ayer ganaste: lo que pagaron tus viajes de ayer, ya restados ${running(yesterday.money)}")
 
         // Ganancias · Semana (L5): the week in progress, its days, its best day and the weekly bill's bar.
         val week = WeekPresentation(sources.week)
         fact("semana.fechas", "La semana en curso, de lunes a domingo", week.title)
         week(facts, missing, "semana", "Esta semana", week,
-            "Esta semana llevas: lo que pagaron tus viajes, ya restados $running; no resta tus gastos fijos")
+            "Esta semana llevas: lo que pagaron tus viajes, ya restados ${running(week.money)}; no resta tus gastos fijos")
+        // A day whose taken trips had no fare read: its bar says the missing fare, never its $0 (GananciasScreen's WeekBars).
         week.bars.filter { it.elapsed }.forEach { bar ->
             val title = bar.date.dayTitle(bar.date).replaceFirstChar { it.lowercase(spanish) }
-            fact("semana.dia.${dayIds.getValue(bar.date.dayOfWeek)}", "Esta semana, lo que dejó el $title", bar.value)
-            bar.unread?.let { missing += "Esta semana, el $title: $it" }
+            if (bar.unread == null) fact("semana.dia.${dayIds.getValue(bar.date.dayOfWeek)}", "Esta semana, lo que dejó el $title", bar.value)
+            else missing += "Esta semana, el $title: ${bar.unread}"
         }
         fact("semana.mejor_dia", "Esta semana, el día que más dejó", week.bars.firstOrNull { it.best }?.let { it.date.dayTitle(it.date) })
         // The bar's two sides, label and figure as drawn: "El coche, cubierto el martes $1,500 · Tuyo $4,980" or
@@ -89,15 +95,16 @@ object AskFacts {
         val lastWeek = WeekPresentation(sources.lastWeek)
         fact("semana_pasada.fechas", "La semana pasada, de lunes a domingo", lastWeek.title)
         week(facts, missing, "semana_pasada", "La semana pasada", lastWeek,
-            "La semana pasada ganaste: lo que pagaron tus viajes, ya restados $running; no resta tus gastos fijos")
+            "La semana pasada ganaste: lo que pagaron tus viajes, ya restados ${running(lastWeek.money)}; no resta tus gastos fijos")
 
         tu(facts, missing, TuPresentation.of(sources.slices, settings.preferredMetric, settings.rateBasis), settings)
         imss(facts, missing, sources.imss)
 
         // Ajustes: the cost per km and the weekly bill (J1, Tus costos), the semáforo's two limits (J2).
         val perKm = cost?.inputs?.costPerKm
-        fact("costos.por_km", "Lo que te cuesta manejar un km: $running" +
-            if (cost?.confirmation == CostConfirmation.TYPICAL) " (costo típico de un sedán; no lo has ajustado)" else "",
+        val energy = if (cost?.inputs?.mode == RunningCostMode.ELECTRIC) "energía y desgaste" else "gasolina y desgaste"
+        fact("costos.por_km", "Lo que te cuesta manejar un km: $energy" +
+            if (cost?.confirmation == CostConfirmation.TYPICAL) " (costo típico de un sedán; aún no lo confirmas)" else "",
             perKm?.let(Formatters::formatMxn))
         if (perKm == null) missing += "Tu costo por km no está confirmado"
         sources.week.car.bill?.let { bill ->
@@ -114,6 +121,9 @@ object AskFacts {
         return AskFactSheet(facts.filter { it.sendable }.distinctBy { it.id }.take(AskFact.MAX_FACTS),
             missing.filter { it.length in 1..AskFact.MAX_LABEL }.distinct().take(AskFact.MAX_MISSING), hasHistory = true)
     }
+
+    /** "gasolina y desgaste" or "energía y desgaste", as the period's own Cómo se calculó names its running cost. */
+    private fun running(money: mx.kompara.data.accounting.PeriodMoney) = money.runningLabel().lowercase(spanish)
 
     /** A day as Ganancias draws it: its figure, trips and hours (the quiet line), and Cómo se calculó's first two rows. */
     private fun day(facts: MutableList<AskFact>, missing: MutableList<String>, id: String, name: String, day: DayPresentation, amountLabel: String) {
@@ -153,7 +163,10 @@ object AskFacts {
         val window = "Comparar, tus viajes de las últimas 4 semanas hasta ayer"
         when (tu) {
             is TuPresentation.Gathering -> {
-                fact("tu.viajes", "$window: cuántos llevas (con ${DriverSlices.MIN_TRIPS_TO_COMPARE} empieza a comparar)", tu.trips.toString())
+                fact("tu.viajes", "$window: cuántos llevas", tu.trips.toString())
+                // K2's "Con 30 viajes empezamos a comparar…": the figure as the line writes it, so an answer never writes it.
+                fact("tu.viajes_minimo", "Comparar: con cuántos viajes empieza a comparar tus apps, tus días y tus horas",
+                    tu.line.lead.removePrefix("Con ").substringBefore(" empezamos"))
                 missing += tu.line.text
             }
             is TuPresentation.Ready -> {
@@ -218,8 +231,9 @@ object AskFacts {
                     fact("$id.faltaria", "IMSS: a este ritmo, lo que te faltaría con ${block.name}", block.short)
                 }
                 ImssState.FELL_SHORT -> fact("$id.falto", "IMSS: lo que te faltó con ${block.name}", block.short)
+                // M1 prints no sentence (and so no day) before the pace starts: said without a figure.
                 ImssState.NO_PACE_YET -> if (month.current && month.today.dayOfMonth < ImssMonth.PACE_FROM_DAY) {
-                    missing += "IMSS: el ritmo del mes se ve desde el día ${ImssMonth.PACE_FROM_DAY}"
+                    missing += "IMSS: todavía es pronto en el mes para calcular a qué ritmo vas"
                 }
             }
         }

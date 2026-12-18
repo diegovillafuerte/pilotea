@@ -19,6 +19,7 @@ import mx.kompara.sync.ask.AskFact
 import mx.kompara.sync.ask.AskKind
 import mx.kompara.sync.ask.AskOutcome
 import mx.kompara.ui.stats.AppClock
+import mx.kompara.ui.stats.imssInstant
 import mx.kompara.ui.stats.monday
 import java.time.Instant
 import java.time.YearMonth
@@ -33,8 +34,11 @@ data class AskReply(val kind: AskReplyKind, val text: String)
 /** One question of this visit and its reply; [reply] is null while waiting. Held in memory only, never stored. */
 data class AskExchange(val question: String, val spoken: Boolean, val reply: AskReply? = null)
 
-/** [consent] is null until the setting is read. */
-data class AskUiState(val consent: Boolean? = null, val exchanges: List<AskExchange> = emptyList()) {
+/**
+ * [consent] is null until the setting is read, and false when it cannot be read. [consentFailed]: "Acepto" could not be
+ * saved, so the consent screen stays, with a line to try again.
+ */
+data class AskUiState(val consent: Boolean? = null, val exchanges: List<AskExchange> = emptyList(), val consentFailed: Boolean = false) {
     val waiting: Boolean get() = exchanges.lastOrNull()?.reply == null && exchanges.isNotEmpty()
 }
 
@@ -43,8 +47,10 @@ object AskLines {
     const val TITLE = "Pregúntale a Kompara"
     val EXAMPLES = listOf("¿Cómo me fue hoy?", "¿A qué hora es mejor salir mañana?", "¿Me deja más Uber o DiDi?")
     const val WAITING = "Revisando tus números…"
-    /** No trip has ever been read: said on the phone, without asking the server, and nothing is invented. */
-    const val NO_HISTORY = "Todavía no tengo viajes tuyos. Cuando el semáforo lea tus primeras ofertas, te podré contestar."
+    /** No trip was ever taken: said on the phone, without asking the server, and nothing is invented. */
+    const val NO_HISTORY = "Todavía no tengo viajes tuyos. Cuando el semáforo lea las ofertas de tus primeros viajes, te podré contestar."
+    /** "Acepto" could not be saved. */
+    const val CONSENT_FAILED = "No pudimos guardar tu respuesta. Inténtalo otra vez."
     const val NO_CONNECTION = "No hay conexión. Revisa tu internet y vuelve a preguntar."
     const val DAILY_LIMIT = "Llegaste al límite de hoy. Mañana puedes preguntar otra vez."
     const val UNAVAILABLE = "Por ahora no puedo contestar. Intenta más tarde."
@@ -57,7 +63,11 @@ fun interface AskFactSource {
     suspend fun sheet(): AskFactSheet
 }
 
-/** The repositories the screens read, at one "now": today and yesterday, this week and last, Comparar's 28 days, IMSS's month. */
+/**
+ * The repositories the screens read, each at the instant its screen reads it: Ganancias (today and yesterday, this week and
+ * last) and Comparar (the 28 days before today) at the clock's instant, as `AppClock.moments` gives it; IMSS at
+ * [imssInstant], the start of the minute, as `ImssViewModel` does. Comparar's figures depend on the day only.
+ */
 class RepositoryAskFacts @Inject constructor(
     private val money: PeriodMoneyRepository,
     private val imss: ImssMonthRepository,
@@ -67,14 +77,14 @@ class RepositoryAskFacts @Inject constructor(
 ) : AskFactSource {
     override suspend fun sheet(): AskFactSheet {
         val now = Instant.ofEpochMilli(clock.nowMs())
-        val today = money.observeToday(now, zone).first()
-        if (!today.hasHistory) return AskFactSheet.NO_HISTORY
+        if (!money.hasTakenTrip(now)) return AskFactSheet.NO_HISTORY
         val monday = now.atZone(zone).toLocalDate().monday()
-        return AskFacts.of(AskSources(today,
+        val imssAt = imssInstant(now)
+        return AskFacts.of(AskSources(true, money.observeToday(now, zone).first(),
             money.weekSnapshot(PeriodWindow(monday, monday.plusDays(6), now, zone)),
             money.weekSnapshot(PeriodWindow(monday.minusWeeks(1), monday.minusDays(1), now, zone)),
             money.observeSlices(now, zone).first(),
-            imss.snapshot(YearMonth.from(now.atZone(zone)), now, zone),
+            imss.snapshot(YearMonth.from(imssAt.atZone(zone)), imssAt, zone),
             settings.settings.first()))
     }
 }
@@ -88,7 +98,8 @@ abstract class AskUiModule {
 
 /**
  * Pregúntale a Kompara (S-025). No question leaves the phone before the driver's "Acepto", read from storage when asked;
- * with no trip ever read the phone answers itself. A spoken question's reply is read aloud while the screen is shown; a
+ * a store that cannot be read counts as no consent, and an "Acepto" that cannot be saved leaves the consent screen up.
+ * With no trip ever taken the phone answers itself. A spoken question's reply is read aloud while the screen is shown; a
  * typed one is not. This visit's questions and replies live here only: nothing is stored, logged or counted.
  */
 @HiltViewModel
@@ -99,12 +110,26 @@ class AskViewModel @Inject constructor(
     private val speaker: AskSpeaker,
 ) : ViewModel() {
     private val exchanges = MutableStateFlow<List<AskExchange>>(emptyList())
-    val state: StateFlow<AskUiState> = combine(settings.settings.map { it.askConsentAccepted }.distinctUntilChanged(), exchanges, ::AskUiState)
+    private val consentFailed = MutableStateFlow(false)
+    private val consent = settings.settings.map { it.askConsentAccepted }.distinctUntilChanged().catch { e ->
+        if (e is CancellationException) throw e
+        emit(false)
+    }
+    val state: StateFlow<AskUiState> = combine(consent, exchanges, consentFailed, ::AskUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AskUiState())
     private var busy = false
     private var shown = true
 
-    fun accept() { viewModelScope.launch { settings.setAskConsent(true) } }
+    fun accept() {
+        consentFailed.value = false
+        viewModelScope.launch {
+            try { settings.setAskConsent(true) } catch (e: CancellationException) { throw e } catch (_: Exception) { consentFailed.value = true }
+        }
+    }
+
+    /** Read from storage at the moment of asking; unreadable is no. */
+    private suspend fun consented(): Boolean = try { settings.settings.first().askConsentAccepted }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { false }
 
     fun ask(text: String, spoken: Boolean) {
         val question = text.trim().take(AskFact.MAX_QUESTION)
@@ -113,7 +138,7 @@ class AskViewModel @Inject constructor(
         speaker.stop()
         viewModelScope.launch {
             try {
-                if (!settings.settings.first().askConsentAccepted) return@launch
+                if (!consented()) return@launch
                 val index = exchanges.value.size
                 exchanges.update { it + AskExchange(question, spoken) }
                 val reply = reply(question)
@@ -151,8 +176,14 @@ class AskViewModel @Inject constructor(
     override fun onCleared() { speaker.shutdown() }
 }
 
-/** The shell's entry icon: shown only while `GET /v1/config/app` said `askEnabled` (off until it has been read). */
+/**
+ * The shell's entry icon: shown only while `GET /v1/config/app` said `askEnabled` (off until it has been read). The shell
+ * collects this for every driver, Ask on or off, so a config store that cannot be read hides the icon and crashes nothing.
+ */
 @HiltViewModel
 class AskEntryViewModel @Inject constructor(config: mx.kompara.sync.config.PaywallConfigRepository) : ViewModel() {
-    val enabled: StateFlow<Boolean> = config.askEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    val enabled: StateFlow<Boolean> = config.askEnabled.catch { e ->
+        if (e is CancellationException) throw e
+        emit(false)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 }

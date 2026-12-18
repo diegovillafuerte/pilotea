@@ -30,7 +30,7 @@ class AskFactsTest {
 
     private fun sources(today: String = "L1", ready: Boolean = true, settings: Settings = Settings.DEFAULT, overAmount: Boolean = false) =
         ganancias.let { f ->
-            AskSources(f.today(today), f.week("L5").snapshot, f.week("L4").snapshot, if (ready) tu.k1() else tu.k2(),
+            AskSources(f.today(today).hasHistory, f.today(today), f.week("L5").snapshot, f.week("L4").snapshot, if (ready) tu.k1() else tu.k2(),
                 if (overAmount) imss.m2() else imss.m1(), settings)
         }
     private fun AskFactSheet.value(id: String) = facts.singleOrNull { it.id == id }?.value
@@ -124,7 +124,7 @@ class AskFactsTest {
         val k2 = TuPresentation.of(tu.k2(), PreferredMetric.IPK, RateBasis.NET) as TuPresentation.Gathering
         assertEquals(k2.line.strong, gathering.value("tu.viajes"))
         assertTrue(k2.line.text in gathering.missing)
-        assertTrue(gathering.facts.none { it.id.startsWith("tu.") && it.id != "tu.viajes" })
+        assertTrue(gathering.facts.none { it.id.startsWith("tu.") && it.id !in setOf("tu.viajes", "tu.viajes_minimo") })
     }
 
     @Test fun `a gross per-hour driver gets the rates in that unit and basis`() {
@@ -172,6 +172,28 @@ class AskFactsTest {
         assertEquals("$goal por km, neto", sheet.value("ajustes.meta")); assertEquals("$minimum por km, neto", sheet.value("ajustes.minimo"))
     }
 
+    /** Each period's labels name its own running cost, as its own Cómo se calculó does, never today's. */
+    @Test fun `yesterday and last week are labelled with their own fuel, not today's`() {
+        val base = sources("L3")
+        // Today the driver switched to an electric car; yesterday's and last week's trips ran on gasoline.
+        val electric = base.today.today.activeCost!!.let { it.copy(inputs = it.inputs.copy(mode = mx.kompara.data.accounting.RunningCostMode.ELECTRIC)) }
+        val sheet = AskFacts.of(base.copy(today = base.today.copy(today = base.today.today.copy(activeCost = electric))))
+        for (id in listOf("ayer.ganancia", "ayer.tarifas", "ayer.gasolina", "semana_pasada.ganancia", "semana_pasada.tarifas", "semana_pasada.gasolina")) {
+            val label = sheet.label(id)
+            assertTrue("$id: $label", "gasolina y desgaste" in label); assertFalse("$id: $label", "energía" in label)
+        }
+    }
+
+    /** S-025: K2's "Con 30 viajes empezamos a comparar" as a fact, so an answer can say it without writing a figure. */
+    @Test fun `the trips Comparar needs are a fact while it gathers`() {
+        val gathering = AskFacts.of(sources(ready = false))
+        assertEquals("30 viajes", gathering.value("tu.viajes_minimo"))
+        val k2 = TuPresentation.of(tu.k2(), PreferredMetric.IPK, RateBasis.NET) as TuPresentation.Gathering
+        assertTrue(k2.line.text.startsWith("Con ${gathering.value("tu.viajes_minimo")} empezamos a comparar"))
+        // Once Comparar compares, no screen says it any more.
+        assertNull(AskFacts.of(sources()).value("tu.viajes_minimo"))
+    }
+
     /** S-025 (b): a reply worded over these facts reads, once checked and filled in, exactly the screens' figures. */
     @Test fun `a checked reply shows exactly what the screens show`() {
         val sheet = AskFacts.of(sources())
@@ -185,7 +207,7 @@ class AskFactsTest {
             "${ganancias.week("L5").car!!.rest} para tus gastos fijos.", mx.kompara.sync.ask.AskAnswerCheck.substitute(checked.answer, sheet.facts))
     }
 
-    /** S-025 (c): before the semáforo has ever read an offer there is nothing to send. */
+    /** S-025 (c): with no trip ever taken there is nothing to send (AskSourcesTest: offers seen but declined count as none). */
     @Test fun `with no history at all the sheet is empty and says so`() {
         val first = AskFacts.of(sources("L2"))
         assertFalse(first.hasHistory); assertEquals(emptyList<AskFact>(), first.facts); assertEquals(emptyList<String>(), first.missing)
