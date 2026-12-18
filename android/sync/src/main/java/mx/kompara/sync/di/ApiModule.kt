@@ -13,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.flow.first
@@ -157,6 +158,8 @@ object ApiModule {
     fun provideHttpClient(json: Json): HttpClient = HttpClient(OkHttp) {
         expectSuccess = false
         install(ContentNegotiation) { json(json) }
+        // No defaults, so every call keeps OkHttp's timeouts; installed so a call can set its own (ApiClient.ask, S-025).
+        install(HttpTimeout)
     }
 
     @Provides

@@ -1,0 +1,110 @@
+package mx.kompara.sync.ask
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import mx.kompara.sync.api.ApiClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.io.IOException
+
+/**
+ * S-025 (g): every server answer maps to one state, and only a checked reply, filled in by the phone, is shown. On
+ * runBlocking: under runTest's virtual time the call's own timeout would fire at once.
+ */
+class AskServiceTest {
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val facts = listOf(AskFact("hoy.ganancia", "Hoy llevas", "$1,234"), AskFact("hoy.viajes", "Viajes de hoy", "5 viajes"))
+    private val requests = mutableListOf<HttpRequestData>()
+    private val bodies = mutableListOf<String>()
+
+    private fun service(vararg replies: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData): AskService {
+        var next = 0
+        val engine = MockEngine { request ->
+            requests += request
+            bodies += String(request.body.toByteArray())
+            replies[minOf(next++, replies.lastIndex)](this, request)
+        }
+        val http = HttpClient(engine) {
+            expectSuccess = false
+            install(ContentNegotiation) { json(json) }
+            install(HttpTimeout)
+        }
+        // A signed-in driver: the bearer token must still not travel with a question.
+        return AskService(ApiClient(http, "http://test.local", { "session-token" }, { "6f1c2a8e-0b7d-4c3e-9a51-2d8f4b6c7e90" }))
+    }
+
+    private fun reply(status: HttpStatusCode, body: String): suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData =
+        { respond(body, status, headersOf(HttpHeaders.ContentType, "application/json")) }
+
+    private suspend fun ask(service: AskService) = service.ask("¿Cómo me fue hoy?", facts, listOf("Aún no hay viajes de esta semana"))
+
+    @Test fun `a checked answer comes back with the facts' values in place`() = runBlocking {
+        val outcome = ask(service(reply(HttpStatusCode.OK, """{"kind":"answer","answer":"Hoy llevas {hoy.ganancia} en {hoy.viajes}."}""")))
+        assertEquals(AskOutcome.Answered(AskKind.ANSWER, "Hoy llevas $1,234 en 5 viajes."), outcome)
+        val request = requests.single()
+        assertEquals("http://test.local/v1/ask", request.url.toString())
+        assertEquals("6f1c2a8e-0b7d-4c3e-9a51-2d8f4b6c7e90", request.headers["X-Device-Id"])
+        assertNull("no bearer with a question", request.headers[HttpHeaders.Authorization])
+        // Exactly the question, the facts and what is missing; nothing else of the driver's.
+        val sent = Json.parseToJsonElement(bodies.single()).jsonObject
+        assertEquals(setOf("question", "facts", "missing"), sent.keys)
+        assertEquals("""{"question":"¿Cómo me fue hoy?","facts":[{"id":"hoy.ganancia","label":"Hoy llevas","value":"$1,234"},""" +
+            """{"id":"hoy.viajes","label":"Viajes de hoy","value":"5 viajes"}],"missing":["Aún no hay viajes de esta semana"]}""", bodies.single())
+    }
+
+    @Test fun `missing data is worded and out of scope is always the phone's own line`() = runBlocking {
+        assertEquals(AskOutcome.Answered(AskKind.MISSING_DATA, "Aún no tengo viajes de esta semana."),
+            ask(service(reply(HttpStatusCode.OK, """{"kind":"missing_data","answer":"Aún no tengo viajes de esta semana."}"""))))
+        assertEquals(AskOutcome.Answered(AskKind.OUT_OF_SCOPE, AskAnswerCheck.OUT_OF_SCOPE_ANSWER),
+            ask(service(reply(HttpStatusCode.OK, """{"kind":"out_of_scope","answer":"Claro, te cuento un chiste: 5 + 5."}"""))))
+    }
+
+    @Test fun `a reply that fails the phone's check is never shown`() = runBlocking {
+        for (body in listOf(
+            """{"kind":"answer","answer":"Hoy llevas 1234 pesos en {hoy.viajes}."}""", // a figure the app did not compute
+            """{"kind":"answer","answer":"Hoy llevas {hoy.km}."}""", // a fact this request did not send
+            """{"kind":"answer","answer":"Vas muy bien hoy."}""", // no fact at all
+            """{"kind":"answer","answer":"Hoy llevas {hoy.ganancia}.","extra":"x"}""",
+            """no es json""",
+        )) assertEquals(body, AskOutcome.Rejected, ask(service(reply(HttpStatusCode.OK, body))))
+    }
+
+    @Test fun `each server error maps to its state`() = runBlocking {
+        assertEquals(AskOutcome.DailyLimit, ask(service(reply(HttpStatusCode.TooManyRequests, """{"error":"daily_limit"}"""))))
+        assertEquals(AskOutcome.Unavailable, ask(service(reply(HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}"""))))
+        assertEquals(AskOutcome.Unavailable, ask(service(reply(HttpStatusCode.NotFound, """{"error":"Not Found"}"""))))
+        assertEquals(AskOutcome.Unavailable, ask(service(reply(HttpStatusCode.InternalServerError, "{}"))))
+        assertEquals(AskOutcome.Rejected, ask(service(reply(HttpStatusCode.BadRequest, """{"error":"invalid_request"}"""))))
+        assertEquals(AskOutcome.NoConnection, ask(service({ throw IOException("sin red") })))
+    }
+
+    @Test fun `an unknown device is registered and the question sent once more`() = runBlocking {
+        val service = service(reply(HttpStatusCode.Unauthorized, "Unregistered device"), reply(HttpStatusCode.OK, """{"ok":true}"""),
+            reply(HttpStatusCode.OK, """{"kind":"answer","answer":"Llevas {hoy.viajes}."}"""))
+        assertEquals(AskOutcome.Answered(AskKind.ANSWER, "Llevas 5 viajes."), ask(service))
+        assertEquals(listOf("/v1/ask", "/v1/devices/register", "/v1/ask"), requests.map { it.url.encodedPath })
+        assertEquals("""{"deviceId":"6f1c2a8e-0b7d-4c3e-9a51-2d8f4b6c7e90"}""", bodies[1])
+    }
+
+    @Test fun `a device still refused after registering is unavailable, and asked only twice`() = runBlocking {
+        val service = service(reply(HttpStatusCode.Unauthorized, "Unregistered device"), reply(HttpStatusCode.OK, """{"ok":true}"""),
+            reply(HttpStatusCode.Unauthorized, "Unregistered device"))
+        assertEquals(AskOutcome.Unavailable, ask(service))
+        assertEquals(listOf("/v1/ask", "/v1/devices/register", "/v1/ask"), requests.map { it.url.encodedPath })
+    }
+}
