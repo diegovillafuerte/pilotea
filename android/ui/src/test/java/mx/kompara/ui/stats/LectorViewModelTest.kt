@@ -144,4 +144,32 @@ class LectorViewModelTest {
             assertEquals(0L, currentTime)
         } finally { vm.viewModelScope.cancel() }
     }
+
+    /**
+     * DataStore publishes a failed read to every collector, the root's too: a screen keeps what it showed and recovers
+     * alone, but the root shows its start-up error over it, and only "Reintentar" brings the app back.
+     */
+    @Test fun `a failure every collector sees puts the root's Reintentar over screens that recover alone`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val onboarded = androidx.datastore.preferences.core.booleanPreferencesKey(mx.kompara.data.settings.SettingsSerialization.KEY_ONBOARDING_COMPLETED)
+        val file = FailingReads(androidx.datastore.preferences.core.preferencesOf(onboarded to true,
+            androidx.datastore.preferences.core.booleanPreferencesKey("reader_alerts_enabled") to false))
+        val settings = mx.kompara.data.settings.SettingsRepository(file)
+        val root = mx.kompara.ui.onboarding.RootViewModel(settings); val lector = lector(settings)
+        try {
+            backgroundScope.launch { root.route.collect() }; backgroundScope.launch { lector.noticesOff.collect() }
+            runCurrent()
+            assertEquals(mx.kompara.ui.onboarding.RootRoute.MAIN, root.route.value); assertTrue(lector.noticesOff.value)
+            file.failWriteThenReads(settings)
+            advanceTimeBy(10_000)
+            assertEquals(mx.kompara.ui.onboarding.RootRoute.UNREADABLE, root.route.value)
+            assertTrue("the screen keeps what it showed", lector.noticesOff.value)
+            file.readsAgain(androidx.datastore.preferences.core.preferencesOf(onboarded to true))
+            advanceTimeBy(30_001)
+            assertFalse("the screen recovered alone", lector.noticesOff.value)
+            assertEquals("the root waits for Reintentar", mx.kompara.ui.onboarding.RootRoute.UNREADABLE, root.route.value)
+            root.retry(); runCurrent()
+            assertEquals(mx.kompara.ui.onboarding.RootRoute.MAIN, root.route.value)
+        } finally { root.viewModelScope.cancel(); lector.viewModelScope.cancel() }
+    }
 }

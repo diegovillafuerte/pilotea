@@ -106,10 +106,13 @@ class NoticeContractTest {
         assertFalse(poster.post(target, "Resumen", "", 1))
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
-    /** TD-V4-100: a month notice opens IMSS on its month through the route and stores nothing; a malformed one still fails. */
-    @Test fun `a month notice opens IMSS on its month through the route and stores nothing`() = runTest {
+    /**
+     * TD-V4-100: a month notice's route carries its month, and a malformed one still fails before any navigation. The
+     * dispatcher takes no repository, so it cannot store a month; ImssMonthRouteTest follows the route through the
+     * registered destinations.
+     */
+    @Test fun `a month notice routes to IMSS on its month and a malformed month still fails`() = runTest {
         assertEquals("imss/2026-09", NoticeNavigation().route(NoticeTarget(NoticeKind.MONTH, "2026-09")))
-        assertNull(settings.selectedMonth.first())
         assertTrue(runCatching { NoticeNavigation().route(NoticeTarget(NoticeKind.MONTH, "2026-13")) }.exceptionOrNull() is java.time.DateTimeException)
     }
 }

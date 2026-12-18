@@ -12,6 +12,8 @@ import java.io.IOException
 /**
  * Settings with DataStore's failure shape (TD-V4-98): a good read, then a write that fails, after which every
  * collector's read fails until the file reads again. [reads] counts collections, [writes] the writes that landed.
+ * Every collector sees the failure, the root's too: in the app the root then shows its start-up error over the screens,
+ * which recover alone behind it (LectorViewModelTest's shared failure); a screen test alone shows only the screen.
  */
 internal class FailingReads(initial: Preferences = emptyPreferences()) : DataStore<Preferences> {
     /** The file: its preferences, or the IOException a read of it throws. */
