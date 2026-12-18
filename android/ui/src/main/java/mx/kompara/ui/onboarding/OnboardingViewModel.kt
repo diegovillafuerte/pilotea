@@ -53,7 +53,9 @@ class OnboardingViewModel @Inject constructor(
     private val _loaded = MutableStateFlow(false)
     val loaded = _loaded.asStateFlow()
     private var initialized = false
-    private var busy = false
+    private val _savingConsent = MutableStateFlow<Boolean?>(null)
+    /** The answer to the disclosure being saved (true for "Acepto"), or null: while set, both actions wait for it. */
+    val savingConsent = _savingConsent.asStateFlow()
     private val entry get() = saved.get<OnboardingEntry>("entry") ?: OnboardingEntry.FIRST_RUN
 
     init {
@@ -94,8 +96,8 @@ class OnboardingViewModel @Inject constructor(
     }
     fun begin() = go(OnboardingPage.DISCLOSURE)
     fun consent(accepted: Boolean) {
-        if (busy) return
-        busy = true
+        if (_savingConsent.value != null) return
+        _savingConsent.value = accepted
         // S1: Android keeps its permission after "No acepto"; the reader closes now, before the answer is stored, and
         // drops the frames on their way. A yes opens it once stored, here too: after a failed save of a no, the stored
         // yes does not change, so ReaderReadinessMonitor sees nothing new.
@@ -109,7 +111,7 @@ class OnboardingViewModel @Inject constructor(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _error.value = "No pudimos guardar tu respuesta. Inténtalo otra vez."
-            } finally { busy = false }
+            } finally { _savingConsent.value = null }
         }
     }
     fun openSettings() {

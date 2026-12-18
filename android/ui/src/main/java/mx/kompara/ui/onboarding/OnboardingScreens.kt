@@ -79,7 +79,7 @@ fun OnboardingFrame(back: (() -> Unit)?, progress: Float? = null, modifier: Modi
 @Composable
 internal fun OnboardingTextAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
     TextButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
-        Text(text, style = KomparaType.bodyStrong, color = KomparaTheme.colors.ink)
+        Text(text, style = KomparaType.bodyStrong, color = if (enabled) KomparaTheme.colors.ink else KomparaTheme.colors.inkTertiary)
     }
 }
 @Composable private fun Title(text: String) = Text(text, style = KomparaType.headline)
@@ -179,10 +179,14 @@ val readerDisclosureLines = listOf(
 )
 @Composable
 fun DisclosureScreen(onAccept: () -> Unit, onDecline: () -> Unit, modifier: Modifier = Modifier,
-    onBack: () -> Unit = onDecline, error: String? = null) {
+    onBack: () -> Unit = onDecline, error: String? = null, saving: Boolean? = null) {
     // C-06: "Acepto" comes after the whole disclosure, so a driver reading at large text passes all four lines first.
+    // While an answer is being saved ([saving], true for "Acepto") both wait and the tapped one says so: a correction
+    // tapped meanwhile is never dropped unseen.
     OnboardingFrame(onBack, .5f, modifier, contentTop = 20.dp, footerAfterContent = true, footer = {
-        ErrorLine(error); PrimaryButton("Acepto", onAccept); OnboardingTextAction("No acepto", onDecline)
+        ErrorLine(error)
+        PrimaryButton(if (saving == true) "Guardando…" else "Acepto", onAccept, enabled = saving == null)
+        OnboardingTextAction(if (saving == false) "Guardando…" else "No acepto", onDecline, enabled = saving == null)
     }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Title("Lo que hace Kompara"); Subtitle("Para mostrarte lo que deja una oferta.")

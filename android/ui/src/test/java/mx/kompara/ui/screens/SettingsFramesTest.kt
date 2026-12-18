@@ -36,7 +36,7 @@ class SettingsFramesTest {
         "prepared" to "semaforo", "stopped" to "semaforo", "signed-out" to "datos", "erased" to "datos", "missing" to "firstrun",
         "granted" to "firstrun", "battery-first" to "firstrun", "attention" to "semaforo", "avisos" to "semaforo",
         "colores" to "ayuda", "declined" to "semaforo", "unreadable" to "startup",
-        "retrying" to "startup")
+        "retrying" to "startup", "saving" to "firstrun")
 
     private data class Case(val frame: String, val screen: String, val dark: Boolean, val scale: Float, val width: Int)
 

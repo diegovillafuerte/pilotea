@@ -118,6 +118,8 @@ fun SettingsFixtureHost(frame: String) {
             "colores" -> HelpContent(initialAnswer = "colores", supportAvailable = true)
             "P1" -> PitchScreen({}, autoplay = false)
             "P2" -> DisclosureScreen({}, {})
+            // "Acepto" being saved: both actions wait.
+            "saving" -> DisclosureScreen({}, {}, saving = true)
             "P3", "missing", "granted" -> AccessibilityGrantScreen(PermissionReturnState(ready = frame == "granted", missing = frame == "missing"), {}, {})
             "P4", "battery-first" -> OemSurvivalScreen(true, {}, {}, recovered = frame == "P4")
             // The settings file could not be read at start-up.
