@@ -192,7 +192,8 @@ private fun LimitsBand(goal: BigDecimal, minimum: BigDecimal, unit: ReglaUnit, m
         val high = measurables[2].measure(Constraints())
         var lowX = (width * red - low.width / 2f).roundToInt()
         var highX = (width * yellow - high.width / 2f).roundToInt()
-        val overlap = lowX + low.width + 6.dp.roundToPx() - highX
+        // F10: half an em apart at least, so large text never reads "$6.00 $8.00" as one figure.
+        val overlap = lowX + low.width + max(6.dp.roundToPx(), (tick.fontSize.toPx() / 2).roundToInt()) - highX
         if (overlap > 0) { lowX -= overlap / 2; highX += overlap - overlap / 2 }
         lowX = lowX.coerceIn(0, max(0, width - low.width)); highX = highX.coerceIn(0, max(0, width - high.width))
         val labelTop = 18.dp.roundToPx()
@@ -259,7 +260,8 @@ private fun LimitRow(label: String, value: String, unit: String, onValueChange: 
             }
         }
         if (error != null) InkNotice(error)
-        else if (focused) Text(helper, Modifier.padding(bottom = 8.dp), style = KomparaType.small, color = c.inkSecondary)
+        // F11: clear of the selection handle that hangs under the selected figure.
+        else if (focused) Text(helper, Modifier.padding(top = 12.dp, bottom = 8.dp), style = KomparaType.small, color = c.inkSecondary)
         Rule()
     }
 }

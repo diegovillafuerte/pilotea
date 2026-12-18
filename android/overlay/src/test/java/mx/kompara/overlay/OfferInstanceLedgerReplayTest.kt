@@ -120,6 +120,12 @@ class OfferInstanceLedgerReplayTest {
             yield()
             signals.drop(before).forEach { tracker.handle(it) }
         }
+        /** F2: the reader is switched off and on; the silent lane hands its held offer to the pipeline it builds next. */
+        suspend fun restart(atMs: Long) {
+            val held = pipeline.heldOffer()
+            leave(atMs)
+            pipeline = OfferFramePipeline(resume = held)
+        }
     }
 
     private fun replay(body: suspend Replay.() -> Unit): Replay = runBlocking {
@@ -368,6 +374,68 @@ class OfferInstanceLedgerReplayTest {
         assertEquals(99.45, b.fareMxn!!, 0.001)
         assertEquals(a.seenAt + 180_000, b.seenAt)
         assertEquals("PENDING", b.outcome)
+    }
+
+    // F2 (Android 16 emulator, 2026-12-17): the reader was switched off and on (23 s) with one card on screen. The new
+    // pipeline minted a new session for it: Hoy listed the card twice, "Sin confirmar" and "Se fue sin tomar". The same
+    // card read again right after the restart continues its session and its one row.
+    @Test fun `the same card read right after a reader restart continues its row`() {
+        val result = replay {
+            frame(fixture(), 0); frame(fixture(), 900)
+            restart(1_000)
+            frame(fixture(), 23_900); frame(fixture(), 24_800)
+            frame(listOf(OcrBlock("Buscando viajes", OcrBounds(240, 1940, 840, 2030))), 25_700, chip = null)
+        }
+        val row = result.offers.all().single()
+        assertEquals(1, result.parsed.map { it.card.sessionId }.distinct().size)
+        assertEquals("NOT_TAKEN", row.outcome)
+        assertEquals(79.45, row.fareMxn!!, 0.001)
+        assertEquals(result.epochStart, row.seenAt)
+        assertTrue(result.trips.all().isEmpty())
+    }
+
+    // F2's limits: a restart continues a card only when nothing could have changed. Past the window, with another fare on
+    // the same trip leg, or after a frame that showed no card, the card read next is a new offer with its own row, as A-09
+    // has it for any capture gap.
+    @Test fun `after a reader restart a later, different or returning card is a new row`() {
+        val idle = listOf(OcrBlock("Buscando viajes", OcrBounds(240, 1940, 840, 2030)))
+        val cases = mapOf<String, suspend Replay.() -> Unit>(
+            "past the window" to { frame(fixture(), 31_000); frame(fixture(), 31_900) },
+            "another fare" to { frame(revised(fixture()), 23_900); frame(revised(fixture()), 24_800) },
+            "after a frame with no card" to { frame(emptyList(), 23_000, chip = null); frame(fixture(), 23_900); frame(fixture(), 24_800) },
+        )
+        for ((case, after) in cases) {
+            val result = replay {
+                frame(fixture(), 0); frame(fixture(), 900)
+                restart(1_000)
+                after()
+                frame(idle, 40_000, chip = null)
+            }
+            assertEquals(case, 2, result.offers.all().size)
+            assertEquals(case, 2, result.parsed.map { it.card.sessionId }.distinct().size)
+            assertEquals(case, listOf("UNKNOWN", "NOT_TAKEN"), result.offers.all().map { it.outcome })
+        }
+    }
+
+    // F2 must not book what a new row would not: card B over trip A's screen is continued across a restart, then
+    // declined, and A's screen comes back. The restarted reader saw nothing under B, as on a new row: B is not booked.
+    @Test fun `a card over a trip screen continued across a reader restart is still not booked`() {
+        val result = replay {
+            frame(fixture(), 0)
+            frame(s25AcceptedScreen(), 300)
+            frame(s25AcceptedScreen(), 900, chip = null)
+            repeat(3) { frame(nextOffer(changedLegs = true), 60_000 + it * 900L) }
+            restart(62_000)
+            repeat(2) { frame(nextOffer(changedLegs = true), 70_000 + it * 900L) }
+            frame(s25AcceptedScreen(), 72_000)
+            frame(s25AcceptedScreen(), 72_900, chip = null)
+        }
+        assertEquals(2, result.parsed.map { it.card.sessionId }.distinct().size)
+        assertEquals(listOf("ACCEPTED", "UNKNOWN"), result.offers.all().map { it.outcome })
+        val a = result.trips.all().single()
+        assertEquals(result.offers.all().first().id, a.offerId)
+        assertEquals(79.45, a.grossMxn!!, 0.001)
+        assertNull(a.endedAt)
     }
 
     // These four to-pickup anchors are transcribed from the device capture in B-084, 2026-06-15.

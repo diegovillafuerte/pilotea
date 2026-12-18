@@ -79,6 +79,10 @@ class OverlayController @Inject constructor(
     private var overlayContext: Context? = null
     private val windowManager get() = requireNotNull(overlayContext).getSystemService(WindowManager::class.java)
     private var composeView: ComposeView? = null
+    /** F1: the window's root, holding [composeView]; WindowManager adds, updates and removes this. */
+    private var chipWindow: ChipWindowFrame? = null
+    /** F1: the room this window gave a plate placed larger; the next placement fits within it. Null for a new window. */
+    private var windowLimit by mutableStateOf<ChipSize?>(null)
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var serviceScope: CoroutineScope? = null
@@ -399,7 +403,6 @@ class OverlayController @Inject constructor(
         var measuredPlacement: (() -> Unit)? = null
         val view = ComposeView(context).apply {
             alpha = 0f // measure invisibly; never flash at an unsafe provisional position
-            setViewTreeLifecycleOwner(owner); setViewTreeSavedStateRegistryOwner(owner); setViewTreeViewModelStoreOwner(owner)
             setContent {
                 KomparaTheme(darkTheme = geometry?.appearance == HostAppearance.DARK) {
                     val state = chipState ?: return@KomparaTheme
@@ -407,11 +410,12 @@ class OverlayController @Inject constructor(
                     val v = viewport ?: return@KomparaTheme
                     val reduced = android.provider.Settings.Global.getFloat(context.contentResolver,
                         android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-                    SideEffect { if (composeView === this) composedState = state; life?.composed(compositionContext as? Recomposer) }
+                    SideEffect { if (composeView === this) composedState = state; life?.composed(rootView.compositionContext as? Recomposer) }
                     MeasuredVerdictChip(state, g, v, g.capturedAtMs, savedPosition, chipVisible, reduced,
                         g.appearance == HostAppearance.DARK, VerdictChipCallbacks(::onDrag) { onDragEnd() },
                         dock = dockRequested, savedDocked = savedDocked,
-                        onPresence = { if (composeView === this) presence = it }, keepClear = keepClear) { decision ->
+                        onPresence = { if (composeView === this) presence = it }, keepClear = keepClear,
+                        limit = windowLimit) { decision ->
                         // Consume this measurement at pre-draw in the SAME traversal, after layout.
                         // No window/Compose mutation during measurement and no extra posted frame.
                         val frameGeneration = generation
@@ -424,6 +428,12 @@ class OverlayController @Inject constructor(
             }
         }
         composeView = view
+        // The window's owners sit on its root: Compose looks there for the window's recomposer.
+        val frame = ChipWindowFrame(context).apply {
+            setViewTreeLifecycleOwner(owner); setViewTreeSavedStateRegistryOwner(owner); setViewTreeViewModelStoreOwner(owner)
+            addView(view)
+        }
+        chipWindow = frame
         windowOrigin = OverlayPosition(0, 0)
         val params = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -459,7 +469,7 @@ class OverlayController @Inject constructor(
             true
         }
         owner.onResume()
-        runCatching { windowManager.addView(view, params) }.onFailure {
+        runCatching { windowManager.addView(frame, params) }.onFailure {
             diagnostic("WINDOW_UNAVAILABLE", it.javaClass.simpleName)
             detach(); record(OverlayPlacement.Unsupported("WINDOW_UNAVAILABLE"))
         }.onSuccess {
@@ -494,7 +504,7 @@ class OverlayController @Inject constructor(
             diagnostic(problem, geometryDetails(g, v))
             detach(problem); return
         }
-        val view = composeView ?: return
+        val window = chipWindow ?: return
         val params = layoutParams ?: return
         placementEvidence.commitWaiver()
         val target = windowPosition(decision.position, decision.size, params, v)
@@ -502,7 +512,7 @@ class OverlayController @Inject constructor(
         if (params.x != target.x || params.y != target.y) {
             hideUntilSettled()
             params.x = target.x; params.y = target.y
-            runCatching { windowManager.updateViewLayout(view, params) }.onFailure {
+            runCatching { windowManager.updateViewLayout(window, params) }.onFailure {
                 diagnostic("WINDOW_UPDATE_FAILED", it.javaClass.simpleName); detach()
             }
             return // wait for WindowManager's traversal; immediate location reads are stale
@@ -523,11 +533,12 @@ class OverlayController @Inject constructor(
      */
     private fun settleWindow(): Boolean {
         val view = composeView ?: return false
+        val window = chipWindow ?: return false
         val params = layoutParams ?: return false
         val shown = placement ?: return false
         // Layout-change listeners run before the root's screen transform is final. Only pre-draw
         // after a completed layout may read getLocationOnScreen or reveal the chip.
-        if (!view.isLaidOut || view.isLayoutRequested) return false
+        if (!view.isLaidOut || view.isLayoutRequested || window.isLayoutRequested) return false
         if (view.width != shown.size.width || view.height != shown.size.height) {
             val sizes = "actual=${view.width}x${view.height} expected=${shown.size.width}x${shown.size.height}"
             val p = presence
@@ -541,6 +552,14 @@ class OverlayController @Inject constructor(
             }
             // A larger phrase/limit must not paint once at the old position.
             hideUntilSettled("SIZE_CHANGED", sizes)
+            return false
+        }
+        if (window.width < shown.size.width || window.height < shown.size.height) {
+            // F1: the plate is laid out as placed and nothing is pending, but the window gave it less room, so it would be
+            // clipped, and every later frame measures the same: waiting meant no chip for the whole offer. It is placed
+            // again within the room given, at the next smaller scale that fits (MeasuredVerdictChip).
+            hideUntilSettled("WINDOW_TOO_SMALL", "window=${window.width}x${window.height} expected=${shown.size.width}x${shown.size.height}")
+            windowLimit = ChipSize(window.width, window.height)
             return false
         }
         val g = geometry ?: return false
@@ -562,7 +581,7 @@ class OverlayController @Inject constructor(
             else OverlayPosition(actual.x - params.x, actual.y - params.y)
             val target = windowPosition(shown.position, shown.size, params, v)
             params.x = target.x; params.y = target.y
-            runCatching { windowManager.updateViewLayout(view, params) }.onFailure {
+            runCatching { windowManager.updateViewLayout(window, params) }.onFailure {
                 diagnostic("WINDOW_UPDATE_FAILED", it.javaClass.simpleName); detach()
             }
             return false
@@ -591,7 +610,7 @@ class OverlayController @Inject constructor(
                 else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             if (debugDiag) Log.d(TAG, "TEMP DIAG window touch=$touchable rect=${revealedRect?.diag()}")
             // A flags-only update: it requests layout again, but this traversal already verified what it draws.
-            runCatching { windowManager.updateViewLayout(view, params) }.onFailure {
+            runCatching { windowManager.updateViewLayout(window, params) }.onFailure {
                 diagnostic("WINDOW_UPDATE_FAILED", it.javaClass.simpleName); detach(); return false
             }
         }
@@ -712,7 +731,7 @@ class OverlayController @Inject constructor(
 
     /** The window's recomposer state; in debuggable builds also after Compose unset a recomposer that shut down. */
     private fun recomposerState(view: ComposeView) =
-        ((view.compositionContext as? Recomposer) ?: windowLife?.recomposer)?.currentState?.value
+        ((view.rootView.compositionContext as? Recomposer) ?: windowLife?.recomposer)?.currentState?.value
 
     /** TEMP DIAG: what Android says of this window (its lifecycle owner is the attached window's). */
     private fun windowState(view: ComposeView) = "lifecycle=${lifecycleOwner?.lifecycle?.currentState} " +
@@ -769,10 +788,10 @@ class OverlayController @Inject constructor(
 
     private fun forcePassThrough() {
         val params = layoutParams
-        val view = composeView
-        if (params != null && view != null && params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) {
+        val window = chipWindow
+        if (params != null && window != null && params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            runCatching { windowManager.updateViewLayout(view, params) }.onFailure {
+            runCatching { windowManager.updateViewLayout(window, params) }.onFailure {
                 diagnostic("WINDOW_UPDATE_FAILED", it.javaClass.simpleName)
             }
         }
@@ -786,9 +805,10 @@ class OverlayController @Inject constructor(
         }
         windowLife = null
         revealedRect = null
-        composeView?.let { runCatching { windowManager.removeView(it) } }
+        chipWindow?.let { runCatching { windowManager.removeView(it) } }
         lifecycleOwner?.onDestroy()
-        composeView = null; lifecycleOwner = null; layoutParams = null; placement = null
+        composeView = null; chipWindow = null; lifecycleOwner = null; layoutParams = null; placement = null
+        windowLimit = null
         disarmDrawCheck(); presence = null; composedState = null; drawnState = null
         ScreenReaderState.clearOverlayChipRect()
     }

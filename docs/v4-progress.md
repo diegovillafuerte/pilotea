@@ -642,6 +642,32 @@ database, one query at a time; telemetry clamps a bucket above the per-upload ca
 long shift), and a batch id names one payload; production dependency audit is clean. Deploy steps are in
 `backend/README.md`. Open: TD-V4-50 to TD-V4-53. Tests: 2,459 Android, 293 backend.
 
+**Seen on an emulator (2026-12-17).** 0.3.1 ran on an Android 16 emulator (API 36, 411 dp wide; F1 also at 360 dp)
+with two stand-in host apps under Uber's and DiDi's package names, drawing the sanitized fixture cards (invented
+numbers and addresses). It shows the whole chain on a real Android: the accessibility service binds, the silent
+screenshots arrive, bundled ML Kit reads them on the device, the parsers, the chip's placement and window, the ledger's
+outcomes, the money screens, the outage notice, the screen-sharing fallback, rotation and large text. It does not show
+how Uber's and DiDi's real cards read (their fonts, animations, window stacks), Samsung's freezer, S25 timing or Play
+policy. Fixed after it, each with a test that failed first:
+- *F1, no chip on DiDi at 2× text.* Android first measures a wrap-content window at most 320 dp wide and widens it only
+  for a root that says it is too small; the chip's ComposeView never says so, so the 338 dp plate was laid out 320 dp
+  wide and never settled. The chip window's root now measures the plate at its own size and says so; a window that
+  still gives a plate less room places it again at the next smaller scale instead of showing nothing. On the emulator:
+  a chip on Uber, DiDi, Pon Tu Precio and Más Rápido at 1.0, 1.3, 1.6 and 2.0, at 411 and 360 dp.
+- *F2, one card, two Hoy rows after the reader was switched off and on.* The silent lane hands the offer it held to its
+  next pipeline, which continues that session only for the same host, trip leg and shown fare within 30 s, with no
+  card-free frame between. Not covered: a switch to or from screen sharing, a new process (TD-V4-71).
+- *F4, the one-app share.* The consent asks for the whole display, which greys out "Share one app" on Android 14+, and
+  Ganancias and the Semáforo dialog say to share the whole screen (detection and onboarding's page: TD-V4-70).
+- *F7* the fuel sheet edits the fuel figures it shows; *F8* after "No acepto" Ganancias and Ajustes say "falta aceptar
+  lo que hace Kompara"; *F9* the offer sheet's whole pesos add up (the cost line takes the rounding, so it can be a
+  peso off its own km × rate); *F10, F11* the limit labels keep apart at 2×, a wrapped Semáforo state keeps off the
+  headline, the "$" sits on the digits' baseline, the limit hint clears the selection handle; *F12* the erase dialog
+  says it cannot be undone.
+Kept: F3, the screen share stays parked after the silent lane returns, as `CaptureOwnership` states, so its recording
+indicator stays on (TD-V4-72); F6 (the 30 km card's "Sin lectura"), F13, F14. Open: TD-V4-70 to TD-V4-72. Tests:
+2,461 Android unit tests, none failed or skipped; the gate above plus `lintRelease` passes.
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the

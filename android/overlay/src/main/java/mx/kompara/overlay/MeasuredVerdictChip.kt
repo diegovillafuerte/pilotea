@@ -22,7 +22,8 @@ import kotlin.math.min
  * Measure both real plates, including long labels, BEFORE choosing a slot or drawing anything. A-10: both are measured and
  * placed at the driver's font scale first. Only when neither format has a slot there, too wide or too tall, are they
  * measured and placed again as the kit's 1.3× pill, then the 1× pill, so large text draws a smaller chip instead of none
- * and never a smaller one where the driver's own size fits. The plate is drawn at the scale it was placed at.
+ * and never a smaller one where the driver's own size fits. The plate is drawn at the scale it was placed at. F1: a
+ * [limit] is the room the overlay's window actually gave a placed plate; a plate larger than it falls back the same way.
  */
 @Composable
 internal fun MeasuredVerdictChip(
@@ -42,6 +43,7 @@ internal fun MeasuredVerdictChip(
     onPresence: (MutableTransitionState<Boolean>) -> Unit = {},
     /** WP-AD: rects the unread notice's mask must never touch (its card); empty for every offer's chip. */
     keepClear: List<HostRect> = emptyList(),
+    limit: ChipSize? = null,
     onPlacement: (OverlayPlacement) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -58,13 +60,16 @@ internal fun MeasuredVerdictChip(
                 ChipSize(full.width, full.height), ChipSize(compact.width, compact.height), saved, dock, savedDocked,
                 keepClear = keepClear)
         }
+        fun fits(d: OverlayPlacement) = limit == null || d !is OverlayPlacement.Displayed ||
+            d.size.width <= limit.width && d.size.height <= limit.height
         var scale = scales.first()
         var decision = placed(scale)
         for (smaller in scales.drop(1)) {
-            if (decision !is OverlayPlacement.Suppressed) break
+            if (decision !is OverlayPlacement.Suppressed && fits(decision)) break
             scale = smaller
             decision = placed(smaller)
         }
+        if (!fits(decision)) decision = OverlayPlacement.Unsupported("WINDOW_TOO_SMALL")
         val shown = decision as? OverlayPlacement.Displayed
         val plate = shown?.let {
             subcompose("display") {

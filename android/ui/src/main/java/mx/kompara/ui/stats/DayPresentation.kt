@@ -127,8 +127,15 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
         val km = raw.distanceKm?.takeUnless { legacy }
         val minutes = raw.durationMin?.takeIf { it > 0 && !legacy }
         val expense = km?.toBigDecimal()?.let { cost?.inputs?.costPerKm?.multiply(it) }
+        // F9: the whole pesos shown add up. When the amount is the fare less this cost, the cost takes the rounding (its
+        // exact km × rate is under it): $185.40 − $24.90 = $160.50 showed $185 − $25 = $161.
+        val fare = raw.fareMxn?.takeUnless { legacy }?.toBigDecimal()
+        val amount = evaluation?.contribution?.toBigDecimalOrNull()?.takeIf { row.contributionLabel != null }
+        val shownExpense = if (expense == null || fare == null || amount == null ||
+            fare.subtract(expense).subtract(amount).abs() > BigDecimal("0.01")) expense
+            else fare.setScale(0, RoundingMode.HALF_UP).subtract(amount.setScale(0, RoundingMode.HALF_UP))
         val running = CalculationRow(if (cost?.inputs?.mode == RunningCostMode.ELECTRIC) "Energía y desgaste" else "Gasolina y desgaste",
-            expense?.negate()?.let(Formatters::formatMxnWhole) ?: "—",
+            shownExpense?.negate()?.let(Formatters::formatMxnWhole) ?: "—",
             if (km != null && cost?.inputs?.costPerKm != null) "${Formatters.formatKm(km)} × ${Formatters.formatMxn(cost.inputs.costPerKm!!)}"
             else "No conservamos todos los datos del cálculo")
         val otherMetric = if (metric == PreferredMetric.IPK) PreferredMetric.IPH else PreferredMetric.IPK

@@ -75,7 +75,9 @@ class CostProfileViewModel @Inject constructor(
         if (state.value.saving) return
         val saved = state.value.saved ?: return
         handle["costField"] = field.name
-        edit(saved.copy(direct = if (field == CostField.DIRECT) true else saved.direct))
+        // F7: the fuel sheet shows the fuel figures and what they cost, so it edits them, not a typed cost it would hide:
+        // over a typed cost its headline said the typed $3.00 above fields that make $2.84, and Guardar kept the $3.00.
+        edit(saved.copy(direct = when (field) { CostField.DIRECT -> true; CostField.FUEL -> false; else -> saved.direct }))
         mutable.value = state.value.copy(field = field, error = null)
     }
     fun edit(draft: CostProfileInputs) {

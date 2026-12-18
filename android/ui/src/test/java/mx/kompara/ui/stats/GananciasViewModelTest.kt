@@ -141,6 +141,7 @@ class GananciasViewModelTest {
                 assertEquals(HoyMode.OFF, off.mode)
                 assertEquals(GananciasStatus("Semáforo apagado", "falta otro permiso", StatusGlyph.OFF, false), off.status)
                 assertEquals("Este teléfono necesita otro permiso", off.off!!.headline)
+                assertTrue("F4: it asks for the whole screen", "Elige compartir toda la pantalla, no una sola app." in off.off!!.body)
                 assertEquals("Continuar", off.off!!.primary)
                 assertEquals(OffAction.CAPTURE, off.off!!.action)
                 // Sharing the screen starts: the first day's promise holds again.
@@ -161,7 +162,8 @@ class GananciasViewModelTest {
             try {
                 val off = vm.await { it.mode != HoyMode.LOADING }
                 assertEquals(HoyMode.OFF, off.mode)
-                assertEquals(GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, false), off.status)
+                // F8: what is missing is the driver's yes, not Android's permission.
+                assertEquals(GananciasStatus("Semáforo apagado", "falta aceptar lo que hace Kompara", StatusGlyph.OFF, false), off.status)
                 assertEquals(ReaderOff("Activa el semáforo", "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo",
                     OffAction.RECOVERY, secondary = false), off.off)
                 assertTrue("C-09: what the driver kept stays one tap away", off.earnings)

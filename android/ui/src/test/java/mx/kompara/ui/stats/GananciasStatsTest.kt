@@ -37,6 +37,11 @@ class GananciasStatsTest {
         // A stored pause is a stopped reader: off, and the tab already shows how to turn it back on.
         assertEquals(GananciasStatus("Semáforo apagado", null, StatusGlyph.OFF, false), with(ReaderPhase.PAUSED).status)
         assertEquals("falta el permiso", with(ReaderPhase.OFF, permission = false).status!!.detail)
+        // F8: after "No acepto" (Android's permission missing or not), what is missing is the driver's yes.
+        fun refused(permission: Boolean) = GananciasStats.of(f.today("L1"), f.readiness("L1").copy(phase = ReaderPhase.OFF,
+            permission = permission, disclosureAccepted = false), Settings.DEFAULT).status!!.detail
+        assertEquals("falta aceptar lo que hace Kompara", refused(false))
+        assertEquals("falta aceptar lo que hace Kompara", refused(true))
         assertNull(with(ReaderPhase.OFF).status!!.detail)
         val older = ReaderIncident(ReaderIncidentCause.SERVICE_DISCONNECTED, f.at(f.date.minusDays(3), "9:15").toEpochMilli())
         assertEquals("desde el vie 16 oct, 9:15", with(ReaderPhase.OFF, incident = older).status!!.detail)

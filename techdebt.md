@@ -1159,3 +1159,24 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** telemetry uploads are bounded and retryable, but the intake accepts counts without identifying the sender, so the health report is an indication, not proof. Hardening options are kept in the private review notes.
 - **Why deferred:** closing it needs installation credentials issued by the server (0.3.x has none) or a per-caller limit that trusts the proxy's forwarded address.
 - **When to fix:** before a parse-health alert gates a release or pages anyone.
+
+## TD-V4-70: a one-app screen share is prevented, not detected; onboarding's sharing page lacks the line
+
+- **Date / severity:** 2026-12-17 / Low (stock Android 14+ honours the request; a prompt that ignored it would read one app only, with nothing said).
+- **Context:** F4 of the 0.3.1 emulator test. The consent asks for the default display (`MediaProjectionConfig.createConfigForDefaultDisplay()`, API 34). On the Android 16 emulator the prompt now opens on "Share entire screen" and greys out "Share one app" ("Not supported by the app"); before, it opened on the one-app choice. Detection would use `MediaProjection.Callback.onCapturedContentResize` and `onCapturedContentVisibilityChanged` (API 34), which only `OcrCaptureService` can register. Ganancias' screen-sharing card and the Semáforo dialog say "Elige compartir toda la pantalla, no una sola app."; onboarding's own sharing page (`CaptureConsentScreen`) does not yet.
+- **Why deferred:** `OcrCaptureService.kt` and `OnboardingScreens.kt` were being edited on a sibling branch.
+- **When to fix:** when that branch lands: add the line to `CaptureConsentScreen`, and in the projection callback treat a captured size other than the display's, or content turning invisible while a ride app is in front, as a share that cannot read: stop and say so on Ganancias.
+
+## TD-V4-71: the same card still gets two rows across a lane switch or a new process
+
+- **Date / severity:** 2026-12-17 / Low (Hoy lists the card twice, "Sin confirmar" and its outcome; no money is booked twice).
+- **Context:** F2's handoff covers the silent lane stopped and restarted in one process (the accessibility switch off and on). Switching between screen sharing and the silent lane, either way, or a new process (an app update, Android killing Kompara) still starts a new session for the card on screen. Seen on the emulator after a forced stand-down (two DiDi rows at the same minute) and after an install with a card up.
+- **Why deferred:** the projection lane's pipeline lives in `OcrCaptureService.kt` (edited on a sibling branch); across processes the handoff would have to be persisted, and the reader memory deliberately stores no screen content.
+- **When to fix:** with the projection lane's next change: hand the held offer between lanes through the capture coordinator as the silent lane now does between its own pipelines.
+
+## TD-V4-72: a parked screen share keeps Android's recording indicator on
+
+- **Date / severity:** 2026-12-17 / Medium for trust (the driver sees "your screen is being recorded" while nothing reads with it).
+- **Context:** F3 of the 0.3.1 emulator test. After a fallback to screen sharing, the silent lane comes back and the projection stays parked, on purpose: `CaptureOwnership` keeps the driver's one-shot grant so a later silent stand-down falls back with no new prompt (`docs/v3-release-qa.md`, finding 1: "Stopping the Android projection would destroy that grant, so its casting indicator can remain while parked"). Android shows its red cast chip and timer for as long as the projection lives; the ongoing "Semáforo de Kompara activo" notice has "Detener".
+- **Why deferred:** the code states the reason; releasing the projection means a new prompt at the next stand-down, a product choice.
+- **When to fix:** with that choice: release the parked projection after some time of healthy silent reading, or say on Ganancias and in the notice why sharing stays on.

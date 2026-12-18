@@ -38,6 +38,8 @@ class OfferFramePipeline(
     private val readiness: mx.kompara.data.service.ReaderReadinessRepository? = null,
     /** TEMP DIAG fixture recording; release builds never write screen content. */
     private val recordFixtures: Boolean = BuildConfig.DEBUG,
+    /** F2: the offer the stopped reader held ([heldOffer]); only this pipeline's first host session may continue it. */
+    private var resume: SessionHandoff? = null,
 ) {
 
     private val didiParser = DidiOcrParser()
@@ -125,7 +127,8 @@ class OfferFramePipeline(
         }
         if (currentHost != null && currentHost != hostPackage) onCaptureEnd(capturedAtMs)
         currentHost = hostPackage
-        hosts.getOrPut(hostPackage) { HostSession() }
+        hosts.getOrPut(hostPackage) { HostSession().also { it.offers.resume = resume?.takeIf { held -> held.host == hostPackage } } }
+        resume = null
         val sessionAtStart = sessions.isPresent()
         // Every consumer, including absence/trip classification and debug fixtures, sees only
         // pixels owned by the selected OS window. Unknown ownership is loss of observation.
@@ -566,6 +569,9 @@ class OfferFramePipeline(
             OfferEventBus.tryEmit(OfferEvent.LayoutUncertain(it, nowWallMs))
         }
     }
+
+    /** F2: the offer on screen when this reader stops, for the next reader to continue; call before [onCaptureEnd]. */
+    fun heldOffer(): SessionHandoff? = currentHost?.let { hosts[it] }?.let { it.offers.held(it.fare.confirmedFare()) }
 
     /**
      * End visibility, not the offer. Departure/lock/capture interruption hides immediately and

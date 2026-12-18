@@ -96,3 +96,12 @@ fun semaforoState(reader: ReaderReadiness, zone: ZoneId, needsCaptureConsent: Bo
 /** A stored pause (the screen-capture fallback's own stop), on Ganancias (L3) and the Semáforo screen (J4) alike. */
 const val STOPPED_TITLE = "Detuviste el semáforo"
 const val STOPPED_LINE = "Enciéndelo cuando quieras; mientras tanto no leemos tus ofertas."
+
+/**
+ * F4: Android 14+ offers to share one app, which cannot show the other ride app. Kompara asks for the whole display
+ * (OcrConsentActivity) and says so where the driver is sent to the screen-sharing prompt.
+ */
+const val CAPTURE_WHOLE_SCREEN = "Elige compartir toda la pantalla, no una sola app."
+
+/** F8: after "No acepto" the semáforo is off for want of the driver's yes, not of Android's permission. */
+const val DISCLOSURE_MISSING = "falta aceptar lo que hace Kompara"

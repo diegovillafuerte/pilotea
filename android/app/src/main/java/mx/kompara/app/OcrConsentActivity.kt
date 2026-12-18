@@ -1,6 +1,8 @@
 package mx.kompara.app
 
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import mx.kompara.data.service.ReaderDeviceEnvironment
 import androidx.activity.ComponentActivity
@@ -35,7 +37,12 @@ class OcrConsentActivity : ComponentActivity() {
             return
         }
         val mpm = getSystemService(MediaProjectionManager::class.java)
+        // F4: from Android 14 the prompt can share one app, whose frames never show the other ride app. Asking for the
+        // default display disables that choice, so the whole screen is shared.
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        else mpm.createScreenCaptureIntent()
         // The Activity Result registry redelivers the existing prompt after recreation.
-        if (savedInstanceState == null) launcher.launch(mpm.createScreenCaptureIntent())
+        if (savedInstanceState == null) launcher.launch(intent)
     }
 }

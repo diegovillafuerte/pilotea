@@ -481,7 +481,7 @@ class OverlayControllerPlacementTest {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
@@ -507,7 +507,7 @@ class OverlayControllerPlacementTest {
         try {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
@@ -645,7 +645,7 @@ class OverlayControllerPlacementTest {
     private fun revealed(controller: OverlayController) {
         method("attach").invoke(controller)
         val view = field("composeView").get(controller) as ComposeView
-        view.layout(0, 0, 720, 336)
+        layoutWindow(view, 720, 336)
         method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
         view.viewTreeObserver.dispatchOnPreDraw()
         assertEquals(1f, view.alpha)
@@ -892,7 +892,7 @@ class OverlayControllerPlacementTest {
             assertEquals(36, params.x)
             assertEquals(1761, params.y)
             assertEquals(0f, view.alpha)
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
             assertEquals("Measurement must not itself reveal or read a provisional screen origin", 0, ScreenLocation.reads)
             view.viewTreeObserver.dispatchOnPreDraw()
@@ -914,7 +914,7 @@ class OverlayControllerPlacementTest {
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
             assertEquals(Gravity.TOP or Gravity.LEFT, params.gravity)
             assertEquals(36, params.x); assertEquals(243, params.y)
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, saved)
             assertEquals(0, ScreenLocation.reads)
             view.viewTreeObserver.dispatchOnPreDraw()
@@ -941,7 +941,7 @@ class OverlayControllerPlacementTest {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, docked)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals("Revealed over the Radar pill", 1f, view.alpha)
@@ -955,13 +955,13 @@ class OverlayControllerPlacementTest {
             assertEquals(1f, view.alpha)
             assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
             // Docked again (e.g. a later frame of the same offer): pass-through without a hide.
-            view.layout(0, 0, 720, 336) // the flag update's WindowManager traversal
+            layoutWindow(view, 720, 336) // the flag update's WindowManager traversal
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, docked)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
             assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
             // A hide always forces pass-through, whatever the tier.
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, docked.copy(rule = PlacementRule.FOOT))
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
@@ -982,7 +982,7 @@ class OverlayControllerPlacementTest {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             for (rule in PlacementRule.entries) {
                 method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement.copy(rule = rule))
                 view.viewTreeObserver.dispatchOnPreDraw()
@@ -1013,7 +1013,7 @@ class OverlayControllerPlacementTest {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
@@ -1026,12 +1026,12 @@ class OverlayControllerPlacementTest {
             val swap = parsed(didiFrame(v, mask), "b")
             render(controller, backgroundScope, OverlayVisibility.Reading("b", swap))
             assertSame("The window persists", view, field("composeView").get(controller))
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals("Revealed in place", 1f, view.alpha)
             assertTrue("Never seen clear this session: pass-through", params.flags and notTouchable != 0)
             render(controller, backgroundScope, OverlayVisibility.Showing(rated, "b", swap))
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertTrue("For the whole offer", params.flags and notTouchable != 0)
         } finally { controller.stop(); Dispatchers.resetMain() }
@@ -1051,7 +1051,7 @@ class OverlayControllerPlacementTest {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(0, params.flags and notTouchable)
@@ -1162,7 +1162,7 @@ class OverlayControllerPlacementTest {
             assertNotNull("Placement runs again on the observed controls alone", field("composeView").get(controller))
             assertFalse(reservedHere in current().protectedControls || reservedHere in current().declineControls)
             assertFalse("Nothing is waived before that placement succeeds", evidence(controller).waived)
-            (field("composeView").get(controller) as ComposeView).layout(0, 0, 720, 336)
+            layoutWindow(field("composeView").get(controller) as ComposeView, 720, 336)
             applied(controller, placement)
             assertTrue("Displayed without it: waived for this offer", evidence(controller).waived)
         } finally { controller.stop() }
@@ -1191,7 +1191,7 @@ class OverlayControllerPlacementTest {
             val view = field("composeView").get(controller) as ComposeView
             val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
             applied(controller, noSlot)
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             applied(controller, placement)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals("Shown over the reserved area's slot", 1f, view.alpha)
@@ -1207,7 +1207,7 @@ class OverlayControllerPlacementTest {
         val view = field("composeView").get(controller) as ComposeView
         val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
         ScreenLocation.position = placement.position
-        view.layout(0, 0, 720, 336)
+        layoutWindow(view, 720, 336)
         applied(controller, placement)
         view.viewTreeObserver.dispatchOnPreDraw()
         assertEquals(1f, view.alpha)
@@ -1216,7 +1216,7 @@ class OverlayControllerPlacementTest {
     }
 
     private fun preDraw(view: ComposeView) {
-        view.layout(0, 0, view.width, view.height) // WindowManager's traversal after a flag update
+        layoutWindow(view, view.width, view.height) // WindowManager's traversal after a flag update
         view.viewTreeObserver.dispatchOnPreDraw()
     }
 
@@ -1305,7 +1305,7 @@ class OverlayControllerPlacementTest {
         method("attach").invoke(controller)
         val view = field("composeView").get(controller) as ComposeView
         val params = field("layoutParams").get(controller) as WindowManager.LayoutParams
-        view.layout(0, 0, 720, 336)
+        layoutWindow(view, 720, 336)
         applied(controller, placement)
         view.viewTreeObserver.dispatchOnPreDraw()
         assertEquals(1f, view.alpha)
@@ -1421,7 +1421,7 @@ class OverlayControllerPlacementTest {
             ScreenLocation.position = docked.position
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
-            view.layout(0, 0, 720, 240)
+            layoutWindow(view, 720, 240)
             applied(controller, docked)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
@@ -1471,7 +1471,7 @@ class OverlayControllerPlacementTest {
         try {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             field("placement").set(controller, placement)
             view.requestLayout()
             ScreenLocation.position = OverlayPosition(0, 0)
@@ -1486,19 +1486,19 @@ class OverlayControllerPlacementTest {
         try {
             method("attach").invoke(controller)
             val view = field("composeView").get(controller) as ComposeView
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, placement)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
             val move = placement.copy(position = OverlayPosition(36, 243))
             method("applyPlacement", OverlayPlacement::class.java).invoke(controller, move)
             assertEquals(0f, view.alpha)
-            assertTrue("WindowManager moves must request a fresh layout", view.isLayoutRequested)
+            assertTrue("WindowManager moves must request a fresh layout", view.rootView.isLayoutRequested)
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals("Never calibrate against the previous frame's coordinates", 1, ScreenLocation.reads)
             assertEquals(0f, view.alpha)
             // Simulate the next completed WM traversal, then its pre-draw screen transform.
-            view.layout(0, 0, 720, 336)
+            layoutWindow(view, 720, 336)
             ScreenLocation.position = move.position
             view.viewTreeObserver.dispatchOnPreDraw()
             assertEquals(1f, view.alpha)
@@ -1539,6 +1539,11 @@ class OverlayControllerPlacementTest {
             settings, OverlayPrefs(store), PresentationRecorder(presentations), readiness).also {
             field("overlayContext").set(it, context)
         }
+    }
+
+    /** WindowManager's traversal: the window's root (the chip's frame), then the chip in it. */
+    private fun layoutWindow(view: View, width: Int, height: Int) {
+        view.rootView.layout(0, 0, width, height); view.layout(0, 0, width, height)
     }
 
     private fun field(name: String) = OverlayController::class.java.getDeclaredField(name).apply { isAccessible = true }
