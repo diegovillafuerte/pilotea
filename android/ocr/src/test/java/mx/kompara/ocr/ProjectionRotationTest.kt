@@ -149,4 +149,21 @@ class ProjectionRotationTest {
         assertNotNull("Handed to OCR", frame)
         assertEquals(landscape.width to landscape.height, frame!!.bitmap.width to frame.bitmap.height)
     }
+
+    // Codex final review, Part 1 leftover 10: the driver rotates within 300 ms of a frame that was read. The rotated image
+    // came inside the throttle, which returned before the size check: the reader was not rebuilt, and a still offer had no
+    // chip until the screen changed again. The size is checked first, and the rebuilt reader's first image is read.
+    @Test fun `a rotation right after a read frame still rebuilds the reader and reads its first image`() {
+        val (service, _) = capturing()
+        service.reader().draw()
+        assertNotNull("The upright frame is read", service.handedToOcr())
+        display = landscape
+        service.reader().draw(after = Duration.ofMillis(100))
+        val turned = service.reader()
+        assertEquals(landscape.width to landscape.height, turned.width to turned.height)
+        turned.draw(after = Duration.ofMillis(50))
+        val frame = service.handedToOcr()
+        assertNotNull("Handed to OCR", frame)
+        assertEquals(landscape.width to landscape.height, frame!!.bitmap.width to frame.bitmap.height)
+    }
 }
