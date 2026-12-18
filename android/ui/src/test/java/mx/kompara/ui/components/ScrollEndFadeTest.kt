@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
+import mx.kompara.ui.onboarding.OnboardingFrame
 import mx.kompara.ui.theme.Contrast
 import mx.kompara.ui.theme.KomparaTheme
 import org.junit.Assert.assertEquals
@@ -108,5 +109,17 @@ class ScrollEndFadeTest {
         val field = compose.onNodeWithTag("field").fetchSemanticsNode().boundsInWindow
         assertEquals(viewport.bottom, field.bottom, 1f)
         assertEquals("The field's last row", ink, pixel(field.bottom.toInt() - 1))
+    }
+
+    /** The disclosure's footer ("Acepto", "No acepto") scrolls with the content: what reaches the edge is tappable, never faded. */
+    @Test fun `where the footer scrolls with the content, the scroll's edge is unchanged`() {
+        compose.setContent { KomparaTheme(darkTheme = false) {
+            ink = KomparaTheme.colors.ink
+            OnboardingFrame(null, footerAfterContent = true, footer = {
+                Box(Modifier.fillMaxWidth().height(48.dp).background(KomparaTheme.colors.ink))
+            }) { Box(Modifier.fillMaxWidth().height(2_000.dp).background(KomparaTheme.colors.ink)) }
+        } }
+        val bottom = compose.onNode(hasScrollAction()).fetchSemanticsNode().boundsInWindow.bottom
+        assertEquals(ink, pixel(bottom.toInt() - 1))
     }
 }
