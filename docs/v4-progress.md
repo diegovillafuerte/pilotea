@@ -735,24 +735,25 @@ session to audit: debug builds keep only the newest 1,500 frames.
     Then one week back, another app for a minute and back (Success: the week chosen), and for 5 minutes or more and
     back (Success: the week in progress).
 
-### TD-009: the session token and the device id sealed at rest (2026-12-18)
+### TD-009: the session token sealed at rest (2026-12-18)
 
-Branch `fix/td-009-token-at-rest` (on 0.3.1, no version change). The token and the device id are stored sealed by an
-AES-256-GCM key in the Android Keystore, as `ks1:` + Base64; `AuthSecrets` is the only reader and writer, and owns
-the failure rules (a seal that fails keeps plaintext as before; a value the key can never open signs the driver out,
-or gives the install one new device id; any other Keystore error removes and replaces nothing). A 0.3.1 install keeps
-its session and its device id: they are read as plaintext and sealed in place on their first read. Nothing changes
-on the wire. Without an account the Keystore is never touched. Tests: `AuthSecretsTest` (JVM) and
-`KeystoreSecretCipherTest` (7 tests, passed on the API 36 emulator, whose Keystore is software). **Not run on a
-phone**; residuals in TD-V4-76.
+Branch `fix/td-009-token-at-rest` (on 0.3.1, no version change). The session token is stored sealed by an AES-256-GCM
+key in the Android Keystore, as `ks1:` + Base64; `AuthSecrets` is its only reader and writer. Two rules: a Keystore
+failure never destroys anything (a token that cannot be opened reads as absent for that read and stays on disk until a
+new session, logout, account deletion or a real 401), and a seal that fails keeps plaintext as before and is retried.
+Cipher work runs on the IO dispatcher. A 0.3.1 install stays signed in: the first bearer request after the update (the
+start-up parser-config or `/v1/me` call) reads the plaintext token and seals it in place. The device id and the cached
+driver profile stay plaintext, exactly as 0.3.1 keeps them: identifiers, not replayable credentials. A 401 now clears
+the session only while the stored token is still the rejected one. Nothing changes on the wire. Tests:
+`AuthSecretsTest` (JVM) and `KeystoreSecretCipherTest` (8 tests, passed on the API 36 emulator, whose Keystore is
+software). **Not run on a phone**; residuals in TD-V4-99.
 
 Device check (S25, debug build, signed in before the update):
 1. Before installing: `adb shell run-as mx.kompara.app.v4 cat files/datastore/kompara_auth.preferences_pb | strings`
-   shows the 64-hex token and the device UUID in the clear.
-2. Install over 0.3.1, open Kompara. Success: still signed in (Ajustes shows the account) and Ganancias and the reader
-   work as before.
-3. The same command. Success: two `ks1:` values; neither the token nor the UUID appears. `adb logcat -s KomparaAuth`
-   shows no line (no "kept without encryption", no "signed out", no "replaces it").
-4. Sign out and in again. Success: signed in; the file still shows only `ks1:` values. (The device id stays the same
-   by `AuthSecretsTest` and the emulator's upgrade test; on the phone it is only visible in a backend log of
-   `/v1/auth/otp/verify`, which the debug dev code skips.)
+   shows the 64-hex token and the device UUID in the clear. Note the UUID.
+2. Install over 0.3.1 and open Kompara once, with the network on. Success: still signed in (Ajustes shows the
+   account); Ganancias and the reader work as before.
+3. The same command. Success: the token is now a `ks1:…` value and its 64-hex form is gone; the device UUID is
+   unchanged and still in plaintext; the profile JSON is unchanged. `adb logcat -s KomparaAuth` shows no line.
+4. Sign out and in again (the dev code works offline). Success: signed in; the file shows a new `ks1:…` token and the
+   same plaintext device UUID.
