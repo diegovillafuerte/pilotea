@@ -1281,3 +1281,10 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** since TD-V4-100 an old month notice opens `imss/{imssMonth}`, which the shell draws with a way back ("Volver") rather than as the IMSS tab's root; switching tabs and back returns to the IMSS root, on its own month, not the notice's.
 - **Why deferred:** no month notice is posted in this build.
 - **When to fix:** before month notices are scheduled again: open the IMSS root with the month as its selection (as Semana keeps a chosen week), so it stays across tab switches.
+
+## TD-V4-114: three small leftovers from the settings batch's last check
+
+- **Date / severity:** 2026-12-18 / Low (Codex's narrow check of the batch; nothing a driver with working storage sees, except the first item for an instant).
+- **Context:** (1) `CompararViewModel.kt` ~50-55: after leaving Comparar for more than five seconds and coming back, a slow but successful city read can briefly show "tu ciudad" before the city's name returns, because the city flow starts as unknown on every subscription. (2) `ImssMonthRouteTest.kt` ~33-44 claims the month chosen earlier on the IMSS tab is preserved, but it navigates plainly; production pops to Ganancias first (`KomparaApp.kt` ~86-89). (3) `LectorViewModelTest.kt` ~160-172 keeps both collectors subscribed through the outage; in production the shell is replaced by "Reintentar" (`KomparaRoot.kt` ~24-30) and the notices subscription stops after five seconds, so the test and the note in `docs/v4-progress.md` hold only for view models that stay subscribed.
+- **Why deferred:** none changes what is saved or decided.
+- **When to fix:** with the next change to Comparar or to these tests: keep the last city across subscriptions (unknown only the first time); use production navigation in the route test or drop the claim; narrow the shared-failure test's name and the doc to continuously subscribed view models.
