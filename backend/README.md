@@ -288,7 +288,8 @@ Spanish prose in a fixed alphabet. `validateAskAnswer` checks, in this order:
 4. `placeholder_boundary`: right before each placeholder, the start of the
    text, a space or one of `( ¿ ¡ "`; right after it, the end of the text, a
    space or one of `. , ; : ! ? ) "`; and between two placeholders at least one
-   word of two or more letters, and not just `punto` or `coma`. Otherwise
+   word of two or more letters or exactly `y` or `o` (any case), and not just
+   `punto` or `coma`. Otherwise
    substitution can join figures (`{a}{a}` shows "99"), attach a unit
    ("9 h 2 min") or read as a decimal ("9 punto 2").
 5. `number_word`: no word of `NUMBER_WORDS` outside placeholders (the
@@ -299,7 +300,7 @@ Spanish prose in a fixed alphabet. `validateAskAnswer` checks, in this order:
 6. `ungrounded`: an `answer` cites at least one fact by placeholder.
 
 `src/ask/validator-cases.json` holds the word list, the out-of-scope line, the
-alphabet and 77 accepted and rejected cases covering every rule. The backend
+alphabet and 81 accepted and rejected cases covering every rule. The backend
 tests run every case through `validateAskAnswer`; the Android tests read the
 same file, so the phone's copy of the check cannot drift.
 

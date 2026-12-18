@@ -160,6 +160,55 @@
       "expect": "ok"
     },
     {
+      "name": "y between two placeholders",
+      "kind": "answer",
+      "answer": "Llevas {hoy.viajes} y {dias.dos}.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "o between two placeholders",
+      "kind": "answer",
+      "answer": "Fueron {hoy.viajes} o {dias.dos} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "capital O between two placeholders",
+      "kind": "answer",
+      "answer": "Fueron {hoy.viajes} O {dias.dos} viajes.",
+      "factIds": [
+        "hoy.viajes",
+        "hoy.viajes_pago",
+        "semana.mejor_dia",
+        "dias.dos",
+        "dias.2.dos"
+      ],
+      "expect": "ok"
+    },
+    {
+      "name": "two facts named with y",
+      "kind": "answer",
+      "answer": "Tus mejores días son {tu.dia.mejor} y {tu.dia.segundo}.",
+      "factIds": [
+        "tu.dia.mejor",
+        "tu.dia.segundo"
+      ],
+      "expect": "ok"
+    },
+    {
       "name": "a comma and a word between two placeholders",
       "kind": "answer",
       "answer": "Tu mejor día fue el {semana.mejor_dia}, con {hoy.viajes_pago}.",
@@ -838,9 +887,9 @@
       "expect": "placeholder_boundary"
     },
     {
-      "name": "only y between two placeholders",
+      "name": "only e between two placeholders",
       "kind": "answer",
-      "answer": "Llevas {hoy.viajes} y {dias.dos}.",
+      "answer": "Llevas {hoy.viajes} e {dias.dos}.",
       "factIds": [
         "hoy.viajes",
         "hoy.viajes_pago",

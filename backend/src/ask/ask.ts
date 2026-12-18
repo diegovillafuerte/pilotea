@@ -95,6 +95,8 @@ function foldWord(word: string): string {
 const FOLDED_NUMBER_WORDS = new Set(NUMBER_WORDS.map(foldWord));
 /** Text between two placeholders that would read as a decimal point or comma. */
 const DECIMAL_WORDS = new Set(["punto", "coma"]);
+/** One-letter words that may stand alone between two placeholders: listing two values builds no figure. */
+const CONJUNCTIONS = new Set(["y", "o"]);
 const ALPHABET = new Set(ANSWER_ALPHABET);
 const PLACEHOLDER = /\{([^{}]*)\}/g;
 /** What may come right before a placeholder (besides the start of the text). */
@@ -123,7 +125,8 @@ export type AskRejection =
  * 3. `unknown_placeholder`: every placeholder names a fact id of this request.
  * 4. `placeholder_boundary`: right before each placeholder, the start of the text, a space or one of
  *    ( ¿ ¡ "; right after it, the end of the text, a space or one of . , ; : ! ? ) "; and between
- *    two placeholders at least one word of two or more letters, and not just "punto" or "coma".
+ *    two placeholders at least one word of two or more letters or exactly "y" or "o" (any case),
+ *    and not just "punto" or "coma".
  *    Otherwise substitution can join figures ("99"), attach a unit ("9 h 2 min") or read as a
  *    decimal ("9 punto 2").
  * 5. `number_word`: outside placeholders, no word of {@link NUMBER_WORDS}.
@@ -157,8 +160,9 @@ export function validateAskAnswer(
     if (after !== undefined && !AFTER_PLACEHOLDER.has(after)) return { ok: false, reason: "placeholder_boundary" };
     const next = placeholders[i + 1];
     if (next !== undefined) {
-      const words = (answer.slice(end, next.index).match(WORD) ?? []).map(foldWord);
-      if (!words.some((word) => word.length >= 2) || (words.length === 1 && DECIMAL_WORDS.has(words[0]!))) {
+      const words = answer.slice(end, next.index).match(WORD) ?? [];
+      const joins = words.some((word) => word.length >= 2 || CONJUNCTIONS.has(word.toLowerCase()));
+      if (!joins || (words.length === 1 && DECIMAL_WORDS.has(foldWord(words[0]!)))) {
         return { ok: false, reason: "placeholder_boundary" };
       }
     }
@@ -192,7 +196,7 @@ Write every figure as a placeholder: the fact's id in curly braces, copied exact
 - Write no number words (uno, dos, tres, diez, veinte, cien, mil, millón and the rest) and no words for a quantity (medio, media, mitad, doble, triple, par, docena, decena, cuarto, tercio and the like). Say "promedio" rather than "media" or "medio", and avoid "par". "un" and "una" as articles are fine ("un viaje", "una hora").
 - Use only ids from this request's facts. Use curly braces for nothing else.
 - Put a space or punctuation around every placeholder: right before it, a space, the start of the answer, or one of ( ¿ ¡ "; right after it, a space, the end of the answer, or one of . , ; : ! ? ) ".
-- Never put two placeholders in a row: between two, write at least one word of two or more letters ("{hoy.viajes_pago} en {hoy.viajes} viajes"). "y" alone, a unit, "punto" or "coma" is not enough.
+- Never put two placeholders in a row: between two, write at least one word ("{hoy.viajes_pago} en {hoy.viajes} viajes"). "y" or "o" between two placeholders is fine; a unit, "punto" or "coma" is not.
 - Values already carry their currency sign and units, so don't add a sign, "pesos", "km", "h" or any other unit next to a placeholder.
 - Non-numeric values (a day, an app, a time of day) go in as placeholders too when you mention them.
 - Use only the facts that answer the question; leave the rest out.
