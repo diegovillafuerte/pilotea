@@ -7,7 +7,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import mx.kompara.data.service.*
 import mx.kompara.data.settings.SettingsRepository
-import mx.kompara.data.settings.retryReadFailures
 import mx.kompara.ui.R
 import mx.kompara.ui.notifications.*
 import javax.inject.Inject
@@ -36,9 +35,6 @@ class ServiceWatchdog @Inject constructor(
             channels.migrate()
             while (true) { emit(Unit); delay(5_000) }
         }.combine(settingsRepository.settings) { _, prefs -> prefs }
-            // A settings file that cannot be read (this read, or the channel migration's writes) is read again with a
-            // back-off. Nothing is sampled meanwhile, so no outage is announced or taken down.
-            .retryReadFailures()
             .combine(serviceStatus.readiness) { prefs, reader -> prefs to reader }
             .onEach { (prefs, reader) ->
                 val shouldNotify = machine.onSample(prefs.onboardingCompleted, reader)
@@ -53,9 +49,8 @@ class ServiceWatchdog @Inject constructor(
                     // Codex 3, finding 5: only a yes, stored and live, announces an outage; while the stored answer is still
                     // being published (a cold start) nothing is posted or taken down. Permission, binding and the answers may
                     // have changed while preferences were loading: all are read again right before posting.
-                    // A read that waits on a file that cannot be read is followed by the live checks again.
-                    fun stale() = readiness.state.value.alertIncident != incident || readiness.state.value.disclosureAccepted != true
-                    if (stale() || !settingsRepository.settings.retryReadFailures().first().readerDisclosureAccepted || stale()) return@let
+                    if (readiness.state.value.alertIncident != incident || readiness.state.value.disclosureAccepted != true ||
+                        !settingsRepository.settings.first().readerDisclosureAccepted) return@let
                     val body = if (incident.cause == ReaderIncidentCause.PERMISSION_LOST) R.string.notice_permission_lost
                         else R.string.notice_capture_stopped
                     if (poster.post(NoticeTarget(NoticeKind.READER), context.getString(R.string.notice_reader_title),

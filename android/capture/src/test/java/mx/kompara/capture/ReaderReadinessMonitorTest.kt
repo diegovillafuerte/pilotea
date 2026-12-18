@@ -8,8 +8,6 @@ import androidx.datastore.preferences.core.*
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import mx.kompara.data.db.dao.OfferPresentationDao
@@ -80,93 +78,5 @@ class ReaderReadinessMonitorTest {
         assertTrue("0.1.x's yes keeps reading without a new question", readiness.canRead())
         store.loaded.value = preferencesOf(completed to true, accepted to 1, declined to 1); runCurrent()
         assertFalse("0.1.x's \"No acepto\" before finishing never reads", readiness.canRead())
-    }
-
-    /** A settings file that fails to read while [failure] is set; each collection is one read, at its virtual time. */
-    private class FailingStore(private val now: () -> Long) : DataStore<Preferences> {
-        var failure: Throwable? = null
-        val reads = mutableListOf<Long>()
-        val prefs = MutableStateFlow(preferencesOf(booleanPreferencesKey("reader_disclosure_v3") to true))
-        override val data = flow { reads += now(); failure?.let { throw it }; emitAll(prefs) }
-        override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(prefs.value).also { prefs.value = it }
-    }
-
-    /** Android's permission granted and the service bound: only the stored answer decides. */
-    private fun bound(): Pair<Context, ReaderReadinessRepository> {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-        Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            ComponentName(context, KomparaAccessibilityService::class.java).flattenToString())
-        val readiness = ReaderReadinessRepository(object : ReaderMemoryStore {
-            override fun load() = ReaderMemory()
-            override fun save(memory: ReaderMemory) {}
-        }, Clock.systemDefaultZone())
-        readiness.bound()
-        return context to readiness
-    }
-
-    private fun monitor(context: Context, readiness: ReaderReadinessRepository, store: DataStore<Preferences>) =
-        ReaderReadinessMonitor(context, readiness, object : ActiveSpecProvider {
-            override val specs = emptyFlow<LoadedSpecs>()
-        }, object : OfferPresentationDao {
-            override fun observeSuppressedCount(from: Long, until: Long) = flowOf(0)
-            override suspend fun record(presentation: OfferPresentationEntity) {}
-            override suspend fun forSession(sessionId: String): OfferPresentationEntity? = null
-            override suspend fun seenBetween(from: Long, until: Long) = emptyList<OfferPresentationEntity>()
-        }, SettingsRepository(store))
-
-    @Test fun `a failed first read is read again and the stored yes opens the reader, without a restart`() = runTest {
-        val (context, readiness) = bound()
-        val store = FailingStore { testScheduler.currentTime }.apply { failure = java.io.IOException("unreadable") }
-        monitor(context, readiness, store).start(backgroundScope); runCurrent()
-        assertNull("unknown while the file cannot be read", readiness.state.value.disclosureAccepted)
-        assertFalse(readiness.canRead())
-        advanceTimeBy(1_001)
-        assertNull(readiness.state.value.disclosureAccepted)
-        assertFalse(readiness.canRead())
-        store.failure = null
-        advanceTimeBy(2_000)
-        assertEquals(listOf(0L, 1_000L, 3_000L), store.reads)
-        assertEquals(true, readiness.state.value.disclosureAccepted)
-        assertTrue("the stored yes opens it once the file reads", readiness.canRead())
-        store.prefs.value = preferencesOf(booleanPreferencesKey("reader_disclosure_v3") to false); runCurrent()
-        assertFalse("and it keeps following the stored answer", readiness.canRead())
-    }
-
-    @Test fun `a file that keeps failing keeps the reader closed and is not read in a spin`() = runTest {
-        val (context, readiness) = bound()
-        val store = FailingStore { testScheduler.currentTime }.apply { failure = java.io.IOException("unreadable") }
-        monitor(context, readiness, store).start(backgroundScope)
-        advanceTimeBy(61_001)
-        assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L, 31_000L, 61_000L), store.reads)
-        assertNull(readiness.state.value.disclosureAccepted)
-        assertFalse(readiness.canRead())
-    }
-
-    @Test fun `stopping the monitor's scope ends the retries`() = runTest {
-        val (context, readiness) = bound()
-        val store = FailingStore { testScheduler.currentTime }.apply { failure = java.io.IOException("unreadable") }
-        val scope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job]))
-        monitor(context, readiness, store).start(scope)
-        advanceTimeBy(3_500)
-        scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
-        advanceTimeBy(600_000)
-        assertEquals(listOf(0L, 1_000L, 3_000L), store.reads)
-        assertFalse(readiness.canRead())
-    }
-
-    /** Passes before and after the retry: with a file that reads, the same answers in the same order, one read, no wait. */
-    @Test fun `with a file that reads, the answers arrive as before`() = runTest {
-        val (context, readiness) = bound()
-        val store = FailingStore { testScheduler.currentTime }
-        val answers = mutableListOf<Boolean?>()
-        backgroundScope.launch { readiness.state.map { it.disclosureAccepted }.distinctUntilChanged().collect { answers += it } }
-        monitor(context, readiness, store).start(backgroundScope); runCurrent()
-        for (answer in listOf(false, true, true, false)) {
-            store.prefs.value = preferencesOf(booleanPreferencesKey("reader_disclosure_v3") to answer); runCurrent()
-        }
-        assertEquals(listOf(null, true, false, true, false), answers)
-        assertEquals(listOf(0L), store.reads)
-        assertEquals(0L, testScheduler.currentTime)
     }
 }

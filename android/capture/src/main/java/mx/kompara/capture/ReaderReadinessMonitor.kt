@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import mx.kompara.data.db.dao.OfferPresentationDao
 import mx.kompara.data.service.ReaderReadinessRepository
 import mx.kompara.data.service.ReaderReadinessReducer
-import mx.kompara.data.settings.retryReadFailures
 import mx.kompara.parsers.spec.ActiveSpecProvider
 import mx.kompara.parsers.spec.LoadedSpecs
 import java.time.ZoneId
@@ -48,9 +47,7 @@ class ReaderReadinessMonitor @Inject constructor(
         if (job != null) return
         specs.specs.onEach { readiness.supportedApps(ReaderSupportAdapter.supported(it)) }.launchIn(scope)
         // S1: the reader stays closed until the stored answer to the disclosure loads, and reads only after "Acepto".
-        // A file that cannot be read is read again with a back-off; until then the answer stays unknown.
-        settings.settings.retryReadFailures().map { it.readerDisclosureAccepted }.distinctUntilChanged()
-            .onEach(readiness::disclosure).launchIn(scope)
+        settings.settings.map { it.readerDisclosureAccepted }.distinctUntilChanged().onEach(readiness::disclosure).launchIn(scope)
         readiness.state.map { it.date }.distinctUntilChanged().flatMapLatest { date ->
             val zone = ZoneId.systemDefault()
             presentations.observeSuppressedCount(date.atStartOfDay(zone).toInstant().toEpochMilli(),
