@@ -131,6 +131,7 @@ class CostEditorsViewModelTest {
         Harness().use { h ->
             h.seed(); val handle = SavedStateHandle(); val vm = h.carVm(handle); vm.open()
             withTimeout(10000) { vm.state.first { it.open } }
+            assertEquals(true, handle.get<Boolean>("carOpen"))
             assertFalse(vm.state.value.canRemove); assertEquals("", vm.state.value.amount)
             vm.amount("1500"); vm.date(LocalDate.parse("2026-09-28"))
             val restored = h.carVm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
