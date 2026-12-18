@@ -252,7 +252,8 @@ Request (anything else is a 400 `{ "error": "invalid_request" }`):
 {
   "question": "¿Cómo me fue hoy?",
   "facts": [
-    { "id": "hoy.viajes_pago", "label": "Hoy: lo que pagaron tus viajes, menos gasolina y desgaste", "value": "$1,234" }
+    { "id": "hoy.ganancia", "label": "Hoy llevas: lo que pagaron tus viajes, ya restados gasolina y desgaste", "value": "$762" },
+    { "id": "hoy.viajes", "label": "Hoy: viajes que tomaste", "value": "6 viajes" }
   ],
   "missing": ["Aún no hay viajes de esta semana"]
 }
@@ -268,7 +269,7 @@ The body is bounded at 64 KiB like every route but imports (413 over it). A
 request at every bound in ASCII is about 51 KB; one at every bound written
 mostly in multi-byte characters can pass 64 KiB.
 
-Response 200: `{ "kind": "answer" | "missing_data" | "out_of_scope", "answer": "Hoy llevas {hoy.viajes_pago} en {hoy.viajes} viajes." }`.
+Response 200: `{ "kind": "answer" | "missing_data" | "out_of_scope", "answer": "Hoy llevas {hoy.ganancia} en {hoy.viajes}." }`.
 `answer` is 1 to 500 characters of Mexican Spanish. For `out_of_scope` the
 server ignores the model's text and always answers its own line,
 `OUT_OF_SCOPE_ANSWER` in `src/ask/ask.ts`: "Puedo contestarte sobre tus viajes,
