@@ -734,3 +734,25 @@ session to audit: debug builds keep only the newest 1,500 frames.
 12. Semana, one week back, then close Kompara from recent apps and open it again. Success: the week in progress.
     Then one week back, another app for a minute and back (Success: the week chosen), and for 5 minutes or more and
     back (Success: the week in progress).
+
+### TD-009: the session token and the device id sealed at rest (2026-12-18)
+
+Branch `fix/td-009-token-at-rest` (on 0.3.1, no version change). The token and the device id are stored sealed by an
+AES-256-GCM key in the Android Keystore, as `ks1:` + Base64; `AuthSecrets` is the only reader and writer, and owns
+the failure rules (a seal that fails keeps plaintext as before; a value the key can never open signs the driver out,
+or gives the install one new device id; any other Keystore error removes and replaces nothing). A 0.3.1 install keeps
+its session and its device id: they are read as plaintext and sealed in place on their first read. Nothing changes
+on the wire. Without an account the Keystore is never touched. Tests: `AuthSecretsTest` (JVM) and
+`KeystoreSecretCipherTest` (7 tests, passed on the API 36 emulator, whose Keystore is software). **Not run on a
+phone**; residuals in TD-V4-76.
+
+Device check (S25, debug build, signed in before the update):
+1. Before installing: `adb shell run-as mx.kompara.app.v4 cat files/datastore/kompara_auth.preferences_pb | strings`
+   shows the 64-hex token and the device UUID in the clear.
+2. Install over 0.3.1, open Kompara. Success: still signed in (Ajustes shows the account) and Ganancias and the reader
+   work as before.
+3. The same command. Success: two `ks1:` values; neither the token nor the UUID appears. `adb logcat -s KomparaAuth`
+   shows no line (no "kept without encryption", no "signed out", no "replaces it").
+4. Sign out and in again. Success: signed in; the file still shows only `ks1:` values. (The device id stays the same
+   by `AuthSecretsTest` and the emulator's upgrade test; on the phone it is only visible in a backend log of
+   `/v1/auth/otp/verify`, which the debug dev code skips.)
