@@ -20,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,10 +61,12 @@ class ProjectionRotationTest {
     private val portrait = HostRect(0, 0, 108, 234)
     private val landscape = HostRect(0, 0, 234, 108)
     private var display = portrait
+    /** Each read of the OS window list, the costly part of a frame's ownership. */
+    private var windowReads = 0
 
     @Before fun probes() {
         ScreenReaderState.attachForegroundProbe(this) { HostForegroundObservation.Target(ReaderReadinessReducer.UBER) }
-        HostWindowOwnershipSource.attach(this) { pkg, at -> HostWindowOwnership(pkg, at, display, 7, display) }
+        HostWindowOwnershipSource.attach(this, { display }) { pkg, at -> windowReads++; HostWindowOwnership(pkg, at, display, 7, display) }
     }
 
     @After fun reset() {
@@ -165,5 +168,17 @@ class ProjectionRotationTest {
         val frame = service.handedToOcr()
         assertNotNull("Handed to OCR", frame)
         assertEquals(landscape.width to landscape.height, frame!!.bitmap.width to frame.bitmap.height)
+    }
+
+    // Codex final review, leftover D: the size check read the whole OS window list for every image, the ones the throttle
+    // then drops included. Only the display's size is read before the throttle; the window list only for a read image.
+    @Test fun `an image the throttle drops reads no window list`() {
+        val (service, _) = capturing()
+        service.reader().draw()
+        assertNotNull("The first image is read", service.handedToOcr())
+        assertEquals(1, windowReads)
+        service.reader().draw(after = Duration.ofMillis(100))
+        assertNull("Within 300 ms: dropped", service.handedToOcr())
+        assertEquals("No window list for a dropped image", 1, windowReads)
     }
 }

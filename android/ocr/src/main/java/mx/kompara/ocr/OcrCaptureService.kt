@@ -274,15 +274,13 @@ class OcrCaptureService : Service() {
                         }) null else burstGeneration
                     } ?: return@setOnImageAvailableListener
                     val token = readiness.captureToken()
-                    // Hand off to the sequential consumer, tagged with this session's generation; CONFLATED
-                    // replaces any unprocessed frame. Recycle if the channel is closed (teardown race).
-                    val capturedAtMs = System.currentTimeMillis()
-                    val windows = mx.kompara.capture.HostWindowOwnershipSource.current(host, capturedAtMs)
                     // A-08: a frame is owned only at the display's size. After a rotation this reader still has the
                     // old one: it is rebuilt at the new size first, and this frame is not read. The size is checked
                     // before the throttle, and a rotation clears it, so the new reader's first image, which comes at
                     // once, is read even within 300 ms of the last read (Codex final review, Part 1 leftover 10).
-                    val display = windows?.displayBounds
+                    // Only the display's size is read here; the OS window list waits for an image the throttle lets
+                    // through (leftover D).
+                    val display = mx.kompara.capture.HostWindowOwnershipSource.displayBounds()
                     if (display != null && (display.width != width || display.height != height)) {
                         lastOcrAt = 0L
                         mainHandler.post {
@@ -293,6 +291,10 @@ class OcrCaptureService : Service() {
                     }
                     if (now - lastOcrAt < THROTTLE_MS) return@setOnImageAvailableListener
                     lastOcrAt = now
+                    // Hand off to the sequential consumer, tagged with this session's generation; CONFLATED
+                    // replaces any unprocessed frame. Recycle if the channel is closed (teardown race).
+                    val capturedAtMs = System.currentTimeMillis()
+                    val windows = mx.kompara.capture.HostWindowOwnershipSource.current(host, capturedAtMs)
                     val frame = CapturedFrame(permit, host, burst, pixelsOf(image, width, height), ScreenReaderState.overlayChipRect, token,
                         capturedAtMs, resources.displayMetrics.density,
                         mx.kompara.capture.HostGeometryEvidence.state.value, windows)
