@@ -9,9 +9,9 @@ import org.junit.Test
 /** The day's offer rows [DayDetailBuilder] folds (B-040 req 2), and their labels. */
 class DayDetailBuilderTest {
 
-    private fun offer(id: Long, fare: Double, outcome: OfferOutcome, verdict: VerdictLevel?) = OfferEntity(
+    private fun offer(id: Long, fare: Double, outcome: OfferOutcome, verdict: VerdictLevel?, seenAt: Long = 1000L * id) = OfferEntity(
         id = id,
-        seenAt = 1000L * id,
+        seenAt = seenAt,
         platform = "UBER",
         fareMxn = fare,
         distanceKm = 8.0,
@@ -20,18 +20,20 @@ class DayDetailBuilderTest {
         verdict = verdict?.name,
     )
 
+    // Codex review: times unrelated to the ids and an input in no order, so neither sorting by id nor reversing the
+    // input gives the newest-first order.
     @Test
     fun `rows carry each offer's outcome and verdict, newest first`() {
         val offers = listOf(
-            offer(1, 100.0, OfferOutcome.ACCEPTED, VerdictLevel.GREEN),
-            offer(2, 50.0, OfferOutcome.DECLINED, VerdictLevel.RED),
-            offer(3, 60.0, OfferOutcome.EXPIRED, VerdictLevel.YELLOW),
-            offer(4, 80.0, OfferOutcome.PENDING, null),
+            offer(4, 80.0, OfferOutcome.PENDING, null, seenAt = 6_000),
+            offer(1, 100.0, OfferOutcome.ACCEPTED, VerdictLevel.GREEN, seenAt = 3_000),
+            offer(3, 60.0, OfferOutcome.EXPIRED, VerdictLevel.YELLOW, seenAt = 1_000),
+            offer(2, 50.0, OfferOutcome.DECLINED, VerdictLevel.RED, seenAt = 9_000),
         )
         val rows = DayDetailBuilder.rows(trips = emptyList(), offers = offers)
-        assertEquals(listOf(4L, 3L, 2L, 1L), rows.map { it.offerId })
-        assertEquals(listOf(OfferOutcome.PENDING, OfferOutcome.EXPIRED, OfferOutcome.DECLINED, OfferOutcome.ACCEPTED), rows.map { it.outcome })
-        assertEquals(listOf(null, VerdictLevel.YELLOW, VerdictLevel.RED, VerdictLevel.GREEN), rows.map { it.verdict })
+        assertEquals(listOf(2L, 4L, 1L, 3L), rows.map { it.offerId })
+        assertEquals(listOf(OfferOutcome.DECLINED, OfferOutcome.PENDING, OfferOutcome.ACCEPTED, OfferOutcome.EXPIRED), rows.map { it.outcome })
+        assertEquals(listOf(VerdictLevel.RED, null, VerdictLevel.GREEN, VerdictLevel.YELLOW), rows.map { it.verdict })
     }
 
     @Test fun `in progress finished unknown not taken and cancelled keep distinct tenses`() {
