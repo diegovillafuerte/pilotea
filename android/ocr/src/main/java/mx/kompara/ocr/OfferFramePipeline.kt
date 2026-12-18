@@ -58,6 +58,14 @@ class OfferFramePipeline(
         var lastLegs: List<HostRect> = emptyList()
         var lastCardDisplay: HostRect? = null
         var semanticCardWindowId: Int? = null
+        /** The offer session of the last card this host published. */
+        var shownSession: String? = null
+        /**
+         * Codex final review, finding 2: the session whose chip the end of capture took down ([onCaptureEnd]), with nothing
+         * published since. The overlay no longer holds its last good (an accessibility rebind removes the window itself),
+         * so its next frame publishes, guard or not, as a continued one does.
+         */
+        var hiddenSession: String? = null
     }
     private val hosts = mutableMapOf<String, HostSession>()
     private var currentHost: String? = null
@@ -293,9 +301,12 @@ class OfferFramePipeline(
         // A self-contradictory frame always publishes its suppressed card: holding would keep the
         // previous paid chip on screen. A frame that continues a stopped reader's offer publishes too, guard or not: the
         // stopped reader's chip is gone, and its confirmed economics come back with this frame's geometry, never this
-        // frame's payment (Codex final review, leftover B).
+        // frame's payment (Codex final review, leftover B). So does the next frame of a session whose chip the end of
+        // capture took down in this pipeline (finding 2).
+        val reshown = decision?.card?.sessionId?.let { it == active.hiddenSession } == true
         val card = decision?.card?.takeIf {
-            !expired && (guardOk || newInstance || decision.identityUnresolved || contradictory || decision.continued != null)
+            !expired && (guardOk || newInstance || decision.identityUnresolved || contradictory || decision.continued != null ||
+                reshown)
         }
         var disappeared = false
         // Placement never puts the chip over the legs; if our mask does cover them, a missing
@@ -354,6 +365,8 @@ class OfferFramePipeline(
             if (shownCard.fare != null) readiness?.readOffer(shownCard.platform,
                 shownCard.sessionId ?: "${shownCard.platform}:$capturedAtMs", capturedAtMs, token)
             shownCard.sessionId?.let { readTally.published(hostPackage, it, shownCard, now) }
+            active.shownSession = shownCard.sessionId
+            active.hiddenSession = null
             // Re-assert on EVERY successful parse, not only on a new offer: a Parsed on the bus
             // cancels any in-flight hide, so a stray NoCard from any other source can blank the
             // chip for at most one OCR frame (~300 ms). Downstream distinctUntilChanged collapses
@@ -620,6 +633,7 @@ class OfferFramePipeline(
         suspended = heldOffer()
         currentHost?.let { host ->
             OfferEventBus.tryEmit(OfferEvent.NoCard(host, nowWallMs, OfferEvent.Reason.NOT_VISIBLE))
+            active.hiddenSession = active.shownSession
             fareStabilizer.breakCandidateAgreement()
             sessions.suspendObservation()
             lifecycleClassifier.onObservationLost(nowWallMs)?.let { OcrLifecycleBus.tryEmit(it.observedUnder(erasures)) }
