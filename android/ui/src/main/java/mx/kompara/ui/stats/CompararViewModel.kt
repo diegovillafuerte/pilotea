@@ -45,7 +45,10 @@ class CompararViewModel @Inject constructor(
             .catch<Result<TuPresentation>?> { emit(Result.failure(it)) }
             .onStart { emit(null) }
     }
-    private val city = settings.settings.retryDisplayReads().map { if (it.cityChosen) CompareUiText.cityName(it.city) else null }.distinctUntilChanged()
+    // Unknown (null, drawn as "tu ciudad") until the settings read, so a first read that fails holds back neither the tab
+    // nor Tú's retry.
+    private val city = settings.settings.retryDisplayReads().map<_, String?> { if (it.cityChosen) CompareUiText.cityName(it.city) else null }
+        .onStart { emit(null) }.distinctUntilChanged()
 
     val uiState: StateFlow<CompararUiState> = combine(tab, tu, city) { tab, tu, city ->
         CompararUiState(CompararTab.valueOf(tab), tu?.getOrNull(), tu?.isFailure == true, city)

@@ -132,4 +132,20 @@ class CompararViewModelTest {
             assertEquals("Puebla", vm.uiState.value.city)
         }
     }
+
+    /** A first city read that fails holds nothing else back: the tab still changes, and Tú shows its retry. */
+    @Test fun `a first failed read still lets the tab change and Tu show its retry`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val file = FailingReads()
+        Harness(file).use { h ->
+            file.failWriteThenReads(h.settings)
+            val vm = h.vm()
+            backgroundScope.launch { vm.uiState.collect() }
+            runCurrent()
+            assertTrue("Tú's retry", vm.uiState.value.error)
+            vm.selectTab(CompararTab.CIUDAD); runCurrent()
+            assertEquals(CompararTab.CIUDAD, vm.uiState.value.tab)
+            assertNull("no city named while unread", vm.uiState.value.city)
+        }
+    }
 }
