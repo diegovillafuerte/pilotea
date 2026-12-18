@@ -691,6 +691,20 @@ the held offer's shows that offer's confirmed values instead of no chip; and the
 display's size before its throttle, reading the window list only for a frame it reads. Tests: 2,476 Android unit tests,
 none failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
+**Settings that cannot be read (2026-12-18).** Found by Codex: in 0.3.1 a settings file that could not be read
+(`kompara_settings.preferences_pb`) crashed the app on every start, before any screen. The DataStore has no corruption
+handler, so an unreadable file throws an `IOException` and a corrupt one a `CorruptionException` (also an
+`IOException`); neither writes anything. The root (`RootViewModel`) now catches a failed read before `stateIn` and shows
+one start-up screen: "No pudimos abrir tus ajustes", "No se borró nada. Inténtalo otra vez." and "Reintentar", which
+reads the file again and goes on to onboarding or the tabs, whichever the settings say. A failed read never falls back
+to default settings, which would ask the driver again for consent and limits. Cancellation is not a failed read.
+The screens behind the root read only after it succeeded, and DataStore then serves them from memory. The readers that
+run with no screen (start-up scheduling in `KomparaApplication`, the reader's readiness monitor, the watchdog, the
+overlay, `MainActivity`'s summary catch-up, the workers) cannot crash the process: each runs under an exception handler
+or a catch. But if the first read of the process fails, the readiness monitor and the watchdog stop until the process
+restarts (TD-V4-77). A corrupt file stays corrupt, so retrying cannot fix it (TD-V4-76). Tests: 2,497 Android unit
+tests, none failed or skipped; the gate above plus `lintRelease` passes.
+
 ### Real cards replayed on the emulator (2026-12-17)
 
 The saved full-size captures from the November device runs (606 frames, 47 distinct offers: 32 Uber, 15 DiDi)

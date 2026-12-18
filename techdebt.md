@@ -1202,3 +1202,17 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** Codex review of the erase lock. `forget()` clears the reading proof and advances the capture token, then waits for the history lock. If a ledger write holds that lock on a busy database and the driver returns to a card still on screen during the wait, the reader gets a new token while its pipeline still holds the old session, and `readOffer()` stores that session id again; the erase then clears the database but not that entry.
 - **Why deferred:** needs a long database stall exactly across the confirmation.
 - **When to fix:** with the next change to `ReaderReadinessRepository.forget`: clear the proof again after the count advances, under the same lock.
+
+## TD-V4-76: a corrupt settings file leaves the driver at the start-up error
+
+- **Date / severity:** 2026-12-18 / Medium (rare: DataStore writes through a temporary file and a rename, so corruption needs damaged storage; when it happens the app cannot be used).
+- **Context:** the settings DataStore (`DataStoreModule`) has no corruption handler. A corrupt `kompara_settings.preferences_pb` throws `CorruptionException` on every read and is left as it was (`SettingsReadFailureTest`). Since the start-up fix the root shows "No pudimos abrir tus ajustes" instead of crashing, but "Reintentar" reads the same bytes and fails again. The driver's only way out is clearing Kompara's storage in Android's settings, which also erases the trip history.
+- **Why deferred:** the only fix is to start the settings over, and doing that silently would drop the driver's consent and limits and show onboarding again. It needs a product decision on an explicit, confirmed action.
+- **When to fix:** before a wide release, or at the first report of this screen: offer a second, confirmed action on the start-up error for a corrupt file only (start the settings over: consent, limits and costs asked again, the history kept), never a silent `ReplaceFileCorruptionHandler`.
+
+## TD-V4-77: a failed first settings read stops the reader's readiness monitor and the watchdog until the process restarts
+
+- **Date / severity:** 2026-12-18 / Medium (fails closed: no chip and no outage notice; never a chip without consent).
+- **Context:** `KomparaApplication.onCreate` starts `ReaderReadinessMonitor` and `ServiceWatchdog` before any screen, so they are usually the process's first settings readers. If that read fails, the exception handler of the application scope logs it and the collector ends: the readiness monitor's disclosure answer (`ReaderReadinessMonitor.kt:50`) stays unknown, so the reader stays closed, and the watchdog (`ServiceWatchdog.kt:37`) posts no outage notice and freezes its banner. A later successful "Reintentar" opens the app's screens but neither of them; the accessibility service keeps the process alive, so closing the app does not restart them. The overlay (`OverlayController.kt:176`) is the same for its service session. Nothing crashes, and DataStore serves every read after the first good one from memory, so only the process's first read can cause this.
+- **Why deferred:** changing when the reader opens is reader behaviour, out of scope for the start-up crash fix; the failure mode is safe.
+- **When to fix:** with the next change to `ReaderReadinessMonitor` or `ServiceWatchdog`: collect the settings again after a failed read (a short delay, `IOException` only), keeping the disclosure unknown and the reader closed meanwhile, never treating the failure as consent.
