@@ -120,6 +120,17 @@ describe("senderFromEnv", () => {
     expect(sentParams(fetchMock).get("Body")).toBeNull();
   });
 
+  // The approved number may be configured with or without Twilio's "whatsapp:" prefix; Twilio needs it on From as on
+  // To, or it refuses the send (error 21910).
+  it.each(["whatsapp:+5215500000000", "+5215500000000", " +5215500000000 "])(
+    "sends from the configured sender with Twilio's whatsapp: prefix (%s)",
+    async (from) => {
+      const fetchMock = mockFetchOk();
+      await senderFromEnv({ ...production, TWILIO_WHATSAPP_FROM: from }).sendOtp("+521", "654321");
+      expect(sentParams(fetchMock).get("From")).toBe("whatsapp:+5215500000000");
+    },
+  );
+
   it("keeps the sandbox sender and the freeform body outside production", async () => {
     const fetchMock = mockFetchOk();
     const sender = senderFromEnv({ TWILIO_ACCOUNT_SID: "AC1", TWILIO_AUTH_TOKEN: "tok" });
