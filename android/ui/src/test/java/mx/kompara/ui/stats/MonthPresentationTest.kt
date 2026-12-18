@@ -31,6 +31,23 @@ class MonthPresentationTest {
         assertEquals("Del 1 de octubre hasta hoy a las 14:40", monthCalculation(month).rows.last().detail)
         assertEquals(listOf("$12,487", "$7,942"), ImssTracker.payments(month.money).map { Formatters.formatMxnWhole(it.amount!!) })
     }
+    /**
+     * TD-V4-81: $9,010 a year + $300 a month is $242.50 a week. The per-day ledger and the month's say that weekly figure,
+     * "$243" whole, not one rebuilt from a rounded seventh ($242).
+     */
+    @Test fun `the per-day ledgers show the weekly bill, never rebuilt from a rounded seventh`() {
+        val zone = java.time.ZoneId.of("America/Mexico_City")
+        val start = LocalDate.of(2026, 10, 1)
+        val costs = CostSchedule(emptyList(), expenses = listOf(
+            ExpenseVersion(1, ExpenseCategory.INSURANCE, start, java.math.BigDecimal(9010), PaymentFrequency.YEAR, 0),
+            ExpenseVersion(2, ExpenseCategory.PHONE, start, java.math.BigDecimal(300), PaymentFrequency.MONTH, 0)))
+        val day = LocalDate.of(2026, 10, 19)
+        val money = PeriodAccounting.calculate(PeriodWindow(day, day, day.atTime(14, 40).atZone(zone).toInstant(), zone), emptyList(), costs)
+        assertEquals("$243 ÷ 7 días", dayCalculation(money).rows.single { it.label == "Lo del coche" }.detail)
+        val month = MonthPresentation(monthMoneySnapshot(PeriodWindow(start, LocalDate.of(2026, 10, 31),
+            day.atTime(14, 40).atZone(zone).toInstant(), zone), emptyList(), costs))
+        assertEquals("$243 ÷ 7 × 19 días", monthCalculation(month).rows.single { it.label == "Lo del coche" }.detail)
+    }
     @Test fun `import only retains exact payment scope no net no dated bars`() {
         val month = fixture.month("E3b")
         assertTrue(month.importOnly)

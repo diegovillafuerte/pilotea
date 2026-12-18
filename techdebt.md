@@ -1240,8 +1240,9 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Why deferred:** it touches every period figure's running expense, beyond S-026; the difference is far below a centavo.
 - **When to fix:** when the week or the running-cost subtraction is next touched: use the exact running-cost fraction for coverage (or for the contribution itself), with a `weekSnapshot` test on real trips reproducing Codex's case.
 
-## TD-V4-81: the old per-day ledger rebuilds the weekly bill from seven rounded daily charges
+## TD-V4-81: the old per-day ledger rebuilds the weekly bill from seven rounded daily charges — RESOLVED (2026-12-18)
 
+- **Resolved 2026-12-18 (chore/e011-debt):** `CarCharge` keeps the weekly amount in force that day (`weekly`) and divides it once for the day's share (`amount`, unchanged in value, so `carCost` and every period figure stay the same). The day ledger (`MonthLedger.dayCalculation`) and the month's (`monthCalculation`) print that weekly figure instead of rebuilding it from a seventh × 7: $9,010 a year + $300 a month reads "$243 ÷ 7 días" / "$243 ÷ 7 × 19 días", not $242. Test: `MonthPresentationTest`, "the per-day ledgers show the weekly bill, never rebuilt from a rounded seventh". Their wording (TD-V4-76) is untouched.
 - **Date / severity:** 2026-12-18 / Low (after-launch surfaces only, no entry point).
 - **Context:** Codex review of S-026, round 2. `PeriodAccounting` charges the bill per day as `billAt(date).total ÷ 7` (`PeriodAccounting.kt` ~199-201), and the month ledger shows it back as a weekly figure from those charges ("$X ÷ 7 días", `MonthLedger.kt` ~33; "$X ÷ 7 × N días", `MonthPresentation.kt` ~77). A bill of $9,010 a year + $300 a month is $242.50 a week, but the seventh is rounded in `MONEY_CONTEXT` and the rebuilt weekly figure can read $242 there. Semana and Ajustes are not affected: they read `billAt` directly.
 - **Why deferred:** the old month ledger, share card and IMSS PDF are unlinked for launch (TD-V4-01).
