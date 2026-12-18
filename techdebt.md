@@ -1225,23 +1225,43 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Why deferred:** failing closed is the safe side; a fix changes when the reader opens.
 - **When to fix:** with a device run of the failure: any fix must give a live refusal precedence over a late stored acceptance (a "No acepto" in this process always wins), and must show an unresolved disclosure as not ready (never "Semáforo preparado" while the stored answer is unknown).
 
-## TD-V4-98: a screen's settings collector can still crash the app if a read fails after a failed write
+## TD-V4-98: a screen's settings collector can still crash the app if a read fails after a failed write — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** the screens that only show settings read them again after a failed read (`retryDisplayReads` in `:ui`: an `IOException` only, after 1, 2, 4, 8 and 16 s, then every 30 s; cancellation and other exceptions pass through; a flow that never fails is unchanged). Each keeps what it last showed, or its loading state, never default settings, and recovers on its own: Ganancias' Hoy and "Activar avisos" (`GananciasViewModel.kt:49`, `:69`), the day (`DayDetailViewModel.kt:36`), Comparar's Tu ciudad (`CompararViewModel.kt:48`) and the Semáforo screen's notices row (`LectorScreen.kt:52`). Comparar's unit and basis (`:39`) already turned a failed read into Tú's retry state, and Ajustes, Tu cuenta and Tus datos already showed a retryable error, the limits screen its "No pudimos cargar tus límites". Not used in `:capture`, the readiness monitor, the watchdog, the overlay or anything that decides whether the reader runs (TD-V4-96, TD-V4-97). Two reads that decide something are left for a decision (TD-V4-110), and the failed final replacement noted below is TD-V4-111. Tests: a good read, a failed write, a failed read and recovery for each, under `runTest`; the notices row's emissions are the same as before with a file that reads.
 
 - **Date / severity:** 2026-12-18 / Medium (needs storage that also fails reads, after a write has failed).
 - **Context:** a write that fails while writing its temporary file leaves DataStore's cache invalid, so the next read goes to the file (`SettingsReadFailureTest`, Codex from DataStore 1.2.1's bytecode). DataStore also publishes a new value to its cache before the temporary file replaces the real one: if that replacement fails, the save reports an error while the unsaved value (possibly an acceptance of the disclosure, which the readiness monitor would then publish) stays visible to collectors until the process restarts. Not reproduced under ordinary full-phone conditions (the replacement is a rename in the same folder). Writes now fail safely (the funnels drop their counts; every answer or setting keeps its "No pudimos guardar" or is asked again), but view models that share the settings flow with no handling would crash if that next read also failed. Named by Codex: `ThresholdsViewModel.kt` ~153-159, `GananciasViewModel.kt` ~49-51 and ~69-71, `DayDetailViewModel.kt` ~36-50, `CostProfileViewModel.kt` ~55, `CompararViewModel.kt` ~48-52, `LectorScreen.kt` ~52-53; also `OnboardingViewModel.kt:73` (the recovery entry's `first()`). Ajustes, Tu cuenta and Tus datos already turn a failed read into a retryable error.
 - **Why deferred:** needs reads to fail as well as writes; out of scope for the start-up and write fixes.
 - **When to fix:** with the next change to each screen: handle the read failure before sharing the flow (`TusDatosViewModel`'s `catch` and `retry()`), with a recoverable state.
 
-## TD-V4-100: a month notice's month is saved where IMSS does not read it
+## TD-V4-100: a month notice's month is saved where IMSS does not read it — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** like the week notice, the month travels in the route: a month notice opens `imss/{imssMonth}` (`ImssViewModel.ARG_MONTH`, the key IMSS keeps its month under), which shows the same screen with the IMSS tab lit, its title and its bar, and `NoticeNavigation` stores nothing. A malformed month still fails before any navigation, and one from an intent is still rejected by `NoticeTarget.parse`. Still dormant: nothing schedules a month notice.
 
 - **Date / severity:** 2026-12-18 / Low (dormant: the launch set schedules no month notice).
 - **Context:** opening a month notice saves its month in the settings (`NoticeNavigation.route`, `NoticeContractTest` ~108-113), but IMSS shows the month in its own `SavedStateHandle` (`ImssViewModel.kt` ~75-85), so the driver can see the current month even when the save works.
 - **Why deferred:** no month notice is posted in this build; a 0.2.x one still in the shade opens IMSS on the current month.
 - **When to fix:** before month notices are scheduled again: pass the month through navigation (the route's argument, as the week notice does).
 
-## TD-V4-102: after a saved "No acepto" the disclosure's actions come back before onboarding closes
+## TD-V4-102: after a saved "No acepto" the disclosure's actions come back before onboarding closes — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** the consent save now waits for `finish()`'s completion write after a saved refusal, so both actions stay disabled until onboarding closes; a failed completion write shows "No pudimos guardar. Inténtalo otra vez." and both come back. The refusal stands either way (`DisclosureSavingTest`).
 
 - **Date / severity:** 2026-12-18 / Low (it is in 0.3.1; found by Codex's last check of the disclosure's saving state).
 - **Context:** once a refusal is saved, `finish()` starts a separate write that marks onboarding completed (`OnboardingViewModel.kt` ~110-114, ~175-186). If that write is slow, "Acepto" and "No acepto" are enabled again before the screen closes. A new answer tapped then is processed, but its error line could go unseen if onboarding closes first.
 - **Why deferred:** it needs a slow completion write and a second tap in that window, and no tap is dropped.
 - **When to fix:** with the next change to the first run: keep the saving state until the completion write has answered.
+
+## TD-V4-110: two settings reads that decide something can still crash the app after a failed write and read
+
+- **Date / severity:** 2026-12-18 / Medium (needs storage that also fails reads, after a write has failed, as TD-V4-98).
+- **Context:** left out of TD-V4-98's display retry on purpose, because their value is not only shown. `CostProfileViewModel.kt:55` collects the basis into the costs screen's state; that value is drawn as "El semáforo muestra" and also gates the switch at `:125` (`basis == s.basis` skips the write). `OnboardingViewModel.kt:73` reads the stored consent once to choose whether the recovery flow asks the disclosure again or opens on Accessibility. Both run in view-model scopes with no handler, so a failed read there still crashes the app.
+- **Why deferred:** a retry gives a late value; here it would gate a write or choose whether to ask for consent, which needs a decision rather than the display rule.
+- **When to fix:** with the next change to either screen. For the costs screen the write already re-reads the stored basis in its own transaction and does nothing when it matches, so a late basis could only make a tap do nothing; a retry (or an error state) is likely enough. For the recovery flow, a failed read should ask the disclosure again (never skip it), with the screen's existing error and retry.
+
+## TD-V4-111: a failed final replacement can leave an unsaved setting visible until a restart
+
+- **Date / severity:** 2026-12-18 / Medium (not reproduced under ordinary full-phone conditions).
+- **Context:** from TD-V4-98. DataStore 1.2.1 publishes a new value to its cache before the temporary file replaces the real one (Codex, from its bytecode). If that replacement fails, the save reports an error while collectors already see the new value, until the process restarts and the old file is read again. For the disclosure: a failed "Acepto" could be published to the readiness monitor (the reader opens though the screen says it was not saved), and a failed "No acepto" is published as a refusal now but the old acceptance returns after a restart.
+- **Why deferred:** the replacement is a rename in the same folder, which a full phone does not fail; it has not been reproduced.
+- **When to fix:** if it is ever seen, or before a DataStore upgrade: re-read the stored answer after a failed consent save and publish only what the file holds.

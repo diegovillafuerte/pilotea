@@ -700,19 +700,26 @@ reads the file again and goes on to onboarding or the tabs, whichever the settin
 the button says "Reintentando…" and cannot be tapped, so a second tap never cancels the first. A failed read never
 falls back to default settings, which would ask the driver again for consent and limits; cancellation is rethrown.
 DataStore serves a reader from memory after a good read only until a write fails while writing its temporary file:
-that leaves its cache invalid and the next read goes to the file (a failure of the final replacement is TD-V4-98).
+that leaves its cache invalid and the next read goes to the file (a failure of the final replacement is TD-V4-111).
 Settings writes that fail (a full phone is enough) no longer crash the app: the onboarding and paywall funnel counts
-are dropped, the notification dialog's answer is asked again later, and a month notice still opens IMSS. Every other
-answer or setting already keeps its screen's "No pudimos guardar". While an answer to the disclosure is being saved,
+are dropped and the notification dialog's answer is asked again later; every other answer or setting already keeps
+its screen's "No pudimos guardar". A month notice opens IMSS on its month through the route (`imss/{imssMonth}`, as the
+week notice does) and stores nothing (TD-V4-100). Screens that only show settings (Hoy, "Activar avisos", the day,
+Tu ciudad, the Semáforo screen's notices row) read them again after a failed read, 1 s doubling to 30 s, and keep what
+they showed meanwhile, never default settings (TD-V4-98); nothing that decides consent or runs the reader does, and
+two reads that decide something are TD-V4-110. While an answer to the disclosure is being saved,
 "Acepto" and "No acepto" are both disabled and the tapped one says "Guardando…", so a correction tapped meanwhile is
 never dropped unseen; a failed save enables both again with "No pudimos guardar tu respuesta. Inténtalo otra vez."
+After a saved "No acepto" both stay disabled until onboarding's completion write answers; if it fails, "No pudimos
+guardar. Inténtalo otra vez." shows and both come back (TD-V4-102).
 Consent is unchanged: a failed "Acepto" is never accepted, a failed "No acepto" still closes the reader for this
 process. The readers that run with no screen (`KomparaApplication`'s scheduling, the readiness monitor, the watchdog,
 the overlay, `MainActivity`'s catch-up, the workers) cannot crash the process, but after a failed first read the
 readiness monitor and the watchdog stay down, closed and silent, until the process restarts (TD-V4-97; a retry was
-built and reverted: it could open the reader on a stored yes after a later refusal). Open: TD-V4-95 (a corrupt file),
-TD-V4-96 (the overlay), TD-V4-98 (screen collectors after a failed write), TD-V4-100 (a month notice's month).
-Tests: 2,510 Android unit tests, none failed or skipped; the gate above plus `lintRelease` passes.
+built and reverted: it could open the reader on a stored yes after a later refusal). Resolved: TD-V4-98, TD-V4-100,
+TD-V4-102. Open: TD-V4-95 (a corrupt file), TD-V4-96 (the overlay), TD-V4-97, TD-V4-110 (two reads that decide
+something), TD-V4-111 (a failed final replacement). Tests: 2,524 Android unit tests, none failed or skipped; the
+gate above plus `lintRelease` passes.
 
 ### Real cards replayed on the emulator (2026-12-17)
 
