@@ -8,6 +8,7 @@ import mx.kompara.data.db.dao.LocalDataDao
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.sync.aggregate.AggregateSyncScheduler
 import mx.kompara.sync.aggregate.StatementContributionContract
+import mx.kompara.sync.telemetry.TelemetryQueueGeneration
 import mx.kompara.sync.telemetry.TelemetryScheduler
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,6 +25,7 @@ class UploadPrivacy @Inject constructor(
     private val aggregate: AggregateSyncScheduler,
     private val telemetry: TelemetryScheduler,
     private val localData: LocalDataDao,
+    private val queue: TelemetryQueueGeneration = TelemetryQueueGeneration(),
 ) : AccountUploadControl {
     val contributionAvailable: Boolean get() = StatementContributionContract.canUpload(true)
 
@@ -37,10 +39,13 @@ class UploadPrivacy @Inject constructor(
         settings.setTelemetryEnabled(enabled)
         if (enabled) telemetry.ensurePeriodic() else telemetry.cancelPending()
     }
+    /** The queued counts and reports are about to be erased: an upload that already read them sends none of it. */
+    fun endQueuedUploads() = queue.advance()
     override suspend fun revoke(deleting: Boolean) {
         contribution(false)
         if (deleting) {
             telemetry(false)
+            endQueuedUploads()
             localData.reports()
             localData.counters()
         }

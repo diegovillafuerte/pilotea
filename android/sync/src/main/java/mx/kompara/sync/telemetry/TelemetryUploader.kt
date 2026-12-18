@@ -28,6 +28,17 @@ fun interface TelemetryConsent {
 }
 
 /**
+ * The queued counts and reports as one upload run read them. Erasing them ("Borrar datos del teléfono", account deletion)
+ * advances it, and a run that read the queue before sends nothing more of what it read.
+ */
+@Singleton
+class TelemetryQueueGeneration @Inject constructor() {
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+    fun current(): Long = generation.get()
+    fun advance() { generation.incrementAndGet() }
+}
+
+/**
  * Uploads queued telemetry to the backend and deletes it on ack (B-034).
  *
  * Two independent queues, each store-and-forward and offline-tolerant:
@@ -45,7 +56,9 @@ fun interface TelemetryConsent {
  * (delete-on-ack), at once and before the next POST, so a cancelled run never
  * resends it; a counter loses only the counts it was sent with, so
  * increments that arrived mid-flight are sent once, on the next run (B-13). A
- * transport failure leaves the queue intact for the next run; the worker reports retry.
+ * transport failure leaves the queue intact for the next run; the worker reports retry. Erasing the queue mid-run
+ * ([TelemetryQueueGeneration]) ends the run: nothing else it read is sent, and nothing is taken off counts recorded
+ * after the erase.
  *
  * Only the `_total` counters are sent (B-13): the backend adds every body under host, version, spec and day, with no
  * variant, so a variant row would count its attempts a second time. The variant rows, already counted in their
@@ -58,6 +71,7 @@ class TelemetryUploader @Inject constructor(
     private val api: ApiClient,
     private val consent: TelemetryConsent,
     private val json: Json,
+    private val queue: TelemetryQueueGeneration = TelemetryQueueGeneration(),
 ) {
 
     /** Aggregate outcome of one flush — drives the worker's success/retry decision. */
@@ -75,29 +89,31 @@ class TelemetryUploader @Inject constructor(
         var counters = 0
         var fixtures = 0
         var failed = false
+        val generation = queue.current()
+        val erased = { queue.current() != generation }
 
         if (consent.isEnabled()) {
             val (totals, variants) = counterDao.all().partition { it.variant == TelemetryCounterEntity.TOTAL }
             for (row in totals) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (!consent.isEnabled()) break
+                if (!consent.isEnabled() || erased()) break
                 val sent = runCatching {
                     api.uploadTelemetryCounter(row.toBody())
                 }
                 sent.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                 if (sent.isSuccess) {
-                    ack(row)
+                    if (!erased()) ack(row)
                     counters++
                 } else if (sent.isPermanentFailure()) {
                     // A 4xx (e.g. validation) won't fix itself on retry — drop it so a
                     // single poison row can't wedge the whole queue forever.
-                    ack(row)
+                    if (!erased()) ack(row)
                 } else {
                     failed = true
                     break // stop on the first transient failure; retry next run
                 }
             }
-            if (variants.isNotEmpty()) counterDao.deleteAcked(variants)
+            if (variants.isNotEmpty() && !erased()) counterDao.deleteAcked(variants)
         }
         // Consent off → counters untouched on device; nothing uploaded.
 
@@ -105,6 +121,7 @@ class TelemetryUploader @Inject constructor(
         val reports = fixtureDao.oldest(FIXTURE_BATCH)
         for (report in reports) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (erased()) break
             if (!report.consented) {
                 // Defensive: a row should never lack consent, but never upload one that does.
                 fixtureDao.delete(report)

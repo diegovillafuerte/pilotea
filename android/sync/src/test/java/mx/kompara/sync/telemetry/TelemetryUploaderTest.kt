@@ -218,6 +218,29 @@ class TelemetryUploaderTest {
         assertTrue(counters.rows.isEmpty())
     }
 
+    // "Borrar datos del teléfono" while a count is on its way. The run had already read the whole queue: nothing else it
+    // read leaves the phone, and the count it waited on is not taken off counts recorded after the erase.
+    @Test
+    fun `erasing the phone's data during an upload sends nothing else the run had read`() = runTest {
+        val queue = TelemetryQueueGeneration()
+        val counters = FakeCounterDao().apply { put(uberCounter()); put(uberCounter().copy(dayUtc = "2026-06-02")) }
+        val fixtures = FakeFixtureDao().apply { add(reportRow()) }
+        val after = uberCounter(attempts = 1, successes = 1, failures = 0)
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, fixtures, api({
+            if (bodies.size == 1) {
+                queue.advance(); counters.rows.clear(); fixtures.rows.clear() // the erase
+                counters.put(after) // the next offer read after it
+            }
+            ok()
+        }, bodies), { true }, json, queue)
+
+        uploader.flush()
+
+        assertEquals(1, bodies.size)
+        assertEquals(listOf(after), counters.rows)
+    }
+
     @Test
     fun `transient failure leaves the queue intact and reports failed`() = runTest {
         val counters = FakeCounterDao().apply { put(uberCounter()) }

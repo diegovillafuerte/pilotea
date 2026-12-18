@@ -50,6 +50,7 @@ class PrivacyViewModelsTest {
     private lateinit var settings: SettingsRepository
     private lateinit var auth: AuthRepository
     private lateinit var privacy: UploadPrivacy
+    private val queue = TelemetryQueueGeneration()
     private lateinit var reader: ReaderReadinessRepository
     private lateinit var billing: EntitlementRepository
     private lateinit var eraser: LocalHistoryEraser
@@ -70,7 +71,7 @@ class PrivacyViewModelsTest {
         androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().setExecutor { it.run() }.setTaskExecutor { it.run() }.build())
         db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
         settings = SettingsRepository(Memory())
-        privacy = UploadPrivacy(settings, AggregateSyncScheduler(context), TelemetryScheduler(context), db.localDataDao())
+        privacy = UploadPrivacy(settings, AggregateSyncScheduler(context), TelemetryScheduler(context), db.localDataDao(), queue)
         val json = Json { ignoreUnknownKeys = true }
         val authPrefs = Memory()
         http = HttpClient(MockEngine { request ->
@@ -161,6 +162,16 @@ class PrivacyViewModelsTest {
         assertFalse(settings.isTelemetryEnabled()); assertEquals(WorkInfo.State.CANCELLED, periodic())
     }
     // A-11: a debug build's card recordings (OCR frames and node snapshots, with real addresses) are phone data too.
+    @Test fun `local erase and account deletion end the uploads that already read the queue`() = runBlocking {
+        settings.setTelemetryEnabled(true)
+        val before = queue.current()
+        eraser.erase()
+        assertNotEquals(before, queue.current())
+        assertTrue("The choice stays", settings.isTelemetryEnabled())
+        val erased = queue.current()
+        privacy.revoke(deleting = true)
+        assertNotEquals(erased, queue.current())
+    }
     @Test fun `local erase removes the debug card recordings`() = runBlocking {
         val external = requireNotNull(context.getExternalFilesDir(null))
         val recordings = listOf("ocr-fixtures/ocr_1.json", "fixtures/com_ubercab_driver_1_PARSED.json").map {

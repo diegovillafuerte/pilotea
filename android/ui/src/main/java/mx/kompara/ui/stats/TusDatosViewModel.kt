@@ -36,6 +36,7 @@ class LocalHistoryEraser @Inject constructor(
         // waiting to go are history and go with it. Deleting the account still turns the counts off (AuthRepository).
         uploads.contribution(false)
         reader.forgetHistory()
+        uploads.endQueuedUploads()
         localData.eraseHistory()
         settings.selectWeekStart(null)
         withContext(Dispatchers.IO) {
