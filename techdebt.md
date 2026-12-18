@@ -1247,8 +1247,9 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Why deferred:** the old month ledger, share card and IMSS PDF are unlinked for launch (TD-V4-01).
 - **When to fix:** before those surfaces are linked again: keep the weekly amount on `CarCharge` and divide once where a day's share is needed, so the weekly figure is never rebuilt from rounded sevenths.
 
-## TD-V4-82: the fuel sheet's Gasolina / Eléctrico rows read the same to TalkBack chosen or not
+## TD-V4-82: the fuel sheet's Gasolina / Eléctrico rows read the same to TalkBack chosen or not — RESOLVED (2026-12-18)
 
+- **Resolved 2026-12-18 (chore/e011-debt):** `SettingsValueRow` has a `selected` mode for one option of a single choice (`selectable`, `Role.RadioButton`); Gasolina and Eléctrico use it inside a `selectableGroup`, with the same check glyph and look. A typed cost per km selects neither. The checkbox mode of "Datos ilimitados" is unchanged. Test: `CostsScreenTest`, "the fuel rows say which fuel is chosen".
 - **Date / severity:** 2026-12-18 / Low (accessibility).
 - **Context:** found while fixing the same gap on "Datos ilimitados" (S-026, Codex round 2). The fuel sheet's two rows (`CostProfileScreen.kt` ~146-149) show the choice only with the check glyph, which clears its semantics (`StatusLine.kt` ~26), and the rows are plain clickables, so TalkBack does not say which fuel is chosen. "Datos ilimitados" now uses `SettingsValueRow(..., checked = …, enabled = …)`, a `toggleable` with `Role.Checkbox`; the fuel rows were left as they are, as asked.
 - **Why deferred:** outside S-026; the two rows are one choice, so they want radio semantics (`selectable`, `Role.RadioButton`, in a `selectableGroup`) rather than two checkboxes.

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -143,10 +144,14 @@ fun CostInputContent(state: CostEditorState, edit: (CostProfileInputs) -> Unit, 
     val draft = state.draft ?: return
     val field = state.field ?: return
     if (field == CostField.FUEL) {
-        SettingsValueRow("Gasolina", glyph = if (!draft.isEv && !draft.direct) StatusGlyph.DONE else null,
-            onClick = { edit(draft.copy(isEv = false, direct = false)) })
-        SettingsValueRow("Eléctrico", glyph = if (draft.isEv && !draft.direct) StatusGlyph.DONE else null,
-            onClick = { edit(draft.copy(isEv = true, direct = false)) })
+        // TD-V4-82: one choice, so radio buttons to TalkBack; the check glyph is still what is seen.
+        Column(Modifier.selectableGroup()) {
+            val gas = !draft.isEv && !draft.direct; val electric = draft.isEv && !draft.direct
+            SettingsValueRow("Gasolina", glyph = if (gas) StatusGlyph.DONE else null, selected = gas,
+                onClick = { edit(draft.copy(isEv = false, direct = false)) })
+            SettingsValueRow("Eléctrico", glyph = if (electric) StatusGlyph.DONE else null, selected = electric,
+                onClick = { edit(draft.copy(isEv = true, direct = false)) })
+        }
         Spacer(Modifier.height(16.dp))
         if (draft.isEv) {
             CostNumberField("kWh por 100 km", draft.kwhPer100Km, { edit(draft.copy(kwhPer100Km = it)) })
