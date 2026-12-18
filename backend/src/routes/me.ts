@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { devices, drivers, fixtureReports, imports, otpCodes, subscriptions } from "../db/schema.js";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { devices, drivers, imports, otpCodes, subscriptions } from "../db/schema.js";
 import { requireBearer } from "../middleware/auth.js";
 import { effectiveTier } from "../subscriptions/status.js";
 import type { SubscriptionStatus } from "../subscriptions/verifier.js";
@@ -152,11 +152,11 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
   // DELETE /v1/me — hard-delete the driver account (Play data-safety requirement: B-069).
   // In Postgres, every child table that references drivers.id is ON DELETE CASCADE (sessions,
   // weekly_aggregates, imports, subscriptions, referral_codes, referral_redemptions,
-  // premium_grants); the bearer session is revoked by the sessions cascade. Three tables hold the
+  // premium_grants); the bearer session is revoked by the sessions cascade. Two tables hold the
   // account without a cascading key, so the same transaction deletes them first: the account's
-  // install identities (`devices`, whose key would only set null), the diagnostic reports sent from
-  // those installs (`fixture_reports`, keyed by device id) and the sign-in codes sent to its phone
-  // (`otp_codes`, keyed by phone). An install that keeps using the reader without an account works
+  // install identities (`devices`, whose key would only set null; the diagnostic reports sent from
+  // those installs, `fixture_reports`, go with them by their own cascading key) and the sign-in
+  // codes sent to its phone (`otp_codes`, keyed by phone). An install that keeps using the reader without an account works
   // as before; it registers again when it next signs in.
   //
   // The uploaded import originals (Uber/DiDi/inDrive PDFs + screenshots, which carry PII) live in
@@ -217,11 +217,6 @@ export function meRoutes(db: Database, storage: StorageAdapter = storageFromEnv(
         .where(eq(imports.driverId, driverId));
       if (current.some((r) => !cleared.has(r.id))) return "raced" as const;
 
-      const ownDevices = tx
-        .select({ deviceId: devices.deviceId })
-        .from(devices)
-        .where(eq(devices.driverId, driverId));
-      await tx.delete(fixtureReports).where(inArray(fixtureReports.deviceId, ownDevices));
       await tx.delete(devices).where(eq(devices.driverId, driverId));
       await tx.delete(otpCodes).where(eq(otpCodes.phone, driver.phone));
       await tx.delete(drivers).where(eq(drivers.id, driverId));

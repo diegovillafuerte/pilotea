@@ -313,10 +313,12 @@ export const fixtureReports = pgTable(
   "fixture_reports",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    // The reporting device (anonymous-first). References devices.device_id via
-    // app logic (validated at the route) rather than an FK, so a report from an
-    // un-registered device is rejected with a 401 instead of an FK error.
-    deviceId: uuid("device_id").notNull(),
+    // The reporting device (anonymous-first). The route checks it is registered
+    // (a 401 otherwise); the key makes a report go with its device, which
+    // account deletion removes, and refuses one whose device went meanwhile.
+    deviceId: uuid("device_id")
+      .notNull()
+      .references(() => devices.deviceId, { onDelete: "cascade" }),
     hostPackage: varchar("host_package", { length: 255 }).notNull(),
     hostVersion: varchar("host_version", { length: 100 }),
     specVersion: integer("spec_version"),

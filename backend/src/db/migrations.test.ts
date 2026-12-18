@@ -162,3 +162,23 @@ describe("parser bundle revision", () => {
     await client.close();
   });
 });
+
+describe("fixture reports' device key", () => {
+  it("drops reports whose device is already gone, keeps the rest", async () => {
+    const before = journal.entries.findIndex((e) => e.tag.endsWith("_fixture_reports_device_fk"));
+    expect(before).toBeGreaterThan(0);
+    const client = await migrated(folderWithFirst(before));
+    const kept = "11111111-2222-4333-8444-555555555555";
+    const gone = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+    await client.query(`insert into devices (device_id) values ('${kept}')`);
+    await client.query(
+      `insert into fixture_reports (device_id, host_package, snapshot)
+       values ('${kept}', 'com.ubercab.driver', '{}'), ('${gone}', 'com.ubercab.driver', '{}')`,
+    );
+    await migrate(drizzle(client), { migrationsFolder: migrationsDir });
+
+    const rows = await client.query<{ device_id: string }>("select device_id from fixture_reports");
+    expect(rows.rows.map((r) => r.device_id)).toEqual([kept]);
+    await client.close();
+  });
+});

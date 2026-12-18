@@ -125,3 +125,36 @@ describe("POST /v1/fixture-reports", () => {
     expect(otherOk.status).toBe(201);
   });
 });
+
+describe("a report never outlives its device", () => {
+  it("goes with its device when the device is deleted", async () => {
+    expect((await post(validBody())).status).toBe(201);
+    await db.delete(devices).where(eq(devices.deviceId, deviceId));
+    expect(await db.select().from(fixtureReports)).toHaveLength(0);
+  });
+
+  it("is refused with 401, and nothing stored, when its device is deleted after the device check", async () => {
+    // An account deletion that removes the device between the request's device check and its insert.
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== "insert") return Reflect.get(target, prop, receiver);
+        return (table: typeof fixtureReports) => {
+          const insert = target.insert(table);
+          if (table !== fixtureReports) return insert;
+          return {
+            values: (row: typeof fixtureReports.$inferInsert) => ({
+              returning: async (fields: Parameters<ReturnType<typeof insert.values>["returning"]>[0]) => {
+                await target.delete(devices).where(eq(devices.deviceId, deviceId));
+                return insert.values(row).returning(fields!);
+              },
+            }),
+          };
+        };
+      },
+    });
+    app = createApp(racing as unknown as Parameters<typeof createApp>[0]);
+    const res = await post(validBody());
+    expect(res.status).toBe(401);
+    expect(await db.select().from(fixtureReports)).toHaveLength(0);
+  });
+});

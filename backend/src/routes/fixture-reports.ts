@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { and, eq, gte, sql } from "drizzle-orm";
@@ -13,7 +14,8 @@ import type { Database } from "../db/client.js";
  * fixed by shipping a new spec rather than guessing.
  *
  * Privacy + abuse posture:
- *  - Device-authed (X-Device-Id of a registered device) — see requireDevice.
+ *  - Device-authed (X-Device-Id of a registered device) — see requireDevice. A report goes with
+ *    its device (a cascading key), so account deletion, which removes the device, removes it too.
  *  - Explicit per-report consent is required (`consent: true`); without it the
  *    report is rejected. The Android side gates this behind a confirmation
  *    button (B-036/B-040) and runs SnapshotScrubber before sending.
@@ -61,6 +63,12 @@ const fixtureReportInput = z.object({
   snapshot: scrubbedSnapshot,
 });
 
+/** Postgres' foreign_key_violation (23503); drizzle wraps the driver's error, so its cause is checked too. */
+function isForeignKeyViolation(error: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | null | undefined)?.code;
+  return code(error) === "23503" || code((error as { cause?: unknown } | null)?.cause) === "23503";
+}
+
 export function fixtureReportsRoutes(db: Database) {
   const app = new Hono();
 
@@ -93,6 +101,8 @@ export function fixtureReportsRoutes(db: Database) {
         return c.json({ error: "Daily fixture-report limit reached" }, 429);
       }
 
+      // A device deleted after the check above (an account deletion) fails the device key: the
+      // same 401 as an unregistered device, and nothing is stored.
       const [row] = await db
         .insert(fixtureReports)
         .values({
@@ -103,7 +113,11 @@ export function fixtureReportsRoutes(db: Database) {
           reason: body.reason ?? null,
           snapshot: body.snapshot,
         })
-        .returning({ id: fixtureReports.id, createdAt: fixtureReports.createdAt });
+        .returning({ id: fixtureReports.id, createdAt: fixtureReports.createdAt })
+        .catch((error: unknown) => {
+          if (isForeignKeyViolation(error)) throw new HTTPException(401, { message: "Unregistered device" });
+          throw error;
+        });
 
       return c.json({ report: row }, 201);
     },
