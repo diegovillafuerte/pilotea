@@ -57,7 +57,9 @@ class CarCostViewModel @Inject constructor(private val car: CarCostRepository,
         handle["carOpen"] = false; handle.remove<String>("carAmount"); handle.remove<String>("carFrom")
         mutable.value = state.value.copy(open = false, confirmRemove = false)
     } }
-    fun confirmRemove(show: Boolean) { if (!state.value.saving) mutable.value = state.value.copy(confirmRemove = show) }
+    /** TD-V4-79: the dialog says the day it is shown on ("desde hoy, {fecha}"), not the day the sheet opened. */
+    fun confirmRemove(show: Boolean) { if (!state.value.saving) mutable.value = state.value.copy(confirmRemove = show,
+        today = if (show) Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate() else state.value.today) }
     fun save(remove: Boolean = false) {
         val s = state.value
         if (s.saving || (remove && !s.canRemove)) return

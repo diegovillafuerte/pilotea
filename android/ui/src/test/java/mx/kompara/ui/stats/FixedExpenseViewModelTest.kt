@@ -163,6 +163,27 @@ class FixedExpenseViewModelTest {
         }
     }
 
+    /** TD-V4-79: an open sheet follows the day: its notice, Quitar and the removal dialog's date, never the draft. */
+    @Test fun `an open sheet follows the day across midnight and keeps its draft`() = runBlocking {
+        Harness().use { h ->
+            h.now = h.today.atTime(23, 59, 59).atZone(h.zone).toInstant()
+            val first = h.today
+            h.car.save(BigDecimal(1500), first.plusDays(1), 0)
+            h.expenses.save(ExpenseVersion(0, ExpenseCategory.RENT, first, BigDecimal(700), PaymentFrequency.WEEK, 0))
+            val vm = h.vm(); vm.open(ExpenseCategory.RENT)
+            val before = vm.opened()
+            assertNull(before.earlier); assertTrue(before.canRemove); assertEquals(first, before.today)
+            vm.amount("800"); vm.provider("Juan")
+            h.now = h.now.plusSeconds(2)
+            val after = withTimeout(10000) { vm.state.first { it.today != first } }
+            assertEquals(first.plusDays(1), after.today)
+            assertEquals(BigDecimal(1500), after.earlier) // the car amount set from today now counts, so the notice shows
+            assertTrue(after.canRemove)
+            assertEquals("800", after.amount); assertEquals("Juan", after.provider); assertEquals(PaymentFrequency.WEEK, after.frequency)
+            vm.confirmRemove(true); assertEquals(first.plusDays(1), vm.state.value.today)
+        }
+    }
+
     @Test fun `a failed save keeps the sheet and its draft`() = runBlocking {
         Harness().use { h ->
             val vm = h.vm(); vm.open(ExpenseCategory.PHONE); vm.opened()
