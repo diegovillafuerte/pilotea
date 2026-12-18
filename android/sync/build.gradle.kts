@@ -37,6 +37,11 @@ android {
     }
 }
 
+// AskAnswerCheckTest runs the server's own validator cases (S-025): a change there re-runs it here.
+tasks.withType<Test>().configureEach {
+    inputs.file("../../backend/src/ask/validator-cases.json")
+}
+
 dependencies {
     implementation(project(":data"))
     implementation(libs.androidx.room.ktx)

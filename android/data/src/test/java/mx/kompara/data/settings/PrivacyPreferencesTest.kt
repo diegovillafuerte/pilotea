@@ -19,4 +19,12 @@ class PrivacyPreferencesTest {
         assertTrue(restored.fiscalMonthlySummaryEnabled); assertTrue(restored.cityChosen)
         assertTrue(restored.telemetryEnabled); assertFalse(restored.shareAggregates)
     }
+    /** S-025: no question leaves the phone until the driver accepts; a withdrawal is stored as such. */
+    @Test fun `Ask Kompara consent is off until accepted and a withdrawal reads as off`() {
+        assertFalse(SettingsSerialization.decode(null, { null }).askConsentAccepted)
+        fun stored(value: Boolean) = SettingsSerialization.decode(null, { null },
+            lookupBoolean = { if (it == SettingsSerialization.KEY_ASK_CONSENT) value else null }).askConsentAccepted
+        assertTrue(stored(true)); assertFalse(stored(false))
+        assertEquals("ask_consent_v1", SettingsSerialization.KEY_ASK_CONSENT)
+    }
 }

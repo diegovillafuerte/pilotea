@@ -51,7 +51,7 @@ function me() {
 
 beforeEach(async () => {
   db = await makeTestDb();
-  app = createApp(asDb(db), undefined, undefined, { imports: false, billing: true, referrals: false });
+  app = createApp(asDb(db), undefined, undefined, { imports: false, billing: true, referrals: false, ask: false });
   const [driver] = await db
     .insert(drivers)
     .values({ phone: "+5215500000000" })

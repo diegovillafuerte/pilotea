@@ -26,6 +26,8 @@ import mx.kompara.metrics.imss.ImssMonthRepository
 import mx.kompara.metrics.imss.ImssState
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -75,6 +77,66 @@ class V4RepositoriesTest {
             durationMin = minutes, sessionId = "s$id", outcome = if (accepted) "ACCEPTED" else "NOT_TAKEN"))
         db.tripDao().insert(TripEntity(id = id, offerId = id, startedAt = at(local), endedAt = at(local) + 600_000, platform = app,
             grossMxn = fare, distanceKm = km, durationMin = minutes))
+    }
+
+    /** S-025: Pregúntale a Kompara's history is a taken trip, one whose fare was never read included; declined offers are none. */
+    @Test fun `a ledger of declined offers has no taken trip, an accepted one with no fare read has`() = runBlocking {
+        db.offerDao().insert(OfferEntity(seenAt = at("2026-10-19T09:00"), platform = "UBER", fareMxn = 120.0, distanceKm = 10.0,
+            durationMin = 20.0, sessionId = "declined", outcome = "NOT_TAKEN"))
+        assertFalse(periods.hasTakenTrip(asOf))
+        val offer = db.offerDao().insert(OfferEntity(seenAt = at("2026-10-19T14:00"), platform = "DIDI", fareMxn = null, distanceKm = 3.3,
+            durationMin = 22.0, sessionId = "bid", paymentBasis = "UNCONFIRMED"))
+        db.tripDao().accept(TripEntity(offerId = offer, startedAt = at("2026-10-19T14:00") + 5_000, platform = "DIDI",
+            grossMxn = null, distanceKm = null, durationMin = null))
+        assertTrue(periods.hasTakenTrip(asOf))
+        // Not yet at an instant before it started.
+        assertFalse(periods.hasTakenTrip(java.time.Instant.ofEpochMilli(at("2026-10-19T13:59"))))
+    }
+
+    /**
+     * S-025, Codex: hasTakenTrip reads the ledger newest first in batches instead of all of it, and answers as
+     * takenTrips over the whole ledger does, at every instant, the only taken trip lying behind several batches included.
+     */
+    @Test fun `hasTakenTrip gives the whole ledger's answer, past several batches too`() = runBlocking {
+        suspend fun reference(until: Long) = mx.kompara.data.rollup.takenTrips(db.tripDao().startedBetween(Long.MIN_VALUE, Long.MAX_VALUE),
+            db.offerDao().observeAll().first(), until).isNotEmpty()
+        val instants = listOf("2026-10-19T04:00", "2026-10-19T05:30", "2026-10-19T06:30", "2026-10-19T14:40").map(::at)
+        suspend fun same(ledger: String) = instants.forEach {
+            assertEquals("$ledger at $it", reference(it), periods.hasTakenTrip(java.time.Instant.ofEpochMilli(it)))
+        }
+        same("empty")
+        db.offerDao().insert(OfferEntity(seenAt = at("2026-10-19T08:00"), platform = "UBER", fareMxn = 120.0, distanceKm = 10.0,
+            durationMin = 20.0, sessionId = "declined", outcome = "NOT_TAKEN"))
+        same("a declined offer")
+        // 120 trips, none taken, all newer than what follows: an offer not taken, a legacy row, a cancelled trip.
+        repeat(120) { i ->
+            val seen = at("2026-10-19T09:00") + i * 60_000L
+            val accepted = i % 3 != 0
+            val offer = db.offerDao().insert(OfferEntity(seenAt = seen, platform = "DIDI", fareMxn = 90.0, distanceKm = 8.0, durationMin = 15.0,
+                sessionId = "n$i", outcome = if (accepted) "ACCEPTED" else "NOT_TAKEN"))
+            db.tripDao().insert(TripEntity(offerId = offer, startedAt = seen + 5_000, platform = "DIDI", grossMxn = 90.0, distanceKm = 8.0,
+                durationMin = 15.0, lifecycle = if (i % 3 == 1) "CANCELLED" else "FINISHED",
+                inputProvenance = if (i % 3 == 2) "LEGACY_UNSPECIFIED" else "CAPTURED"))
+        }
+        same("no taken trip among many")
+        nextId = 10_000 // clear of the rows above
+        taken("UBER", "2026-10-19T06:00", 150.0, 12.0)
+        same("one taken trip behind three batches")
+        db.tripDao().insert(TripEntity(startedAt = at("2026-10-19T05:00"), platform = "UBER", grossMxn = 80.0, distanceKm = 6.0,
+            durationMin = 12.0, confirmationEvidenceId = "statement-1", confirmationSource = "ITEMIZED_PAYMENT", confirmedAt = at("2026-10-19T05:10")))
+        same("an itemized trip with no offer")
+        assertTrue(periods.hasTakenTrip(java.time.Instant.ofEpochMilli(at("2026-10-19T05:30"))))
+        assertFalse(periods.hasTakenTrip(java.time.Instant.ofEpochMilli(at("2026-10-19T04:00"))))
+    }
+
+    /** The batch query: started by the instant, newest first, a page at a time. */
+    @Test fun `trips started by an instant come newest first a page at a time`() = runBlocking {
+        listOf("10:00", "11:00", "12:00", "13:00").forEach { taken("UBER", "2026-10-19T$it", 100.0, 10.0) }
+        val dao = db.takenTripDao()
+        assertEquals(listOf(at("2026-10-19T12:00"), at("2026-10-19T11:00")),
+            dao.newestStartedBy(at("2026-10-19T12:30"), 2, 0).map { it.startedAt })
+        assertEquals(listOf(at("2026-10-19T10:00")), dao.newestStartedBy(at("2026-10-19T12:30"), 2, 2).map { it.startedAt })
+        assertEquals(setOf(1L, 3L), dao.offersByIds(listOf(1L, 3L, 99L)).map { it.id }.toSet())
     }
 
     @Test fun `OfferRecorder freezes the basis it judged in`() = runBlocking {

@@ -65,6 +65,10 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
     val label = if (isToday) "Hoy llevas" else "Ganaste"
     /** No figure when no taken trip's fare was read: $0 would invent the missing fares. */
     val amount: String? = money.tripContribution?.takeIf { money.trips > 0 || snapshot.unreadFares == 0 }?.let(Formatters::formatMxnWhole)
+    /** The hours the semáforo was on this day, as the quiet line prints them ("2 h 15 min"); none at zero. */
+    val online: String? = money.hoursOnline.takeIf { it.signum() > 0 }?.let {
+        Formatters.formatDuration(it.multiply(BigDecimal(60)).setScale(0, RoundingMode.HALF_UP).toLong())
+    }
     /** Only a day with taken trips opens Cómo se calculó. */
     val calculable = money.trips > 0
     val quietLine: String = when {
@@ -74,9 +78,7 @@ data class DayPresentation(val snapshot: DayMoneySnapshot, val settings: Setting
             else "No tomaste ofertas este día"
         amount == null -> "${tripsLabel(trips)}\n" +
             if (money.trips == 0) missingFares(snapshot.unreadFares) else "Faltan datos para calcular lo que ${if (isToday) "llevas" else "ganaste"}"
-        else -> tripsLabel(trips) + (money.hoursOnline.takeIf { it.signum() > 0 }?.let {
-            " · " + Formatters.formatDuration(it.multiply(BigDecimal(60)).setScale(0, RoundingMode.HALF_UP).toLong())
-        } ?: "") + (if (snapshot.unreadFares > 0) "\n" + missingFares(snapshot.unreadFares) else "") +
+        else -> tripsLabel(trips) + (online?.let { " · $it" } ?: "") + (if (snapshot.unreadFares > 0) "\n" + missingFares(snapshot.unreadFares) else "") +
             "\nYa restamos ${if (money.electric()) "energía" else "gasolina"} y desgaste"
     }
     val section = if (isToday) "Ofertas de hoy" else "Ofertas del día"

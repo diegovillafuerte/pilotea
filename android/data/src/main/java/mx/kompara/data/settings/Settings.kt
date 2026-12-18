@@ -147,6 +147,12 @@ data class Settings(
 
     /** Whether the semáforo judges net or gross rates; [threshold] is kept in this basis (v4 4.2). */
     val rateBasis: RateBasis = RateBasis.DEFAULT,
+
+    /**
+     * S-025: the driver's "Acepto" on Pregúntale a Kompara's consent screen. Until then no question leaves the phone;
+     * withdrawing it in Tus datos asks again before the next question. Default OFF.
+     */
+    val askConsentAccepted: Boolean = false,
 ) {
     /** The shared acceptance floors, or the conservative default when never tuned (B-076). */
     val effectiveThreshold: PlatformThreshold

@@ -120,6 +120,13 @@
       "when": 1797553172593,
       "tag": "0016_telemetry_batch_payload",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797598018545,
+      "tag": "0017_ask_counts",
+      "breakpoints": true
     }
   ]
 }

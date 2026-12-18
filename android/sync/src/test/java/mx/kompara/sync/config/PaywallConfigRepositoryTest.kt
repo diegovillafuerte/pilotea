@@ -171,4 +171,22 @@ class PaywallConfigRepositoryTest {
         assertEquals(2, reqs[0])
         assertFalse(forced.paywallEnabled.first())
     }
+
+    /** S-025 (e): Pregúntale a Kompara shows only after the server said it is on; an older server that does not say is off. */
+    @Test
+    fun `askEnabled is off until the server says it is on`() = runTest {
+        val ds = dataStore()
+        val repo = PaywallConfigRepository(ds, api(intArrayOf(0)) { """{"paywallEnabled":true}""" to HttpStatusCode.OK }, fixedClock(0L))
+        assertFalse(repo.askEnabled.first()) // never read
+        repo.refresh()
+        assertFalse(repo.askEnabled.first()) // the field absent
+        val on = PaywallConfigRepository(ds, api(intArrayOf(0)) { """{"paywallEnabled":true,"askEnabled":true}""" to HttpStatusCode.OK }, fixedClock(0L))
+        on.refresh(force = true)
+        assertTrue(on.askEnabled.first())
+        // A failed fetch keeps the last answer; the next one that says off hides it again.
+        PaywallConfigRepository(ds, api(intArrayOf(0)) { "" to HttpStatusCode.ServiceUnavailable }, fixedClock(0L)).refresh(force = true)
+        assertTrue(on.askEnabled.first())
+        PaywallConfigRepository(ds, api(intArrayOf(0)) { """{"paywallEnabled":true,"askEnabled":false}""" to HttpStatusCode.OK }, fixedClock(0L)).refresh(force = true)
+        assertFalse(on.askEnabled.first())
+    }
 }

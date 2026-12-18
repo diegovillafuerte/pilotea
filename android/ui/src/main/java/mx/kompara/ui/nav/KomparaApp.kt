@@ -94,8 +94,10 @@ fun KomparaApp(
     LaunchedEffect(limitsSnackbar.sequence) {
         if (limitsSnackbar.message != null) { kotlinx.coroutines.delay(4_000); limitsSnackbar.clear() }
     }
+    // S-025: the icon beside the gear shows only while the server says Pregúntale a Kompara is on.
+    val ask by hiltViewModel<mx.kompara.ui.ask.AskEntryViewModel>().enabled.collectAsStateWithLifecycle()
     androidx.compose.runtime.CompositionLocalProvider(mx.kompara.ui.components.LocalLimitsSnackbar provides limitsSnackbar) {
-        KomparaShell(navController, modifier) {
+        KomparaShell(navController, modifier, askEnabled = ask) {
             tabScreens(navController)
             statsScreens(navController, limitsSnackbar)
             registerExtraDestinations(navController)
@@ -113,7 +115,8 @@ fun KomparaApp(
 // a deliberate, reviewed use rather than a public-API alternative that would change tab behavior.
 @SuppressLint("RestrictedApi")
 @Composable
-internal fun KomparaShell(navController: NavHostController, modifier: Modifier = Modifier, graph: NavGraphBuilder.() -> Unit) {
+internal fun KomparaShell(navController: NavHostController, modifier: Modifier = Modifier, askEnabled: Boolean = false,
+    graph: NavGraphBuilder.() -> Unit) {
     val backStack by navController.currentBackStack.collectAsStateWithLifecycle()
     // The highlighted tab is the topmost tab in the back stack: on a detail screen (Ayuda, a past
     // day…) this lights the tab it was opened from, so a re-tap can pop that detail stack back to
@@ -127,7 +130,8 @@ internal fun KomparaShell(navController: NavHostController, modifier: Modifier =
             KomparaDestination.headerTitle(currentRoute)?.let { title ->
                 NavigationHeader(title,
                     onBack = if (isTabRoot) null else ({ navController.popBackStack(); Unit }),
-                    onSettings = if (isTabRoot) ({ navController.navigate(KomparaDestination.AJUSTES.route) }) else null)
+                    onSettings = if (isTabRoot) ({ navController.navigate(KomparaDestination.AJUSTES.route) }) else null,
+                    onAsk = if (isTabRoot && askEnabled) ({ navController.navigate(KomparaDestination.ASK_ROUTE) }) else null)
             }
         },
         bottomBar = {
@@ -156,9 +160,12 @@ internal fun NavController.selectRoot(destination: KomparaDestination, current: 
     }
 }
 
-/** A root carries its title and the gear (58 dp, as the v4 kit's `.bar`); a drill-in its back arrow. */
+/**
+ * A root carries its title and the gear (58 dp, as the v4 kit's `.bar`); a drill-in its back arrow. [onAsk]: Pregúntale a
+ * Kompara's icon, beside the gear (S-025).
+ */
 @Composable
-internal fun NavigationHeader(title: String, onBack: (() -> Unit)?, onSettings: (() -> Unit)?) {
+internal fun NavigationHeader(title: String, onBack: (() -> Unit)?, onSettings: (() -> Unit)?, onAsk: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .heightIn(min = if (onBack == null) 58.dp else 64.dp)
         // The gear's 48 dp target overhangs the 20 dp gutter so the glyph itself sits on it.
@@ -166,6 +173,9 @@ internal fun NavigationHeader(title: String, onBack: (() -> Unit)?, onSettings: 
         verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconButton(onBack, Modifier.size(48.dp)) { DrawnIcon(R.drawable.v3_back, description = "Volver") }
         Text(title, Modifier.weight(1f), style = if (onBack == null) KomparaType.rootTitle else KomparaType.title)
+        if (onAsk != null) IconButton(onAsk, Modifier.size(48.dp)) {
+            DrawnIcon(R.drawable.v5_ask, description = "Pregúntale a Kompara", tint = KomparaTheme.colors.ink)
+        }
         if (onSettings != null) IconButton(onSettings, Modifier.size(48.dp)) {
             DrawnIcon(R.drawable.v4_gear, description = "Ajustes", tint = KomparaTheme.colors.ink)
         }
@@ -235,6 +245,7 @@ private fun NavGraphBuilder.statsScreens(navController: NavController, snackbar:
         AccountScreen(onBack = { navController.popBackStack() }, onSignIn = { navController.navigate("settings-signin") },
             onHelp = { navController.navigate(KomparaDestination.HELP_ROUTE) })
     }
+    composable(KomparaDestination.ASK_ROUTE) { mx.kompara.ui.ask.AskScreen(onBack = { navController.popBackStack() }) }
     composable(KomparaDestination.DATA_ROUTE) {
         mx.kompara.ui.screens.TusDatosScreen(onBack = { navController.popBackStack() }, onSignIn = { navController.navigate("settings-signin") })
     }

@@ -41,8 +41,12 @@ enum class KomparaDestination(val route: String) {
             route == COMPARAR.route -> "Comparar"
             route == IMSS.route -> "IMSS"
             route == AJUSTES.route -> "Ajustes"
+            route == ASK_ROUTE -> "Pregúntale a Kompara"
             else -> null
         }
+
+        /** Pregúntale a Kompara (S-025), opened from the icon beside the gear while the server says it is on. */
+        const val ASK_ROUTE: String = "ask"
 
         /** Cost-profile editor (B-040 req 4), reachable from Ajustes. */
         const val COST_PROFILE_ROUTE: String = "cost-profile"
