@@ -907,3 +907,28 @@ examples). Baselines: `ask_consent_*`, `ask_empty_*`, `ask_answers_*` (day 393 1
 re-recorded `ask_consent_*` only (the new wording); no earlier baseline changed. Gate (`verifyReadOnlyCapture
 assembleDebug testDebugUnitTest lintDebug lintRelease`): 2,576 unit tests, none failed or skipped; the merged manifest's ten
 permissions are the same as before; backend `pnpm test` (818) and `pnpm typecheck` green. Open debt: TD-V4-83 to TD-V4-94.
+
+## Debt batch (2026-12-18): TD-V4-79, 80, 81, 82, 91 and TD-018
+
+Branch `chore/e011-debt` (from `feat/s025-ask-kompara`, still 0.3.1). Each entry's resolution, with its tests, is in
+`techdebt.md`.
+- *TD-V4-79.* Tus costos reads the day from `clock.moments()`, as Ajustes does, so its rows and "En total" change at
+  midnight. An open expense sheet updates its notice, Quitar and the removal dialog's date as the day changes and never
+  resets the draft. The car sheet's dialog takes its date when it is shown.
+- *TD-V4-80.* `CarWeek.coveredOn` decides covered, "Te faltan" and "Tuyo" on both sides rounded to the centavo (half up),
+  and "Tuyo" never goes below zero. Trip contributions are unchanged. Codex's $200 week ($8,000 a year + $200 a month, one
+  $234.10 trip of 12 km) now reads covered through `weekSnapshot`; a week a centavo short still reads short.
+- *TD-V4-81.* `CarCharge` keeps the weekly amount and divides it once, so the unlinked day and month ledgers print "$243 ÷ 7
+  días" for a $242.50 bill, not $242.
+- *TD-V4-82.* Gasolina / Eléctrico are radio buttons to TalkBack (`SettingsValueRow(selected = …)` in a `selectableGroup`).
+  "Datos ilimitados" is still a checkbox.
+- *TD-V4-91.* The shell refreshes the app config when the app comes to the foreground, under its 6-hour TTL, and
+  `refresh()` runs one at a time, so start-up and the first foreground share one request. A 404 from `POST /v1/ask` hides
+  the icon at once (only the cached Ask flag is written), and the open screen shows "Por ahora no puedo contestar. Intenta
+  más tarde." once, then hides its field, Enviar and microphone. No connection and a 503 change nothing.
+- *TD-018 (backend).* PR-A had already made dry runs skip the storage write (`e168acbe`), so only the entry was closed. One
+  test now also checks that storage holds only the real import's original.
+
+No string the driver sees is new or changed. No baseline moved. Gate (`verifyReadOnlyCapture assembleDebug
+testDebugUnitTest lintDebug lintRelease --rerun-tasks`): 2,590 unit tests, none failed or skipped. Backend `pnpm test`
+(818) and `pnpm typecheck` are green.
