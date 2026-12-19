@@ -15,8 +15,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!--
-      Package visibility (Android 11+) for the shareable earnings card (B-055): so we can detect
-      WhatsApp (preferred share target) and resolve ACTION_SEND image targets for the chooser fallback.
+      Package visibility (Android 11+): the Settings pages onboarding opens (accessibility, battery);
+      Uber Driver and DiDi Conductor, so the first day's button can open whichever is installed
+      (launch intent only, nothing read); WhatsApp (preferred share target) and ACTION_SEND image
+      targets for the shareable earnings card's chooser fallback (B-055).
     -->
     <queries>
         <intent><action android:name="android.settings.ACCESSIBILITY_DETAILS_SETTINGS" /></intent>
@@ -24,6 +26,7 @@
         <intent><action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" /><data android:scheme="package" /></intent>
         <intent><action android:name="android.settings.APPLICATION_SETTINGS" /></intent>
         <package android:name="com.ubercab.driver" />
+        <package android:name="com.didiglobal.driver" />
         <package android:name="com.whatsapp" />
         <intent>
             <action android:name="android.intent.action.SEND" />
@@ -48,7 +51,7 @@
         android:name=".KomparaApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@style/Theme.Kompara">
 
@@ -60,16 +63,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!--
-              Referral deep link (B-056): kompara://referral?code=XXXXXXXX. Opens the "Invita y gana"
-              screen and prefills the code once the driver is signed in. Handled in MainActivity.
-            -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="kompara" android:host="referral" />
-            </intent-filter>
+            <!-- Referrals wait until after launch (docs/v4-simple-launch-plan.md §3): the
+                 kompara://referral intent filter (B-056) is removed; the screen and its code stay. -->
         </activity>
 
         <!-- Inbound earnings-file share-target (PR-D3): appears in the OS Share sheet as "Kompara —
@@ -79,8 +74,11 @@
              flow; it NEVER touches the MediaProjection/OcrConsent path. Translucent + no-history +
              excludeFromRecents + isolated task so it shows no UI of its own and never lingers in
              Recents. android:label is what the share sheet displays. -->
+        <!-- Statement import waits until after launch (docs/v4-simple-launch-plan.md §3): disabled,
+             so Kompara is not offered in the Share sheet. The code stays. -->
         <activity
             android:name=".ShareImportActivity"
+            android:enabled="false"
             android:exported="true"
             android:label="@string/share_import_label"
             android:taskAffinity=""
