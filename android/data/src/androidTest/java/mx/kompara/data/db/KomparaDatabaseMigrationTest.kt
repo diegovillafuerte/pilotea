@@ -260,4 +260,24 @@ class KomparaDatabaseMigrationTest {
         helper.createDatabase(TEST_DB, 1).close()
         helper.runMigrationsAndValidate(TEST_DB, 10, true, *KomparaMigrations.ALL).close()
     }
+
+    /** S-026: only creates the empty fixed_expense_versions table; the weekly car amount is not touched. */
+    @Test fun migrate10To11_keepsTheCarAmountAndAddsAnEmptyExpenseTable() {
+        helper.createDatabase(TEST_DB, 10).apply {
+            execSQL("INSERT INTO car_cost_versions (id,effectiveFrom,weeklyMxn,recordedAt) VALUES (1,'2026-09-28','1500.13',1790000000000)")
+            execSQL("INSERT INTO car_cost_versions (id,effectiveFrom,weeklyMxn,recordedAt) VALUES (2,'2026-11-02',NULL,1790000000001)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(TEST_DB, 11, true, KomparaMigrations.MIGRATION_10_11)
+        assertEquals(1, count(db, "SELECT COUNT(*) FROM car_cost_versions WHERE id=1 AND effectiveFrom='2026-09-28' AND weeklyMxn='1500.13'"))
+        assertEquals(1, count(db, "SELECT COUNT(*) FROM car_cost_versions WHERE id=2 AND weeklyMxn IS NULL"))
+        assertEquals(0, count(db, "SELECT COUNT(*) FROM fixed_expense_versions"))
+        db.close()
+    }
+
+    @Test
+    fun migrate_1_to_11_validatesCompleteUpgradeChain() {
+        helper.createDatabase(TEST_DB, 1).close()
+        helper.runMigrationsAndValidate(TEST_DB, 11, true, *KomparaMigrations.ALL).close()
+    }
 }

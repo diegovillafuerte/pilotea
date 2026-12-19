@@ -10,9 +10,9 @@ import kotlinx.coroutines.launch
 import mx.kompara.data.accounting.*
 import mx.kompara.data.settings.CarCostRepository
 import mx.kompara.data.settings.CostProfileRepository
+import mx.kompara.data.settings.FixedExpenseRepository
 import mx.kompara.data.settings.RateBasis
 import mx.kompara.data.settings.SettingsRepository
-import mx.kompara.ui.format.Formatters
 import mx.kompara.metrics.rollup.RollupRecomputer
 import java.time.Instant
 import java.time.ZoneId
@@ -33,8 +33,14 @@ data class CostEditorState(
     val switching: Boolean = false,
     /** Said under the choice once it is applied: "Tu meta y tu mínimo pasan a $11.00 y $9.00." */
     val basisResult: String? = null,
-    /** J3's car row: "$1,500 a la semana", the weekly amount in force today. */
+    /** J3's earlier row ("Renta, crédito o seguro"): "$1,500 a la semana", the weekly amount in force today. */
     val car: String = "Sin agregar",
+    /** S-026: the three fixed-expense rows, "$900 al mes · Qualitas" or "Agregar". */
+    val expenses: Map<ExpenseCategory, String> = ExpenseCategory.entries.associateWith { "Agregar" },
+    /** The earlier row shows only for a driver who has something there (rule 3 of S-026). */
+    val showEarlier: Boolean = false,
+    /** "En total: $1,754 a la semana" under the rows, when the bill today is above zero. */
+    val weekly: String? = null,
 )
 
 /** Row edits stay in a restored draft; only a successful save changes capture's profile. */
@@ -47,15 +53,19 @@ class CostProfileViewModel @Inject constructor(
     private val handle: SavedStateHandle,
     private val settings: SettingsRepository,
     car: CarCostRepository,
+    expenses: FixedExpenseRepository,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(CostEditorState())
     val state = mutable.asStateFlow()
     init {
         load()
         viewModelScope.launch { settings.settings.collect { prefs -> mutable.update { it.copy(basis = prefs.rateBasis) } } }
-        viewModelScope.launch { car.versions.collect { rows ->
-            val weekly = CostSchedule(emptyList(), rows.map { it.toDomain() }).carAt(Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate())?.weeklyMxn
-            mutable.update { it.copy(car = weekly?.let { amount -> "${Formatters.formatMxnWhole(amount)} a la semana" } ?: "Sin agregar") }
+        viewModelScope.launch { combine(car.versions, expenses.versions, ::Pair).collect { (rows, entries) ->
+            val today = Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate()
+            val versions = rows.map { it.toDomain() }
+            val old = try { costs.get(clock.nowMs()) } catch (e: Exception) { if (e is CancellationException) throw e; null }
+            val fixed = fixedCostRows(CostSchedule(emptyList(), versions, entries), today, earlierCar(versions, today, old).present)
+            mutable.update { it.copy(car = fixed.earlier, expenses = fixed.expenses, showEarlier = fixed.showEarlier, weekly = fixed.total) }
         } }
     }
     fun load() { viewModelScope.launch {

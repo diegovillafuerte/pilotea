@@ -211,6 +211,30 @@ class GananciasViewModelTest {
         }
     }
 
+    /** S-026, B-093: the bill Semana shows is the earlier amount plus the expenses, follows their edits and names them. */
+    @Test fun `Semana's bill is the sum of the earlier amount and the fixed expenses`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val vm = h.vm()
+            val job = launch { vm.week.collect() }
+            try {
+                assertEquals("$762 de $1,500", vm.awaitWeek().car!!.amount)
+                val expenses = mx.kompara.data.settings.FixedExpenseRepository(h.db.fixedExpenseDao())
+                expenses.save(mx.kompara.data.accounting.ExpenseVersion(0, mx.kompara.data.accounting.ExpenseCategory.PHONE,
+                    h.fixture.date.minusWeeks(1), "299".toBigDecimal(), mx.kompara.data.accounting.PaymentFrequency.MONTH, 0))
+                val both = vm.awaitWeek { it.car?.amount == "$762 de $1,569" }.car!!
+                assertEquals("El coche y el celular", both.label); assertEquals("$807", both.rest)
+                expenses.save(mx.kompara.data.accounting.ExpenseVersion(0, mx.kompara.data.accounting.ExpenseCategory.INSURANCE,
+                    h.fixture.date, "600".toBigDecimal(), mx.kompara.data.accounting.PaymentFrequency.FORTNIGHT, 0))
+                assertEquals("$762 de $1,846", vm.awaitWeek { it.car?.amount != "$762 de $1,569" }.car!!.amount) // + 600 × 24 ÷ 52 = 276.92
+                expenses.remove(mx.kompara.data.accounting.ExpenseCategory.PHONE, h.fixture.date, 0)
+                expenses.remove(mx.kompara.data.accounting.ExpenseCategory.INSURANCE, h.fixture.date, 0)
+                val car = vm.awaitWeek { it.car?.amount == "$762 de $1,500" }.car!!
+                assertEquals("El coche", car.label)
+            } finally { job.cancel() }
+        }
+    }
+
     @Test fun `period week and sheet survive recreation the future is blocked and a dated route opens Semana once`() = runBlocking {
         Harness().use { h ->
             h.seed()

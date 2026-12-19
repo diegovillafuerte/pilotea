@@ -79,7 +79,8 @@ data class CarCostVersion(
     init { require(weeklyMxn == null || weeklyMxn.signum() >= 0) }
 }
 
-class CostSchedule(val running: List<RunningCostVersion>, val car: List<CarCostVersion> = emptyList()) {
+class CostSchedule(val running: List<RunningCostVersion>, val car: List<CarCostVersion> = emptyList(),
+    val expenses: List<ExpenseVersion> = emptyList()) {
     fun accountingVersion(id: Long?): RunningCostVersion? {
         val original = running.singleOrNull { it.id == id } ?: return null
         val root = original.correctsVersionId ?: original.id
@@ -87,6 +88,18 @@ class CostSchedule(val running: List<RunningCostVersion>, val car: List<CarCostV
     }
     fun runningAt(epochMs: Long): RunningCostVersion? = running.filter { it.effectiveFrom <= epochMs }
         .maxWithOrNull(compareBy<RunningCostVersion> { it.effectiveFrom }.thenBy { it.id })
+    /** The earlier weekly amount's own row on [date]; the bill is [billAt]. */
     fun carAt(date: LocalDate): CarCostVersion? = car.filter { it.effectiveFrom <= date }
         .maxWithOrNull(compareBy<CarCostVersion> { it.effectiveFrom }.thenBy { it.id })
+    /** [category]'s own row on [date] (a removal included); the bill is [billAt]. */
+    fun expenseAt(category: ExpenseCategory, date: LocalDate): ExpenseVersion? =
+        expenses.filter { it.category == category && it.effectiveFrom <= date }
+            .maxWithOrNull(compareBy<ExpenseVersion> { it.effectiveFrom }.thenBy { it.id })
+
+    /**
+     * S-026: the one answer to "what is the weekly bill on [date]". Every reader of the bill (Semana, the old per-day
+     * ledger, Ajustes, Tus costos, fixtures) goes through this.
+     */
+    fun billAt(date: LocalDate): WeeklyBill = WeeklyBill(carAt(date)?.weeklyMxn,
+        ExpenseCategory.entries.mapNotNull { category -> expenseAt(category, date)?.yearly?.let { category to it } }.toMap())
 }

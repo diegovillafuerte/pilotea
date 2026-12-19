@@ -35,6 +35,7 @@ class CostEditorsViewModelTest {
             }
         })
         val car = CarCostRepository(db.carCostDao())
+        val expenses = FixedExpenseRepository(db.fixedExpenseDao())
         val zone = ZoneId.of("America/Mexico_City")
         val now = LocalDate.parse("2026-10-19").atTime(7, 30).atZone(zone).toInstant()
         var failRollup = false
@@ -53,7 +54,7 @@ class CostEditorsViewModelTest {
             override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) -> androidx.datastore.preferences.core.Preferences) =
                 transform(data.value).also { data.value = it }
         })
-        fun costVm(handle: SavedStateHandle = SavedStateHandle()) = track(CostProfileViewModel(costs, rollup, AppClock { now.toEpochMilli() }, zone, handle, prefs, car))
+        fun costVm(handle: SavedStateHandle = SavedStateHandle()) = track(CostProfileViewModel(costs, rollup, AppClock { now.toEpochMilli() }, zone, handle, prefs, car, expenses))
         fun carVm(handle: SavedStateHandle = SavedStateHandle()) = track(CarCostViewModel(car, costs, rollup, AppClock { now.toEpochMilli() }, zone, handle))
         suspend fun seed() { costs.saveRunningCosts(RunningCostInputs.TYPICAL, now.minusSeconds(86400).toEpochMilli(), now.minusSeconds(86400).toEpochMilli(), CostConfirmation.TYPICAL) }
         override fun close() { store.clear(); runBlocking { jobs.forEach { it.join() } }; db.close() }
@@ -211,6 +212,44 @@ class CostEditorsViewModelTest {
             assertEquals("Sin agregar", vm.state.value.car)
             h.car.save(BigDecimal("1500"), LocalDate.parse("2026-09-28"), h.now.toEpochMilli())
             assertEquals("$1,500 a la semana", withTimeout(10000) { vm.state.first { it.car != "Sin agregar" } }.car)
+        }
+    }
+    /** S-026: three rows, the earlier row only for a driver who has something there, and the week's total when above zero. */
+    @Test fun `J3's fixed expenses show their rows, the earlier row only when there is one, and the weekly total`() = runBlocking {
+        Harness().use { h ->
+            h.seed(); val vm = h.costVm(); vm.ready()
+            val empty = withTimeout(10000) { vm.state.first { it.saved != null } }
+            assertEquals(ExpenseCategory.entries.associateWith { "Agregar" }, empty.expenses)
+            assertFalse(empty.showEarlier); assertNull(empty.weekly)
+            val today = h.now.atZone(h.zone).toLocalDate()
+            h.expenses.save(ExpenseVersion(0, ExpenseCategory.PHONE, today, BigDecimal("299"), PaymentFrequency.MONTH, 0, "Telcel"))
+            val phone = withTimeout(10000) { vm.state.first { it.weekly != null } }
+            assertEquals("$299 al mes · Telcel", phone.expenses[ExpenseCategory.PHONE])
+            assertEquals("Agregar", phone.expenses[ExpenseCategory.RENT]); assertFalse(phone.showEarlier)
+            assertEquals("En total: $69 a la semana", phone.weekly)
+            h.car.save(BigDecimal("1500"), LocalDate.parse("2026-09-28"), h.now.toEpochMilli())
+            val both = withTimeout(10000) { vm.state.first { it.showEarlier } }
+            assertEquals("$1,500 a la semana", both.car); assertEquals("En total: $1,569 a la semana", both.weekly)
+            h.expenses.save(ExpenseVersion(0, ExpenseCategory.INSURANCE, today, BigDecimal("9600.50"), PaymentFrequency.YEAR, 0))
+            assertEquals("$9,600.50 al año", withTimeout(10000) { vm.state.first { it.expenses[ExpenseCategory.INSURANCE] != "Agregar" } }
+                .expenses[ExpenseCategory.INSURANCE])
+            // Removed from today: the earlier row leaves, the phone stays.
+            h.car.remove(today, h.now.toEpochMilli())
+            assertEquals("En total: $254 a la semana", withTimeout(10000) { vm.state.first { !it.showEarlier } }.weekly)
+        }
+    }
+    @Test fun `the earlier row stays for an amount scheduled later or older per-day amounts to confirm`() = runBlocking {
+        Harness().use { h ->
+            h.seed(); h.car.save(BigDecimal("1500"), LocalDate.parse("2026-10-26"), h.now.toEpochMilli())
+            val vm = h.costVm(); vm.ready()
+            assertTrue(withTimeout(10000) { vm.state.first { it.showEarlier } }.showEarlier)
+            assertNull(vm.state.value.weekly) // nothing in force today
+        }
+        Harness().use { h ->
+            h.costs.save(mx.kompara.data.db.entity.CostProfileEntity(updatedAt = h.now.minusSeconds(86400).toEpochMilli(),
+                fuelPerKmMxn = 2.0, maintenancePerKmMxn = .8, insurancePerDayMxn = 50.0, rentPerDayMxn = 200.0))
+            val vm = h.costVm(); vm.ready()
+            assertTrue(withTimeout(10000) { vm.state.first { it.showEarlier } }.showEarlier)
         }
     }
     @Test fun `first permission state has no fabricated proof`() {

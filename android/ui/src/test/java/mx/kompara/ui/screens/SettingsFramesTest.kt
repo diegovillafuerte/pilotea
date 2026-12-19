@@ -35,7 +35,9 @@ class SettingsFramesTest {
     private val states = mapOf("hour" to "limits", "electric" to "costs", "direct" to "costs", "off" to "semaforo",
         "prepared" to "semaforo", "stopped" to "semaforo", "signed-out" to "datos", "erased" to "datos", "missing" to "firstrun",
         "granted" to "firstrun", "battery-first" to "firstrun", "attention" to "semaforo", "avisos" to "semaforo",
-        "colores" to "ayuda", "declined" to "semaforo")
+        "colores" to "ayuda", "declined" to "semaforo",
+        // S-026: Tus costos with fixed expenses, and the three sheets (no kit frame yet).
+        "gastos" to "costs", "renta" to "costs", "seguro" to "costs", "celular" to "costs", "celular-ilimitados" to "costs")
 
     private data class Case(val frame: String, val screen: String, val dark: Boolean, val scale: Float, val width: Int)
 
@@ -87,6 +89,8 @@ class SettingsFramesTest {
 
     @Test fun `undrawn states keep their reviewed look`() = render(states.map { (state, screen) -> Case(state, screen, false, 1f, 393) } +
         Case("off", "semaforo", true, 2f, 320) + Case("attention", "semaforo", true, 2f, 320) + Case("avisos", "semaforo", true, 2f, 320) +
-        Case("colores", "ayuda", true, 2f, 320) + Case("declined", "semaforo", true, 2f, 320),
+        Case("colores", "ayuda", true, 2f, 320) + Case("declined", "semaforo", true, 2f, 320) +
+        // S-026: the sheets at 2× on a 360 dp phone, Tus costos' rows on the narrowest.
+        Case("seguro", "costs", true, 2f, 360) + Case("celular", "costs", true, 2f, 360) + Case("gastos", "costs", true, 2f, 320),
         contract = false)
 }

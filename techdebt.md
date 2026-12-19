@@ -1202,3 +1202,52 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** Codex review of the erase lock. `forget()` clears the reading proof and advances the capture token, then waits for the history lock. If a ledger write holds that lock on a busy database and the driver returns to a card still on screen during the wait, the reader gets a new token while its pipeline still holds the old session, and `readOffer()` stores that session id again; the erase then clears the database but not that entry.
 - **Why deferred:** needs a long database stall exactly across the confirmation.
 - **When to fix:** with the next change to `ReaderReadinessRepository.forget`: clear the proof again after the count advances, under the same lock.
+
+## TD-V4-76: the after-launch surfaces still call the whole weekly bill "Lo del coche"
+
+- **Date / severity:** 2026-12-18 / Low (no entry point at launch).
+- **Context:** S-026 part 1. The old month ledger (`MonthLedger`, `MonthPresentation`), the share card (`ShareCardComposer`) and the IMSS PDF (`FiscalReportComposer`) take the bill per day from `PeriodAccounting`, which now reads `CostSchedule.billAt`: their amounts include the fixed expenses, the phone too, and they still subtract it from their figure as they did the car (plan 4.1 governs the launch screens only). Their wording is unchanged: "Lo del coche", "y lo del coche", "ya restamos …, desgaste y coche". `PeriodMoney` does not carry what the bill holds, so naming it there is more than one line.
+- **Why deferred:** the brief kept the wording of the unlinked surfaces unless the change is one line; none of these is.
+- **When to fix:** when any of them comes back (TD-V4-01): carry `BillHolds` on `PeriodMoney` and name it with `billName`, and decide whether those surfaces keep subtracting the bill at all.
+
+## TD-V4-77: "Borrar datos del teléfono" keeps the fixed expenses, as it keeps the car amount
+
+- **Date / severity:** 2026-12-18 / Low (a decision, not a defect).
+- **Context:** S-026 rule 6 and B-092 say the erase treats the entries as it treats the weekly car amount. `LocalDataDao.eraseHistory` erases history, not costs, and the dialog promises "Tu cuenta, tus costos y tus límites se conservan", so the entries (with their provider and plan) survive the erase. The coder's brief also listed a test that "erase clears the entries"; that contradicts rule 6 and the dialog, so the test proves they are kept alongside the car amount (`PrivacyViewModelsTest`, `V11MigrationTest`). Uninstalling removes them.
+- **Why deferred:** needs the founder's call on whether "Borrar datos" should also erase costs.
+- **When to fix:** if it should: add `car_cost_versions` and `fixed_expense_versions` (and decide on `running_cost_versions`) to `eraseHistory` together, and change the dialog's sentence in the same change.
+
+## TD-V4-78: the expense rows and sheets have no kit frame and no device run
+
+- **Date / severity:** 2026-12-18 / Low.
+- **Context:** S-026 part 1 is built from J3's components (`AjustesRow`, `CostNumberField`, the `.seg` underline words, made to wrap) and recorded as states (`costs_gastos_*`, `costs_renta_*`, `costs_seguro_*`, `costs_celular_*`), not against a drawn frame. The phone's data is a GB field plus a "Datos ilimitados" word, which is the least obvious control. Nothing was tried on a phone.
+- **Why deferred:** no design was drawn for part 1; the founder's rule is "simple beats complete".
+- **When to fix:** before beta: founder review of the copy and the sheets on the S25 at 1× and 2× text; draw them in the kit if they stay.
+
+## TD-V4-79: Tus costos and an open expense sheet keep yesterday's date and bill across midnight
+
+- **Date / severity:** 2026-12-18 / Low (display only; what is saved is dated right).
+- **Context:** Codex review, Low. Tus costos computes its rows, the earlier row's visibility and "En total" with the date of the moment its tables last changed (`CostProfileViewModel`, the `combine(car.versions, expenses.versions)` collector), not on a clock tick. An expense sheet takes `today`, the earlier-amount notice and Quitar's availability when it opens (`FixedExpenseViewModel.open`), and its removal dialog says "desde hoy, {fecha}" from that `today` (`FixedExpenseSheet`). Left open across midnight, the screen shows the day before's bill and date until something is saved or it is opened again. A save or removal itself reads the clock at that moment, so its row is dated the real day. The car sheet behaves the same: `CarCostViewModel.open` fixes `today` (its dialog date) at opening, its removal reads the clock when saved, and its row in Tus costos has always come from the same collector. Ajustes' Tus costos row does not: it combines with `clock.moments()`.
+- **Why deferred:** a screen left open across midnight, and nothing wrong is written.
+- **When to fix:** with the next change to Tus costos: combine its collector with `clock.moments()` by day, as Ajustes does, and read the date for the sheets' notice and dialog when shown.
+
+## TD-V4-80: a week that earns exactly its bill from trips can still read "Te faltan $0"
+
+- **Date / severity:** 2026-12-18 / Low (a centavo-level edge; the bill itself is exact).
+- **Context:** Codex review of S-026, round 2. The bill is now exact (yearly amounts divided once by 52, `FixedExpenses.kt` ~72), but the week's earnings come from trips whose running expense is the cost per km already rounded (`RunningCostInputs.costPerKm`, `PeriodAccounting.kt` ~169), not the exact fraction (`exactCostPerKm`). Coverage compares the two with `total < bill` (`CarWeek.kt` ~33), so a week whose true earnings equal the bill can fall a residue short. Codex's case: $8,000 a year insurance + $200 a month phone ($200 a week) and one $234.10 trip of 12 km at typical costs (34.10 ÷ 12 per km): both are $200, yet the bar reads "$200 de $200 · Te faltan $0".
+- **Why deferred:** it touches every period figure's running expense, beyond S-026; the difference is far below a centavo.
+- **When to fix:** when the week or the running-cost subtraction is next touched: use the exact running-cost fraction for coverage (or for the contribution itself), with a `weekSnapshot` test on real trips reproducing Codex's case.
+
+## TD-V4-81: the old per-day ledger rebuilds the weekly bill from seven rounded daily charges
+
+- **Date / severity:** 2026-12-18 / Low (after-launch surfaces only, no entry point).
+- **Context:** Codex review of S-026, round 2. `PeriodAccounting` charges the bill per day as `billAt(date).total ÷ 7` (`PeriodAccounting.kt` ~199-201), and the month ledger shows it back as a weekly figure from those charges ("$X ÷ 7 días", `MonthLedger.kt` ~33; "$X ÷ 7 × N días", `MonthPresentation.kt` ~77). A bill of $9,010 a year + $300 a month is $242.50 a week, but the seventh is rounded in `MONEY_CONTEXT` and the rebuilt weekly figure can read $242 there. Semana and Ajustes are not affected: they read `billAt` directly.
+- **Why deferred:** the old month ledger, share card and IMSS PDF are unlinked for launch (TD-V4-01).
+- **When to fix:** before those surfaces are linked again: keep the weekly amount on `CarCharge` and divide once where a day's share is needed, so the weekly figure is never rebuilt from rounded sevenths.
+
+## TD-V4-82: the fuel sheet's Gasolina / Eléctrico rows read the same to TalkBack chosen or not
+
+- **Date / severity:** 2026-12-18 / Low (accessibility).
+- **Context:** found while fixing the same gap on "Datos ilimitados" (S-026, Codex round 2). The fuel sheet's two rows (`CostProfileScreen.kt` ~146-149) show the choice only with the check glyph, which clears its semantics (`StatusLine.kt` ~26), and the rows are plain clickables, so TalkBack does not say which fuel is chosen. "Datos ilimitados" now uses `SettingsValueRow(..., checked = …, enabled = …)`, a `toggleable` with `Role.Checkbox`; the fuel rows were left as they are, as asked.
+- **Why deferred:** outside S-026; the two rows are one choice, so they want radio semantics (`selectable`, `Role.RadioButton`, in a `selectableGroup`) rather than two checkboxes.
+- **When to fix:** with the next change to the fuel sheet: give `SettingsValueRow` a selected mode for single choices and use it for Gasolina / Eléctrico, with a semantics test.

@@ -17,6 +17,22 @@ data class CarCostState(val open: Boolean = false, val amount: String = "", val 
     val today: LocalDate = from, val canRemove: Boolean = false, val legacy: Boolean = false,
     val saving: Boolean = false, val error: String? = null, val confirmRemove: Boolean = false)
 
+/**
+ * What the earlier sheet ("Renta, crédito o seguro") opens with: the amount in force today, else the next one scheduled
+ * ([selected]), else the older per-day amounts it offers to confirm ([legacy]). Neither: the driver has nothing there, and
+ * Tus costos leaves its row out (S-026).
+ */
+data class EarlierCar(val selected: CarCostVersion?, val legacy: java.math.BigDecimal?) {
+    val present: Boolean get() = selected != null || legacy != null
+}
+
+fun earlierCar(versions: List<CarCostVersion>, today: LocalDate, old: mx.kompara.data.db.entity.CostProfileEntity?): EarlierCar {
+    val current = CostSchedule(emptyList(), versions).carAt(today)?.takeIf { it.weeklyMxn != null }
+    val scheduled = versions.filter { it.effectiveFrom > today }.groupBy { it.effectiveFrom }.values.map { rows -> rows.maxBy { it.id } }.filter { it.weeklyMxn != null }.minByOrNull { it.effectiveFrom }
+    val legacy = if (versions.isEmpty()) old?.let { (it.insurancePerDayMxn + it.rentPerDayMxn).decimal().multiply(java.math.BigDecimal(7)) }?.takeIf { it.signum() > 0 } else null
+    return EarlierCar(current ?: scheduled, legacy)
+}
+
 @HiltViewModel
 class CarCostViewModel @Inject constructor(private val car: CarCostRepository,
     private val costs: CostProfileRepository, private val recomputer: RollupRecomputer,
@@ -27,12 +43,7 @@ class CarCostViewModel @Inject constructor(private val car: CarCostRepository,
     fun open() { viewModelScope.launch {
         try {
             val today = Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate()
-            val versions = car.get()
-            val current = CostSchedule(emptyList(), versions).carAt(today)?.takeIf { it.weeklyMxn != null }
-            val scheduled = versions.filter { it.effectiveFrom > today }.groupBy { it.effectiveFrom }.values.map { rows -> rows.maxBy { it.id } }.filter { it.weeklyMxn != null }.minByOrNull { it.effectiveFrom }
-            val selected = current ?: scheduled
-            val old = costs.get(clock.nowMs())
-            val legacy = if (versions.isEmpty()) old?.let { (it.insurancePerDayMxn + it.rentPerDayMxn).decimal().multiply(java.math.BigDecimal(7)) }?.takeIf { it.signum() > 0 } else null
+            val (selected, legacy) = earlierCar(car.get(), today, costs.get(clock.nowMs()))
             // Saved before it is shown: a copy of the handle taken once the sheet reads open must restore it open.
             handle["carOpen"] = true
             mutable.value = CarCostState(true, handle["carAmount"] ?: (selected?.weeklyMxn ?: legacy)?.stripTrailingZeros()?.toPlainString().orEmpty(),

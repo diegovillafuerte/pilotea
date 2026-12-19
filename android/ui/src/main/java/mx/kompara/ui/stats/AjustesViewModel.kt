@@ -23,10 +23,13 @@ data class AjustesState(
     val limits: String = "", val costs: String = "", val reader: String = "", val glyph: StatusGlyph = StatusGlyph.WAITING,
     val account: String = "Entrar con WhatsApp", val signedIn: Boolean = false, val firstPermission: Boolean = false,
 )
-/** J1's Tus costos value: "$2.84 por km · coche $1,500 a la semana"; the car only when a weekly amount is in force. */
-fun costsSummary(costPerKm: java.math.BigDecimal?, weeklyCar: java.math.BigDecimal?): String =
+/**
+ * J1's Tus costos value: "$2.84 por km · coche $1,500 a la semana"; the weekly bill ([CostSchedule.billAt]) only when
+ * something is in force, named by what it holds ("celular", "coche y celular").
+ */
+fun costsSummary(costPerKm: java.math.BigDecimal?, bill: WeeklyBill?): String =
     (costPerKm?.let { "${Formatters.formatMxn(it)} por km" } ?: "Sin confirmar") +
-        (weeklyCar?.let { " · coche ${Formatters.formatMxnWhole(it)} a la semana" } ?: "")
+        (bill?.holds?.let { " · ${billName(it, bare = true)} ${Formatters.formatMxnWhole(bill.total)} a la semana" } ?: "")
 /** J1's Tu cuenta value: the phone (or "Entrar con WhatsApp") and the driver's city once known. */
 fun accountSummary(phone: String?, city: City?): String = listOfNotNull(
     phone?.let { if (it.startsWith("+52") && it.length == 13) "+52 ${it.substring(3, 5)} ${it.substring(5, 9)} ${it.substring(9)}" else it } ?: "Entrar con WhatsApp",
@@ -51,6 +54,7 @@ class AjustesViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     costs: CostProfileRepository,
     car: CarCostRepository,
+    expenses: FixedExpenseRepository,
     reader: ReaderReadinessRepository,
     auth: AuthRepository,
     clock: AppClock,
@@ -59,9 +63,9 @@ class AjustesViewModel @Inject constructor(
     private val error = MutableStateFlow<String?>(null)
     val failure = error.asStateFlow()
     private val refresh = MutableStateFlow(0)
-    private val money = combine(costs.versions, car.versions, clock.moments()) { running, fixed, now ->
-        val schedule = CostSchedule(running.map { it.toDomain() }, fixed.map { it.toDomain() })
-        costsSummary(schedule.runningAt(now.toEpochMilli())?.inputs?.costPerKm, schedule.carAt(now.atZone(zone).toLocalDate())?.weeklyMxn)
+    private val money = combine(costs.versions, car.versions, expenses.versions, clock.moments()) { running, fixed, entries, now ->
+        val schedule = CostSchedule(running.map { it.toDomain() }, fixed.map { it.toDomain() }, entries)
+        costsSummary(schedule.runningAt(now.toEpochMilli())?.inputs?.costPerKm, schedule.billAt(now.atZone(zone).toLocalDate()))
     }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val state = refresh.flatMapLatest { combine(settingsRepository.settings, money, reader.state, auth.sessionState, captureConsentNeeded) { prefs, costsLabel, ready, session, needsCapture ->

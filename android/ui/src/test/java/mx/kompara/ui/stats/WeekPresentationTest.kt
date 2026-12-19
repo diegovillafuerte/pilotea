@@ -55,6 +55,20 @@ class WeekPresentationTest {
         assertEquals("Esta semana llevas", week.calculation.rows.last().label)
     }
 
+    /** S-026: the bar names what the bill holds, with its agreement; the figures are the same rule. */
+    @Test fun `the bill is named by what it holds`() {
+        fun car(frame: String, holds: BillHolds) = fixture.week(frame).let { it.copy(snapshot = it.snapshot.copy(car = it.snapshot.car.copy(holds = holds))) }.car!!
+        assertEquals("El coche, cubierto el martes", car("L4", BillHolds.CAR).label)
+        assertEquals("El celular, cubierto el martes", car("L4", BillHolds.PHONE).label)
+        assertEquals("El coche y el celular, cubiertos el martes", car("L4", BillHolds.CAR_AND_PHONE).label)
+        assertEquals("El coche", car("L5", BillHolds.CAR).label)
+        assertEquals("El celular", car("L5", BillHolds.PHONE).label)
+        assertEquals("El coche y el celular", car("L5", BillHolds.CAR_AND_PHONE).label)
+        assertEquals("$762 de $1,500", car("L5", BillHolds.CAR_AND_PHONE).amount)
+        assertEquals(listOf("El coche", "El celular", "El coche y el celular"), BillHolds.entries.map { billName(it) })
+        assertEquals(listOf("coche", "celular", "coche y celular"), BillHolds.entries.map { billName(it, bare = true) })
+    }
+
     @Test fun `a closed week short of the car says what was missing`() {
         val car = fixture.week("short").car!!
         assertFalse(car.covered)

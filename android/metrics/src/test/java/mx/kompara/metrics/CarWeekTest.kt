@@ -1,6 +1,6 @@
 package mx.kompara.metrics
 
-import mx.kompara.data.accounting.CarCostVersion
+import mx.kompara.data.accounting.*
 import mx.kompara.data.accounting.PeriodWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -60,12 +60,48 @@ class CarWeekTest {
         val days = listOf<BigDecimal?>(BigDecimal(900), BigDecimal(700), null, null, null, null, null)
         val car = listOf(CarCostVersion(1, LocalDate.of(2026, 9, 28), bill, 0), CarCostVersion(2, LocalDate.of(2026, 10, 21), BigDecimal(1800), 0))
         // On Tuesday 1,500 is in force: covered Tuesday. Set from Wednesday, 1,800 is the bill once Wednesday comes.
-        assertEquals(bill, CarWeek.of(car, window(start.plusDays(1)), days).bill)
-        assertEquals(DayOfWeek.TUESDAY, CarWeek.of(car, window(start.plusDays(1)), days).coveredOn)
-        assertEquals(BigDecimal(1800), CarWeek.of(car, window(start.plusDays(2)), days).bill)
-        assertEquals(BigDecimal(200), CarWeek.of(car, window(start.plusDays(2)), days).missing)
+        assertEquals(bill, CarWeek.of(CostSchedule(emptyList(), car), window(start.plusDays(1)), days).bill)
+        assertEquals(DayOfWeek.TUESDAY, CarWeek.of(CostSchedule(emptyList(), car), window(start.plusDays(1)), days).coveredOn)
+        assertEquals(BigDecimal(1800), CarWeek.of(CostSchedule(emptyList(), car), window(start.plusDays(2)), days).bill)
+        assertEquals(BigDecimal(200), CarWeek.of(CostSchedule(emptyList(), car), window(start.plusDays(2)), days).missing)
         // a closed week uses Sunday's amount
-        assertEquals(BigDecimal(1800), CarWeek.of(car, window(start.plusDays(9)), days).bill)
+        assertEquals(BigDecimal(1800), CarWeek.of(CostSchedule(emptyList(), car), window(start.plusDays(9)), days).bill)
+    }
+
+    /** S-026: the week's bill is [CostSchedule.billAt] on its last elapsed day: the earlier amount plus the expenses, named by them. */
+    @Test fun `the bill adds the fixed expenses in force and says what it holds`() {
+        val start = LocalDate.of(2026, 10, 19)
+        val window = PeriodWindow(start, start.plusDays(6), start.plusDays(1).atTime(14, 40).atZone(zone).toInstant(), zone)
+        val days = listOf<BigDecimal?>(BigDecimal(900), BigDecimal(700), null, null, null, null, null)
+        val car = listOf(CarCostVersion(1, LocalDate.of(2026, 9, 28), bill, 0))
+        val phone = ExpenseVersion(1, ExpenseCategory.PHONE, start, BigDecimal(299), PaymentFrequency.MONTH, 0) // $69 a week
+        val both = CarWeek.of(CostSchedule(emptyList(), car, listOf(phone)), window, days)
+        assertEquals(0, BigDecimal(1569).compareTo(both.bill)); assertEquals(BillHolds.CAR_AND_PHONE, both.holds)
+        assertEquals(DayOfWeek.TUESDAY, both.coveredOn); assertEquals(0, BigDecimal(31).compareTo(both.yours))
+        val alone = CarWeek.of(CostSchedule(emptyList(), expenses = listOf(phone)), window, days)
+        assertEquals(0, BigDecimal(69).compareTo(alone.bill)); assertEquals(BillHolds.PHONE, alone.holds)
+        assertEquals(DayOfWeek.MONDAY, alone.coveredOn)
+        // Set on Wednesday: from Wednesday it is the whole week's bill, as the car amount is.
+        val later = CostSchedule(emptyList(), car, listOf(phone.copy(effectiveFrom = start.plusDays(2))))
+        assertEquals(bill, CarWeek.of(later, window, days).bill); assertEquals(BillHolds.CAR, CarWeek.of(later, window, days).holds)
+        val wednesday = window.copy(asOf = start.plusDays(2).atTime(9, 0).atZone(zone).toInstant())
+        assertEquals(0, BigDecimal(1569).compareTo(CarWeek.of(later, wednesday, days).bill))
+    }
+
+    /**
+     * Codex review: $12,000 a year + $300 a month is exactly $300 a week. Divided entry by entry it came to 300.00…03, so a
+     * week that earned exactly $300 read "$300 de $300 · Te faltan $0" instead of covered.
+     */
+    @Test fun `a week that earns exactly the bill is covered`() {
+        val start = LocalDate.of(2026, 10, 19)
+        val window = PeriodWindow(start, start.plusDays(6), start.plusDays(2).atTime(14, 40).atZone(zone).toInstant(), zone)
+        val costs = CostSchedule(emptyList(), expenses = listOf(
+            ExpenseVersion(1, ExpenseCategory.INSURANCE, start, BigDecimal(12000), PaymentFrequency.YEAR, 0),
+            ExpenseVersion(2, ExpenseCategory.PHONE, start, BigDecimal(300), PaymentFrequency.MONTH, 0)))
+        val week = CarWeek.of(costs, window, listOf(BigDecimal(100), BigDecimal(200), BigDecimal(0), null, null, null, null))
+        assertEquals(0, BigDecimal(300).compareTo(week.bill))
+        assertEquals(DayOfWeek.TUESDAY, week.coveredOn)
+        assertNull(week.missing); assertEquals(0, BigDecimal.ZERO.compareTo(week.yours))
     }
 
     @Test fun `no car, a removed car or a zero amount is no bill`() {
@@ -73,7 +109,7 @@ class CarWeekTest {
         val window = PeriodWindow(LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 25), Instant.parse("2026-10-20T20:00:00Z"), zone)
         for (car in listOf(emptyList(), listOf(CarCostVersion(1, LocalDate.of(2026, 9, 28), null, 0)),
                 listOf(CarCostVersion(1, LocalDate.of(2026, 9, 28), BigDecimal.ZERO, 0)))) {
-            val week = CarWeek.of(car, window, days)
+            val week = CarWeek.of(CostSchedule(emptyList(), car), window, days)
             assertNull(week.bill); assertNull(week.coveredOn); assertNull(week.missing); assertNull(week.yours)
             assertEquals(BigDecimal(900), week.earned)
         }

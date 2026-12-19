@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -69,11 +70,16 @@ internal fun AjustesContent(state: AjustesState? = AjustesState(), actions: Ajus
     }
 }
 
-/** Settings labels are regular; identity alone uses the money headline. Kept for Tu perfil and Tu plan. */
+/**
+ * Settings labels are regular; identity alone uses the money headline. Kept for Tu perfil and Tu plan. With [checked] the
+ * row is a checkbox to TalkBack (its [glyph] carries no semantics), [enabled] or not; without it, a plain clickable row.
+ */
 @Composable
 internal fun SettingsValueRow(label: String, detail: String? = null, glyph: StatusGlyph? = null,
-    onClick: () -> Unit, identity: Boolean = false) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
+    onClick: () -> Unit, identity: Boolean = false, checked: Boolean? = null, enabled: Boolean = true) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        .then(if (checked == null) Modifier.clickable(onClick = onClick)
+            else Modifier.toggleable(checked, enabled, Role.Checkbox) { onClick() }).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text(label, style = if (identity) KomparaType.headline else KomparaType.body)
