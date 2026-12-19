@@ -50,10 +50,14 @@ class OnboardingViewModel @Inject constructor(
     private var confirmation: Job? = null
     private var resumed = false
     private var completing = false
+    /** [finish]'s completion write, while it runs. */
+    private var completion: Job? = null
     private val _loaded = MutableStateFlow(false)
     val loaded = _loaded.asStateFlow()
     private var initialized = false
-    private var busy = false
+    private val _savingConsent = MutableStateFlow<Boolean?>(null)
+    /** The answer to the disclosure being saved (true for "Acepto"), or null: while set, both actions wait for it. */
+    val savingConsent = _savingConsent.asStateFlow()
     private val entry get() = saved.get<OnboardingEntry>("entry") ?: OnboardingEntry.FIRST_RUN
 
     init {
@@ -70,10 +74,17 @@ class OnboardingViewModel @Inject constructor(
         if (saved.contains("entry")) { _loaded.value = true; refresh(); return }
         saved["entry"] = entry
         viewModelScope.launch {
-            val consent = settings.settings.first().readerDisclosureAccepted
+            // TD-V4-110: an answer that cannot be read is asked again, never skipped, and is neither given nor refused.
+            val consent = try { settings.settings.first().readerDisclosureAccepted } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
             go(when (entry) {
                 OnboardingEntry.FIRST_RUN -> OnboardingPage.PITCH
-                OnboardingEntry.RECOVERY -> if (consent) OnboardingPage.ACCESSIBILITY else OnboardingPage.DISCLOSURE
+                // A "No acepto" in this process wins over the stored yes, also when its save failed: the disclosure is asked
+                // again, or the reader would stay closed with no way back to it (Codex).
+                OnboardingEntry.RECOVERY -> if (consent == true && reader.state.value.disclosureAccepted != false)
+                    OnboardingPage.ACCESSIBILITY else OnboardingPage.DISCLOSURE
                 OnboardingEntry.BATTERY -> OnboardingPage.BATTERY
             })
             _loaded.value = true
@@ -94,8 +105,8 @@ class OnboardingViewModel @Inject constructor(
     }
     fun begin() = go(OnboardingPage.DISCLOSURE)
     fun consent(accepted: Boolean) {
-        if (busy) return
-        busy = true
+        if (_savingConsent.value != null) return
+        _savingConsent.value = accepted
         // S1: Android keeps its permission after "No acepto"; the reader closes now, before the answer is stored, and
         // drops the frames on their way. A yes opens it once stored, here too: after a failed save of a no, the stored
         // yes does not change, so ReaderReadinessMonitor sees nothing new.
@@ -105,11 +116,13 @@ class OnboardingViewModel @Inject constructor(
                 settings.setReaderDisclosureAccepted(accepted)
                 if (accepted) reader.disclosure(true)
                 funnel.record(if (accepted) OnboardingStep.DISCLOSURE_ACCEPTED else OnboardingStep.DISCLOSURE_DECLINED)
-                if (accepted) { go(OnboardingPage.ACCESSIBILITY); refresh() } else finish()
+                // TD-V4-102: after a saved "No acepto" both actions wait for the completion write too; its failure shows
+                // finish's own error.
+                if (accepted) { go(OnboardingPage.ACCESSIBILITY); refresh() } else { finish(); completion?.join() }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _error.value = "No pudimos guardar tu respuesta. Inténtalo otra vez."
-            } finally { busy = false }
+            } finally { _savingConsent.value = null }
         }
     }
     fun openSettings() {
@@ -174,7 +187,7 @@ class OnboardingViewModel @Inject constructor(
         if (completing) return
         completing = true
         confirmation?.cancel()
-        viewModelScope.launch {
+        completion = viewModelScope.launch {
             try {
                 if (entry == OnboardingEntry.FIRST_RUN) { settings.setOnboardingCompleted(true); funnel.record(OnboardingStep.DONE) }
                 go(OnboardingPage.DONE)
@@ -194,6 +207,29 @@ class OnboardingViewModel @Inject constructor(
 /** Local use never waits for the network or a session refresh. */
 @HiltViewModel
 class RootViewModel @Inject constructor(settingsRepository: SettingsRepository) : ViewModel() {
-    val route = settingsRepository.settings.map { RootRouter.route(it.onboardingCompleted, null) }
+    private val reads = MutableStateFlow(0)
+    private val _retrying = MutableStateFlow(false)
+    /** A read asked for by [retry] is in progress: the button waits for it, so a second tap never cancels it. */
+    val retrying = _retrying.asStateFlow()
+    /** Reads the settings again after [RootRoute.UNREADABLE]. */
+    fun retry() {
+        if (_retrying.value) return
+        _retrying.value = true
+        reads.value++
+    }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val route = reads.flatMapLatest { routes(settingsRepository.settings).onEach { _retrying.value = false } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RootRoute.LOADING)
+
+    companion object {
+        /**
+         * One read's routes. A failed read (an unreadable or corrupt file) ends here, before stateIn, as
+         * [RootRoute.UNREADABLE]: it would crash the app before any screen. Cancellation is rethrown.
+         */
+        internal fun routes(settings: Flow<mx.kompara.data.settings.Settings>): Flow<RootRoute> =
+            settings.map { RootRouter.route(it.onboardingCompleted, null) }.catch { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emit(RootRoute.UNREADABLE)
+            }
+    }
 }

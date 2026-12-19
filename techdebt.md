@@ -1202,3 +1202,89 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** Codex review of the erase lock. `forget()` clears the reading proof and advances the capture token, then waits for the history lock. If a ledger write holds that lock on a busy database and the driver returns to a card still on screen during the wait, the reader gets a new token while its pipeline still holds the old session, and `readOffer()` stores that session id again; the erase then clears the database but not that entry.
 - **Why deferred:** needs a long database stall exactly across the confirmation.
 - **When to fix:** with the next change to `ReaderReadinessRepository.forget`: clear the proof again after the count advances, under the same lock.
+
+## TD-V4-95: a corrupt settings file leaves the driver at the start-up error
+
+- **Date / severity:** 2026-12-18 / Medium (rare: DataStore writes through a temporary file and a rename, so corruption needs damaged storage; when it happens the app cannot be used).
+- **Context:** the settings DataStore (`DataStoreModule`) has no corruption handler. A corrupt `kompara_settings.preferences_pb` throws `CorruptionException` on every read and is left as it was (`SettingsReadFailureTest`). Since the start-up fix the root shows "No pudimos abrir tus ajustes" instead of crashing, but "Reintentar" reads the same bytes and fails again. The driver's only way out is clearing Kompara's storage in Android's settings, which also erases the trip history.
+- **Why deferred:** the only fix is to start the settings over, and doing that silently would drop the driver's consent and limits and show onboarding again. It needs a product decision on an explicit, confirmed action.
+- **Proposed fix (waits on the founder):** a confirmed "start the settings over" action, offered only for a corrupt file (`CorruptionException`), never for an unreadable one.
+- **When to fix:** before a wide release, or at the first report of this screen: that action on the start-up error (consent, limits and costs asked again, the history kept), never a silent `ReplaceFileCorruptionHandler`.
+
+## TD-V4-96: a failed settings read stops the overlay for its service session
+
+- **Date / severity:** 2026-12-18 / Low (needs a settings read to fail at the moment the accessibility service binds).
+- **Context:** `OverlayController.start` reads the settings when the service binds (`OverlayController.kt:176-177`). If that read fails, the overlay's exception handler stops the overlay until Android binds the service again (the driver turns Kompara off and on in Accessibility, or the phone restarts); nothing crashes. The readiness monitor reads the settings on its own, so the reader can be open and recording offers while that session draws no chip: the monitor's read succeeded earlier, and the overlay's later read failed after a write that failed writing its temporary file sent it to the file (TD-V4-98).
+- **Why deferred:** chip code, out of scope for the settings-read fix.
+- **When to fix:** with the next change to `OverlayController`: keep the overlay up with no chip until the settings read, instead of stopping it, with the same care as TD-V4-97 for a late answer.
+
+## TD-V4-97: after a failed first settings read the readiness monitor and the watchdog stay down until the process restarts
+
+- **Date / severity:** 2026-12-18 / Medium (fails closed: no chip and no outage notice; never a chip without consent).
+- **Context:** `KomparaApplication.onCreate` starts `ReaderReadinessMonitor` and `ServiceWatchdog` before any screen, so they usually make the process's first settings read. If it fails, the application scope's exception handler logs it and the collector ends: the stored answer to the disclosure (`ReaderReadinessMonitor.kt:50`) stays unknown, so the reader stays closed, and the watchdog (`ServiceWatchdog.kt:37`, also its channel migration's writes, `NoticeChannels.kt:27,31`) posts no outage notice and freezes its banner. A later successful "Reintentar" opens the app's screens but neither of them, and the accessibility service keeps the process alive, so a restart can be far off. What the driver sees meanwhile, with Accessibility granted: an unknown answer is not "No acepto", so the readiness phase is PREPARED (`ReaderReadiness.kt` ~78-84) while `canRead` needs a yes (~54), and Ganancias says "Semáforo preparado · permiso listo" (`GananciasState.kt` ~91-92) although the reader cannot read, until the process restarts. A retry with back-off was built and reverted (Codex review): the monitor's first value could then arrive after the driver had acted. A stored acceptance, a restart, the monitor's first read failing, the root recovering, "No acepto" whose save fails: the monitor would then read the old acceptance and open the reader after an explicit refusal. The root could also recover up to 30 s before the monitor, and Ganancias could say the semáforo was ready with the disclosure unresolved.
+- **Why deferred:** failing closed is the safe side; a fix changes when the reader opens.
+- **When to fix:** with a device run of the failure: any fix must give a live refusal precedence over a late stored acceptance (a "No acepto" in this process always wins), and must show an unresolved disclosure as not ready (never "Semáforo preparado" while the stored answer is unknown).
+
+## TD-V4-98: a screen's settings collector can still crash the app if a read fails after a failed write — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** the screens that only show settings read them again after a failed read (`retryDisplayReads` in `:ui`: an `IOException` only, after 1, 2, 4, 8 and 16 s, then every 30 s; cancellation and other exceptions pass through; a flow that never fails is unchanged). Each keeps what it last showed, or its loading state, never default settings, and recovers on its own when the failure reaches it alone; a failure every collector sees reaches the root too, which then shows its start-up error with "Reintentar" over the screens (they recover behind it): Ganancias' Hoy and "Activar avisos" (`GananciasViewModel.kt:49`, `:69`), the day (`DayDetailViewModel.kt:36`), Comparar's Tu ciudad (`CompararViewModel.kt:48`) and the Semáforo screen's notices row (`LectorScreen.kt:52`). Comparar's unit and basis (`:39`) already turned a failed read into Tú's retry state, and Ajustes, Tu cuenta and Tus datos already showed a retryable error, the limits screen its "No pudimos cargar tus límites". Not used in `:capture`, the readiness monitor, the watchdog, the overlay or anything that decides whether the reader runs (TD-V4-96, TD-V4-97). Two reads that decide something are left for a decision (TD-V4-110), and the failed final replacement noted below is TD-V4-111. Tests: a good read, a failed write, a failed read and recovery for each, under `runTest`; the notices row's emissions are the same as before with a file that reads.
+
+- **Date / severity:** 2026-12-18 / Medium (needs storage that also fails reads, after a write has failed).
+- **Context:** a write that fails while writing its temporary file leaves DataStore's cache invalid, so the next read goes to the file (`SettingsReadFailureTest`, Codex from DataStore 1.2.1's bytecode). DataStore also publishes a new value to its cache before the temporary file replaces the real one: if that replacement fails, the save reports an error while the unsaved value (possibly an acceptance of the disclosure, which the readiness monitor would then publish) stays visible to collectors until the process restarts. Not reproduced under ordinary full-phone conditions (the replacement is a rename in the same folder). Writes now fail safely (the funnels drop their counts; every answer or setting keeps its "No pudimos guardar" or is asked again), but view models that share the settings flow with no handling would crash if that next read also failed. Named by Codex: `ThresholdsViewModel.kt` ~153-159, `GananciasViewModel.kt` ~49-51 and ~69-71, `DayDetailViewModel.kt` ~36-50, `CostProfileViewModel.kt` ~55, `CompararViewModel.kt` ~48-52, `LectorScreen.kt` ~52-53; also `OnboardingViewModel.kt:73` (the recovery entry's `first()`). Ajustes, Tu cuenta and Tus datos already turn a failed read into a retryable error.
+- **Why deferred:** needs reads to fail as well as writes; out of scope for the start-up and write fixes.
+- **When to fix:** with the next change to each screen: handle the read failure before sharing the flow (`TusDatosViewModel`'s `catch` and `retry()`), with a recoverable state.
+
+## TD-V4-100: a month notice's month is saved where IMSS does not read it — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** like the week notice, the month travels in the route: a month notice opens `imss/{imssMonth}` (`ImssViewModel.ARG_MONTH`, the key IMSS keeps its month under), which shows the same screen with the IMSS tab lit, its title and its bar, and `NoticeNavigation` stores nothing. A malformed month still fails before any navigation, and one from an intent is still rejected by `NoticeTarget.parse`. Still dormant: nothing schedules a month notice.
+
+- **Date / severity:** 2026-12-18 / Low (dormant: the launch set schedules no month notice).
+- **Context:** opening a month notice saves its month in the settings (`NoticeNavigation.route`, `NoticeContractTest` ~108-113), but IMSS shows the month in its own `SavedStateHandle` (`ImssViewModel.kt` ~75-85), so the driver can see the current month even when the save works.
+- **Why deferred:** no month notice is posted in this build; a 0.2.x one still in the shade opens IMSS on the current month.
+- **When to fix:** before month notices are scheduled again: pass the month through navigation (the route's argument, as the week notice does).
+
+## TD-V4-102: after a saved "No acepto" the disclosure's actions come back before onboarding closes — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** the consent save now waits for `finish()`'s completion write after a saved refusal, so both actions stay disabled until onboarding closes; a failed completion write shows "No pudimos guardar. Inténtalo otra vez." and both come back. The refusal stands either way (`DisclosureSavingTest`).
+
+- **Date / severity:** 2026-12-18 / Low (it is in 0.3.1; found by Codex's last check of the disclosure's saving state).
+- **Context:** once a refusal is saved, `finish()` starts a separate write that marks onboarding completed (`OnboardingViewModel.kt` ~110-114, ~175-186). If that write is slow, "Acepto" and "No acepto" are enabled again before the screen closes. A new answer tapped then is processed, but its error line could go unseen if onboarding closes first.
+- **Why deferred:** it needs a slow completion write and a second tap in that window, and no tap is dropped.
+- **When to fix:** with the next change to the first run: keep the saving state until the completion write has answered.
+
+## TD-V4-110: two settings reads that decide something can still crash the app after a failed write and read — RESOLVED (0.3.1)
+
+- **Resolved 2026-12-18 (0.3.1):** the costs screen's basis goes through `retryDisplayReads`: it is unknown until the first good read (neither side chosen, the choice disabled, never the default Neto as the driver's), then keeps the basis it showed and recovers on its own, and since the switch's write re-reads the stored basis in its own transaction, a kept basis can only make a tap do nothing (a tap on the other side during the outage fails with "No pudimos guardar el ajuste. Inténtalo otra vez." and writes nothing). The recovery flow does not retry: a stored answer that cannot be read is unknown, so it asks the disclosure again, never skips it and never takes the unread answer as given or refused (the answer is not written; the funnel's page count needs the file too and is dropped; the reader's gate is untouched); answering it then is a normal answer. A stored yes skips the disclosure only while the live answer is not a refusal: a "No acepto" whose save failed keeps a later recovery asking it (Codex). Tests: `CostEditorsViewModelTest`, `OnboardingReturnTest`.
+
+- **Date / severity:** 2026-12-18 / Medium (needs storage that also fails reads, after a write has failed, as TD-V4-98).
+- **Context:** left out of TD-V4-98's display retry on purpose, because their value is not only shown. `CostProfileViewModel.kt:55` collects the basis into the costs screen's state; that value is drawn as "El semáforo muestra" and also gates the switch at `:125` (`basis == s.basis` skips the write). `OnboardingViewModel.kt:73` reads the stored consent once to choose whether the recovery flow asks the disclosure again or opens on Accessibility. Both run in view-model scopes with no handler, so a failed read there still crashes the app.
+- **Why deferred:** a retry gives a late value; here it would gate a write or choose whether to ask for consent, which needs a decision rather than the display rule.
+- **When to fix:** with the next change to either screen. For the costs screen the write already re-reads the stored basis in its own transaction and does nothing when it matches, so a late basis could only make a tap do nothing; a retry (or an error state) is likely enough. For the recovery flow, a failed read should ask the disclosure again (never skip it), with the screen's existing error and retry.
+
+## TD-V4-111: a failed final replacement can leave an unsaved setting visible until a restart
+
+- **Date / severity:** 2026-12-18 / Medium (not reproduced under ordinary full-phone conditions).
+- **Context:** from TD-V4-98. DataStore 1.2.1 publishes a new value to its cache before the temporary file replaces the real one (Codex, from its bytecode). If that replacement fails, the save reports an error while collectors already see the new value, until the process restarts and the old file is read again. For the disclosure: a failed "Acepto" could be published to the readiness monitor (the reader opens though the screen says it was not saved), and a failed "No acepto" is published as a refusal now but the old acceptance returns after a restart.
+- **Why deferred:** the replacement is a rename in the same folder, which a full phone does not fail; it has not been reproduced.
+- **When to fix:** if it is ever seen, or before a DataStore upgrade: re-read the stored answer after a failed consent save and publish only what the file holds.
+
+## TD-V4-112: Back during a pending first-run completion hides its error
+
+- **Date / severity:** 2026-12-18 / Low (it predates this branch; found by Codex).
+- **Context:** while the first run's completion write is pending, Back returns to the pitch. If that write then fails, its error ("No pudimos guardar. Inténtalo otra vez.") belongs to a page the driver has left, so it is not seen, and "Empezar" clears it.
+- **Why deferred:** needs a slow completion write and Back in that window; nothing is lost, the first run can be finished again.
+- **When to fix:** with the next change to the first run: keep Back from leaving while the completion write is pending, or show its failure on the page the driver is on.
+
+## TD-V4-113: a month notice's IMSS is a drill-in, and a tab switch loses its month
+
+- **Date / severity:** 2026-12-18 / Low (dormant: the launch set schedules no month notice; found by Codex).
+- **Context:** since TD-V4-100 an old month notice opens `imss/{imssMonth}`, which the shell draws with a way back ("Volver") rather than as the IMSS tab's root; switching tabs and back returns to the IMSS root, on its own month, not the notice's.
+- **Why deferred:** no month notice is posted in this build.
+- **When to fix:** before month notices are scheduled again: open the IMSS root with the month as its selection (as Semana keeps a chosen week), so it stays across tab switches.
+
+## TD-V4-114: three small leftovers from the settings batch's last check
+
+- **Date / severity:** 2026-12-18 / Low (Codex's narrow check of the batch; nothing a driver with working storage sees, except the first item for an instant).
+- **Context:** (1) `CompararViewModel.kt` ~50-55: after leaving Comparar for more than five seconds and coming back, a slow but successful city read can briefly show "tu ciudad" before the city's name returns, because the city flow starts as unknown on every subscription. (2) `ImssMonthRouteTest.kt` ~33-44 claims the month chosen earlier on the IMSS tab is preserved, but it navigates plainly; production pops to Ganancias first (`KomparaApp.kt` ~86-89). (3) `LectorViewModelTest.kt` ~160-172 keeps both collectors subscribed through the outage; in production the shell is replaced by "Reintentar" (`KomparaRoot.kt` ~24-30) and the notices subscription stops after five seconds, so the test and the note in `docs/v4-progress.md` hold only for view models that stay subscribed.
+- **Why deferred:** none changes what is saved or decided.
+- **When to fix:** with the next change to Comparar or to these tests: keep the last city across subscriptions (unknown only the first time); use production navigation in the route test or drop the claim; narrow the shared-failure test's name and the doc to continuously subscribed view models.

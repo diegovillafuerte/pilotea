@@ -47,9 +47,9 @@ class OnboardingReturnTest {
         override fun load() = ReaderMemory()
         override fun save(memory: ReaderMemory) {}
     }, Clock.fixed(Instant.parse("2026-10-19T20:40:00Z"), ZoneId.of("America/Mexico_City")))
-    private fun vm(saved: SavedStateHandle = SavedStateHandle()) = OnboardingViewModel(settings, object : OnboardingFunnel {
+    private fun vm(saved: SavedStateHandle = SavedStateHandle(), funnel: OnboardingFunnel = object : OnboardingFunnel {
         override suspend fun record(step: OnboardingStep) { records += step }
-    }, reader, saved, context).also { models += it }
+    }) = OnboardingViewModel(settings, funnel, reader, saved, context).also { models += it }
     private fun grant(value: Boolean) {
         Settings.Secure.putInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, if (value) 1 else 0)
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
@@ -284,6 +284,115 @@ class OnboardingReturnTest {
         assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value)
         assertTrue(settings.settings.first().readerDisclosureAccepted)
         assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+    }
+    /**
+     * A full phone fails the funnel's counts: the page change's own launch (go), the count after a saved "Acepto", and
+     * the one after the 800 ms permission confirmation. None may crash or stop the first run (0.3.1 crashed at "Empezar").
+     */
+    @Test fun `funnel counts that cannot be saved never stop the first run`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val full = Memory().apply { fail = true }
+        val vm = vm(funnel = DataStoreOnboardingFunnel(full)); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value)
+        vm.consent(true); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value); assertNull(vm.error.value)
+        assertTrue(settings.settings.first().readerDisclosureAccepted)
+        support(AccessibilitySettings.candidates(context).last()); vm.openSettings(); vm.onPause()
+        grant(true); vm.onResume(); runCurrent(); advanceTimeBy(800); runCurrent()
+        assertEquals(OnboardingPage.DONE, vm.page.value)
+        assertTrue(settings.isOnboardingCompleted())
+    }
+    /**
+     * A stored answer whose reads fail while [unreadable] is set. Writes fail then too, as DataStore reads the file before
+     * it writes; [writes] counts the writes that landed, the answer's and the funnel's counts alike.
+     */
+    private class Unreadable(accepted: Boolean) : DataStore<Preferences> {
+        var unreadable = true
+        var writes = 0
+        val prefs = MutableStateFlow(preferencesOf(booleanPreferencesKey("reader_disclosure_v3") to accepted))
+        val answer get() = prefs.value[booleanPreferencesKey("reader_disclosure_v3")]
+        override val data = flow { if (unreadable) throw java.io.IOException("unreadable"); emitAll(prefs) }
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            if (unreadable) throw java.io.IOException("unreadable")
+            return transform(prefs.value).also { prefs.value = it; writes++ }
+        }
+    }
+    /** The recovery flow on [store], with production's funnel writing its counts to the same store. */
+    private fun recovery(store: DataStore<Preferences>) =
+        OnboardingViewModel(SettingsRepository(store), DataStoreOnboardingFunnel(store), reader, SavedStateHandle(), context).also { models += it }
+
+    /**
+     * TD-V4-110: a driver who had accepted, whose stored answer cannot be read when "Activar el semáforo" opens the
+     * recovery flow, is asked the disclosure again: never skipped to Accessibility, and the unread answer is neither
+     * given nor refused. The answer is not written and the reader's gate is untouched; the flow's only write, the
+     * funnel's count for the disclosure page, needs the file too and is dropped, so nothing lands.
+     */
+    @Test fun `an answer that cannot be read is asked again, never skipped`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = Unreadable(accepted = true)
+        val vm = recovery(store); vm.start(OnboardingEntry.RECOVERY); vm.onResume(); runCurrent()
+        assertTrue(vm.loaded.value)
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value)
+        assertNull(reader.state.value.disclosureAccepted)
+        assertEquals(0, store.writes)
+        assertEquals(true, store.answer)
+    }
+    /** ...and answering it then is a normal answer: "Acepto" saves and opens Accessibility, "No acepto" closes the reader. */
+    @Test fun `the disclosure asked again after a failed read takes a normal answer`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val yes = Unreadable(accepted = true)
+        val accepting = recovery(yes); accepting.start(OnboardingEntry.RECOVERY); accepting.onResume(); runCurrent()
+        yes.unreadable = false
+        accepting.consent(true); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, accepting.page.value)
+        assertEquals(true, reader.state.value.disclosureAccepted)
+        assertEquals(true, yes.answer)
+        val no = Unreadable(accepted = true)
+        val refusing = recovery(no); refusing.start(OnboardingEntry.RECOVERY); refusing.onResume(); runCurrent()
+        no.unreadable = false
+        refusing.consent(false); runCurrent()
+        assertEquals(OnboardingPage.DONE, refusing.page.value)
+        assertEquals(false, reader.state.value.disclosureAccepted)
+        assertEquals(false, no.answer)
+    }
+    /**
+     * Passes before and after: with a file that reads, a stored yes opens on Accessibility and a stored no on the
+     * disclosure. Only the funnel's page counts are written; the answers stay as stored.
+     */
+    @Test fun `with a readable answer the recovery flow opens as before`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val yes = Unreadable(accepted = true).apply { unreadable = false }
+        val opened = recovery(yes); opened.start(OnboardingEntry.RECOVERY); opened.onResume(); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, opened.page.value)
+        val no = Unreadable(accepted = false).apply { unreadable = false }
+        val asked = recovery(no); asked.start(OnboardingEntry.RECOVERY); asked.onResume(); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, asked.page.value)
+        assertEquals(true, yes.answer); assertEquals(false, no.answer)
+    }
+    /**
+     * Codex: a refusal that could not be saved must not let a later recovery skip the disclosure on the old stored yes,
+     * or the reader stays closed by the live refusal with no way back to the disclosure in this process. One reader.
+     */
+    @Test fun `a refusal that was not saved keeps a later recovery asking the disclosure`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = Unreadable(accepted = true)
+        val first = recovery(store); first.start(OnboardingEntry.RECOVERY); first.onResume(); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, first.page.value)
+        first.consent(false); runCurrent()
+        assertEquals("the live gate closes", false, reader.state.value.disclosureAccepted)
+        assertNotNull("the save failed", first.error.value)
+        first.back(); runCurrent()
+        assertEquals(OnboardingPage.DONE, first.page.value)
+        store.unreadable = false // space freed: the old yes is readable again
+        val second = recovery(store); second.start(OnboardingEntry.RECOVERY); second.onResume(); runCurrent()
+        assertEquals("not skipped on the old yes", OnboardingPage.DISCLOSURE, second.page.value)
+        second.consent(true); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, second.page.value)
+        assertEquals("Acepto opens the reader", true, reader.state.value.disclosureAccepted)
+        assertEquals(true, store.answer)
+        val third = recovery(store); third.start(OnboardingEntry.RECOVERY); third.onResume(); runCurrent()
+        assertEquals("with no live refusal a stored yes still skips it", OnboardingPage.ACCESSIBILITY, third.page.value)
     }
     @Test fun `disclosure persistence failure cannot open permission and is retryable`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

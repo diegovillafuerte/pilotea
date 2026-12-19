@@ -11,7 +11,10 @@ enum class KomparaDestination(val route: String) {
     companion object {
         /** The bar shows on the three roots and on a past day (docs/v4-simple-launch-plan.md §3). */
         fun showsBottomBar(route: String?): Boolean = barItems.any { it.route == route } ||
-            route == DAY_DETAIL_ROUTE || route?.startsWith("$DAY_DETAIL_ROUTE/") == true
+            route == DAY_DETAIL_ROUTE || route?.startsWith("$DAY_DETAIL_ROUTE/") == true || route?.startsWith("${IMSS.route}/") == true
+
+        /** IMSS on [month] ("yyyy-MM"): a month notice opens its month through the route, as the week notice does. */
+        fun imssMonthRoute(month: String): String = "${IMSS.route}/$month"
 
         fun dayRoute(day: String, offerId: Long? = null, ledger: Boolean = false): String = "$DAY_DETAIL_ROUTE/$day" +
             (offerId?.let { "?offerId=$it" + if (ledger) "&ledger=true" else "" } ?: if (ledger) "?ledger=true" else "")
@@ -33,13 +36,15 @@ enum class KomparaDestination(val route: String) {
          * to its root (B-074 F5). [backStackRoutes] runs root → top (oldest entry first).
          */
         fun activeTab(backStackRoutes: List<String?>): KomparaDestination =
-            backStackRoutes.asReversed().firstNotNullOfOrNull { route -> barItems.firstOrNull { it.route == route } } ?: START
+            backStackRoutes.asReversed().firstNotNullOfOrNull { route ->
+                barItems.firstOrNull { it.route == route || (it == IMSS && route?.startsWith("${IMSS.route}/") == true) }
+            } ?: START
 
         /** The shell's header title for [route]; null where the screen draws its own header. */
         fun headerTitle(route: String?): String? = when {
             route == GANANCIAS.route || route?.startsWith("$WEEK_SUMMARY_ROUTE/") == true -> "Ganancias"
             route == COMPARAR.route -> "Comparar"
-            route == IMSS.route -> "IMSS"
+            route == IMSS.route || route?.startsWith("${IMSS.route}/") == true -> "IMSS"
             route == AJUSTES.route -> "Ajustes"
             else -> null
         }

@@ -72,7 +72,7 @@ class ImssViewModel @Inject constructor(
     private val draft = saved.getStateFlow("imssDraft", "")
     private val saving = MutableStateFlow(false)
     private val saveError = MutableStateFlow(false)
-    private val selected = saved.getStateFlow<String?>("imssMonth", null)
+    private val selected = saved.getStateFlow<String?>(ARG_MONTH, null)
     private val refresh = MutableStateFlow(0)
 
     private fun today() = Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate()
@@ -101,7 +101,7 @@ class ImssViewModel @Inject constructor(
         val state = uiState.value
         val next = state.month.plusMonths(offset)
         if (next > YearMonth.from(state.today)) return
-        saved["imssMonth"] = next.takeIf { it < YearMonth.from(state.today) }?.toString()
+        saved[ARG_MONTH] = next.takeIf { it < YearMonth.from(state.today) }?.toString()
     }
 
     fun openRule() { saved["imssSheet"] = RULE }
@@ -139,5 +139,7 @@ class ImssViewModel @Inject constructor(
         const val RULE = "rule"
         const val INCENTIVES = "incentives:"
         private const val SHEET_MONTH = "imssSheetMonth"
+        /** The month shown ("yyyy-MM"); a month notice's route carries it (TD-V4-100). */
+        const val ARG_MONTH = "imssMonth"
     }
 }

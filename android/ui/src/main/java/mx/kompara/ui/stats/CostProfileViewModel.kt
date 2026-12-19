@@ -28,8 +28,11 @@ data class CostEditorState(
     val confirmHistory: Boolean = false,
     val historyFrom: String? = null,
     val finished: Boolean = false,
-    /** What the semáforo shows (J3's choice, the same setting as J2's "Muestra"). */
-    val basis: RateBasis = RateBasis.DEFAULT,
+    /**
+     * What the semáforo shows (J3's choice, the same setting as J2's "Muestra"); null until the settings are first read,
+     * so a default is never shown as the driver's choice.
+     */
+    val basis: RateBasis? = null,
     val switching: Boolean = false,
     /** Said under the choice once it is applied: "Tu meta y tu mínimo pasan a $11.00 y $9.00." */
     val basisResult: String? = null,
@@ -52,7 +55,9 @@ class CostProfileViewModel @Inject constructor(
     val state = mutable.asStateFlow()
     init {
         load()
-        viewModelScope.launch { settings.settings.collect { prefs -> mutable.update { it.copy(basis = prefs.rateBasis) } } }
+        // TD-V4-110: shown under "El semáforo muestra"; switchBasis's write re-reads the stored basis in its own transaction,
+        // so a basis kept through a failed read can only make a tap do nothing.
+        viewModelScope.launch { settings.settings.retryDisplayReads().collect { prefs -> mutable.update { it.copy(basis = prefs.rateBasis) } } }
         viewModelScope.launch { car.versions.collect { rows ->
             val weekly = CostSchedule(emptyList(), rows.map { it.toDomain() }).carAt(Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate())?.weeklyMxn
             mutable.update { it.copy(car = weekly?.let { amount -> "${Formatters.formatMxnWhole(amount)} a la semana" } ?: "Sin agregar") }
@@ -122,7 +127,8 @@ class CostProfileViewModel @Inject constructor(
     fun switchBasis(basis: RateBasis) {
         val s = state.value
         val cost = s.saved?.runningCosts()?.costPerKm ?: return
-        if (s.switching || basis == s.basis) return
+        val shown = s.basis ?: return // not read yet: nothing to switch from
+        if (s.switching || basis == shown) return
         mutable.update { it.copy(switching = true, error = null) }
         viewModelScope.launch {
             try {

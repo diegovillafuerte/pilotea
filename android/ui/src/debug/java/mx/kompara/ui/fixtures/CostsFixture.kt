@@ -13,7 +13,7 @@ class CostsFixture(context: Context) {
     val fixture = V3Fixture(context)
     fun editor(frame: String): CostEditorState {
         val inputs = CostProfileInputs.from(fixture.schedule.running.single().inputs)
-        return CostEditorState(inputs, inputs, typical = frame == "A5")
+        return CostEditorState(inputs, inputs, typical = frame == "A5", basis = mx.kompara.data.settings.RateBasis.NET)
     }
 }
 

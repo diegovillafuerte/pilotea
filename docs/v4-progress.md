@@ -691,6 +691,40 @@ the held offer's shows that offer's confirmed values instead of no chip; and the
 display's size before its throttle, reading the window list only for a frame it reads. Tests: 2,476 Android unit tests,
 none failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
 
+**Settings that cannot be read or saved (2026-12-18).** Found by Codex: in 0.3.1 a settings file that could not be read
+(`kompara_settings.preferences_pb`) crashed the app on every start, before any screen. The DataStore has no corruption
+handler, so an unreadable file throws an `IOException` and a corrupt one a `CorruptionException` (also an
+`IOException`); neither writes anything. The root (`RootViewModel`) now catches a failed read before `stateIn` and shows
+one start-up screen: "No pudimos abrir tus ajustes", "No se borró nada. Inténtalo otra vez." and "Reintentar", which
+reads the file again and goes on to onboarding or the tabs, whichever the settings say. While that read is in progress
+the button says "Reintentando…" and cannot be tapped, so a second tap never cancels the first. A failed read never falls
+back to default settings, which would ask the driver again for consent and limits; cancellation is rethrown. DataStore
+serves a reader from memory after a good read only until a write fails while writing its temporary file: that leaves its
+cache invalid and the next read goes to the file (a failure of the final replacement is TD-V4-111). Settings writes that
+fail (a full phone is enough) no longer crash the app: the onboarding and paywall funnel counts are dropped and the
+notification dialog's answer is asked again later; every other answer or setting already keeps its screen's "No pudimos
+guardar". A month notice opens IMSS on its month through the route (`imss/{imssMonth}`, as the week notice does) and
+stores nothing (TD-V4-100). Screens that only show settings (Hoy, "Activar avisos", the day, Tu ciudad, the Semáforo
+screen's notices row) read them again after a failed read, 1 s doubling to 30 s, and keep what they showed meanwhile,
+never default settings (TD-V4-98); before their first good read they show their loading or empty state, and Tu ciudad
+names no city. This recovery is what a screen does when the failure reaches it alone: a failure every collector sees
+reaches the root too, which shows its start-up error with "Reintentar" over the screens. Nothing that decides consent or
+runs the reader retries. The costs screen's basis does, as the write it gates re-reads the stored basis, and it is
+unknown until first read (neither side chosen, the choice disabled); the recovery flow, when the stored answer cannot be
+read, asks the disclosure again, never skipping it, and skips it on a stored yes only while no "No acepto" was given in
+this process (TD-V4-110). While an answer to the disclosure is being saved, "Acepto" and "No acepto" are both disabled
+and the tapped one says "Guardando…", so a correction tapped meanwhile is never dropped unseen; a failed save enables
+both again with "No pudimos guardar tu respuesta. Inténtalo otra vez." After a saved "No acepto" both stay disabled
+until onboarding's completion write answers; if it fails, "No pudimos guardar. Inténtalo otra vez." shows and both come
+back (TD-V4-102). Consent is unchanged: a failed "Acepto" is never accepted, a failed "No acepto" still closes the
+reader for this process. The readers that run with no screen (`KomparaApplication`'s scheduling, the readiness monitor,
+the watchdog, the overlay, `MainActivity`'s catch-up, the workers) cannot crash the process, but after a failed first
+read the readiness monitor and the watchdog stay down, closed and silent, until the process restarts (TD-V4-97; a retry
+was built and reverted: it could open the reader on a stored yes after a later refusal). Resolved: TD-V4-98, TD-V4-100,
+TD-V4-102, TD-V4-110. Open: TD-V4-95 (a corrupt file), TD-V4-96 (the overlay), TD-V4-97, TD-V4-111 (a failed final
+replacement), TD-V4-112 and TD-V4-113 (Low). Tests: 2,535 Android unit tests, none failed or skipped; the gate above
+plus `lintRelease` passes.
+
 ### Real cards replayed on the emulator (2026-12-17)
 
 The saved full-size captures from the November device runs (606 frames, 47 distinct offers: 32 Uber, 15 DiDi)

@@ -88,7 +88,7 @@ class SettingsFixture(context: Context) {
         var editor = CostProfileInputs.from(inputs)
         if (frame == "electric") editor = editor.copy(isEv = true, kwhPer100Km = "18", costPerKwhMxn = "3.50")
         if (frame == "direct") editor = editor.copy(direct = true, directPerKm = Formatters.formatMxn(cost).removePrefix("$"))
-        return CostEditorState(editor, editor, typical = false, car = "${Formatters.formatMxnWhole(car)} a la semana")
+        return CostEditorState(editor, editor, typical = false, basis = RateBasis.NET, car = "${Formatters.formatMxnWhole(car)} a la semana")
     }
 }
 
@@ -118,8 +118,12 @@ fun SettingsFixtureHost(frame: String) {
             "colores" -> HelpContent(initialAnswer = "colores", supportAvailable = true)
             "P1" -> PitchScreen({}, autoplay = false)
             "P2" -> DisclosureScreen({}, {})
+            // "Acepto" being saved: both actions wait.
+            "saving" -> DisclosureScreen({}, {}, saving = true)
             "P3", "missing", "granted" -> AccessibilityGrantScreen(PermissionReturnState(ready = frame == "granted", missing = frame == "missing"), {}, {})
             "P4", "battery-first" -> OemSurvivalScreen(true, {}, {}, recovered = frame == "P4")
+            // The settings file could not be read at start-up.
+            "unreadable", "retrying" -> StartupErrorScreen(retrying = frame == "retrying") {}
         }
     }
 }
