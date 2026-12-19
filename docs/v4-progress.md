@@ -710,6 +710,29 @@ reading, chip, ledger).
 - Not covered: live animation, the phone's own speed and battery behaviour, an accepted trip, a trip in
   progress, a DiDi carousel (none was ever captured).
 
+### Tech-debt batch (2026-12-18, `chore/v5-debt`)
+
+- *TD-V4-23, telemetry batch ids (the app half).* Each counter upload carries a UUID kept with the exact counts sent,
+  in `telemetry_counters` itself (variant `_batch:<id>`, no migration). A lost answer is retried with the same body, a
+  2xx deletes only that batch, and counts read meanwhile go in a later batch. The variant column stays open (server).
+- *TD-V4-25, debug node snapshots capped.* A debug build keeps the newest 1,500 node snapshots in `fixtures`, by the
+  OCR frames' rule (listed once per process, the oldest deleted after each write, a stuck file kept counted).
+- *TD-V4-32, two dead-code items.* `OcrLifecycleClassifier.reset()` and `onCaptureEnd()` and the day detail's unread
+  outputs (shift timeline, funnel counts, best hours, completeness) are removed; `DayDetailBuilder` folds only the offer
+  rows Ganancias lists. The `offerId` index, `ensureTypicalVersion`'s writer connection and `OfferRecorder.record`
+  stay open.
+
+Gate: `verifyReadOnlyCapture assembleDebug testDebugUnitTest lintDebug lintRelease --rerun-tasks` passes; 2,486
+Android unit tests (9 added, 10 removed with the dead code), none failed or skipped.
+
+*Codex reviews of the batch (2026-12-18).* "Borrar datos del teléfono" and account deletion cancel a telemetry upload
+still on its way and wait for it, so nothing they erase is sent afterwards (older than batches); flushes run one at a
+time; the debug snapshot recorder retries a failed first listing and drains a large excess 10 deletions per write; the
+day rows' order test no longer passes by id order. A flush sends at most one batch per bucket: counts recorded while a
+batch waits go one upload later, and can be refused if they are already on the server's last accepted day (30 days
+back). A same-flush follow-up for them was tried and removed after three review rounds kept finding ordering cases
+(TD-V4-23). Gate as above: 2,491 Android unit tests, none failed or skipped.
+
 ### Device checklist for 0.3.1 (S25)
 
 Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the

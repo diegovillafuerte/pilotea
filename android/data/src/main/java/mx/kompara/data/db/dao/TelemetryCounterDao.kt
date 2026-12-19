@@ -6,6 +6,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import mx.kompara.data.db.entity.TelemetryCounterEntity
+import java.util.UUID
+
+/** A counter's bucket on the server: host, version, spec and day, without the variant or counts. */
+private fun TelemetryCounterEntity.bucket() = copy(variant = "", attempts = 0, successes = 0, failures = 0)
 
 /**
  * DAO for [TelemetryCounterEntity]. The hot path is [increment]: an
@@ -138,6 +142,25 @@ interface TelemetryCounterDao {
         variant: String,
         dayUtc: String,
     )
+
+    /**
+     * TD-V4-23: every [TelemetryCounterEntity.TOTAL] bucket with no upload waiting gets one. Its counts move, in this
+     * transaction, to a row whose variant is [TelemetryCounterEntity.BATCH] and a new UUID: that row is the upload,
+     * sent under that id with exactly those counts until it is acknowledged ([deleteAcked]), across retries and
+     * restarts. Counts recorded meanwhile build up on the total row for a later batch. Returns every row.
+     */
+    @Transaction
+    suspend fun prepareBatches(): List<TelemetryCounterEntity> {
+        val rows = all()
+        val waiting = rows.filter { it.variant.startsWith(TelemetryCounterEntity.BATCH) }.map { it.bucket() }.toSet()
+        for (row in rows) {
+            if (row.variant != TelemetryCounterEntity.TOTAL || row.bucket() in waiting) continue
+            increment(row.hostPackage, row.hostVersionCode, row.specVersion, TelemetryCounterEntity.BATCH + UUID.randomUUID(),
+                row.dayUtc, row.attempts, row.successes, row.failures)
+            deleteAcked(listOf(row))
+        }
+        return all()
+    }
 
     /** On ack, each row loses exactly the counts it was sent with, and goes once nothing is left. */
     @Transaction

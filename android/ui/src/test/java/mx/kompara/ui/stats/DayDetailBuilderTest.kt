@@ -2,18 +2,16 @@ package mx.kompara.ui.stats
 
 import mx.kompara.data.db.entity.OfferEntity
 import mx.kompara.data.db.entity.OfferOutcome
-import mx.kompara.data.db.entity.ShiftEntity
-import mx.kompara.data.db.entity.TripEntity
 import mx.kompara.metrics.VerdictLevel
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Offer-funnel classification and shift timeline assembly for [DayDetailBuilder] (B-040 req 2). */
+/** The day's offer rows [DayDetailBuilder] folds (B-040 req 2), and their labels. */
 class DayDetailBuilderTest {
 
-    private fun offer(id: Long, fare: Double, outcome: OfferOutcome, verdict: VerdictLevel?) = OfferEntity(
+    private fun offer(id: Long, fare: Double, outcome: OfferOutcome, verdict: VerdictLevel?, seenAt: Long = 1000L * id) = OfferEntity(
         id = id,
-        seenAt = 1000L * id,
+        seenAt = seenAt,
         platform = "UBER",
         fareMxn = fare,
         distanceKm = 8.0,
@@ -22,67 +20,22 @@ class DayDetailBuilderTest {
         verdict = verdict?.name,
     )
 
+    // Codex review: times unrelated to the ids and an input in no order, so neither sorting by id nor reversing the
+    // input gives the newest-first order.
     @Test
-    fun `funnel counts seen, taken and declined (declined folds in expired)`() {
+    fun `rows carry each offer's outcome and verdict, newest first`() {
         val offers = listOf(
-            offer(1, 100.0, OfferOutcome.ACCEPTED, VerdictLevel.GREEN),
-            offer(2, 50.0, OfferOutcome.DECLINED, VerdictLevel.RED),
-            offer(3, 60.0, OfferOutcome.EXPIRED, VerdictLevel.YELLOW),
-            offer(4, 80.0, OfferOutcome.PENDING, null),
+            offer(4, 80.0, OfferOutcome.PENDING, null, seenAt = 6_000),
+            offer(1, 100.0, OfferOutcome.ACCEPTED, VerdictLevel.GREEN, seenAt = 3_000),
+            offer(3, 60.0, OfferOutcome.EXPIRED, VerdictLevel.YELLOW, seenAt = 1_000),
+            offer(2, 50.0, OfferOutcome.DECLINED, VerdictLevel.RED, seenAt = 9_000),
         )
-        val detail = DayDetailBuilder.build(
-            dayIso = "2026-06-10",
-            period = PeriodStats.EMPTY,
-            shifts = emptyList(),
-            trips = emptyList(),
-            offers = offers,
-            bestHours = emptyList(),
-        )
-        assertEquals(4, detail.offers.seen)
-        assertEquals(1, detail.offers.taken)
-        assertEquals(2, detail.offers.declined) // declined + expired
-        assertEquals(1, detail.offers.pending)
-        // Verdicts carried through and rows sorted by seenAt.
-        assertEquals(VerdictLevel.GREEN, detail.offers.rows.last().verdict)
+        val rows = DayDetailBuilder.rows(trips = emptyList(), offers = offers)
+        assertEquals(listOf(2L, 4L, 1L, 3L), rows.map { it.offerId })
+        assertEquals(listOf(OfferOutcome.DECLINED, OfferOutcome.PENDING, OfferOutcome.ACCEPTED, OfferOutcome.EXPIRED), rows.map { it.outcome })
+        assertEquals(listOf(VerdictLevel.RED, null, VerdictLevel.GREEN, VerdictLevel.YELLOW), rows.map { it.verdict })
     }
 
-    @Test
-    fun `shift timeline sorted by start with counts and net`() {
-        val shifts = listOf(
-            ShiftEntity(id = 2, startedAt = 5000L, endedAt = 9000L, tripCount = 3, netMxn = 240.0),
-            ShiftEntity(id = 1, startedAt = 1000L, endedAt = 4000L, tripCount = 2, netMxn = 120.0),
-        )
-        val detail = DayDetailBuilder.build(
-            dayIso = "2026-06-10",
-            period = PeriodStats.EMPTY,
-            shifts = shifts,
-            trips = emptyList(),
-            offers = emptyList(),
-            bestHours = emptyList(),
-        )
-        assertEquals(2, detail.shifts.size)
-        assertEquals(1L, detail.shifts.first().shiftId) // earliest start first
-        assertEquals(2, detail.shifts.first().tripCount)
-        assertEquals(240.0, detail.shifts.last().netMxn, 0.001)
-    }
-
-    @Test
-    fun `open shift falls back to counting the day's trips when its counter is zero`() {
-        val shift = ShiftEntity(id = 7, startedAt = 1000L, endedAt = null, tripCount = 0, netMxn = 0.0)
-        val trips = listOf(
-            TripEntity(id = 1, shiftId = 7, startedAt = 1500L, endedAt = 2000L, platform = "UBER", grossMxn = 100.0, distanceKm = 8.0, durationMin = 15.0),
-            TripEntity(id = 2, shiftId = 7, startedAt = 2500L, endedAt = 3000L, platform = "UBER", grossMxn = 90.0, distanceKm = 7.0, durationMin = 14.0),
-        )
-        val detail = DayDetailBuilder.build(
-            dayIso = "2026-06-10",
-            period = PeriodStats.EMPTY,
-            shifts = listOf(shift),
-            trips = trips,
-            offers = emptyList(),
-            bestHours = emptyList(),
-        )
-        assertEquals(2, detail.shifts.first().tripCount)
-    }
     @Test fun `in progress finished unknown not taken and cancelled keep distinct tenses`() {
         val row = OfferRowModel(1, 1, "UBER", 148.0, OfferOutcome.ACCEPTED, VerdictLevel.GREEN,
             mx.kompara.data.db.entity.TripLifecycle.ACCEPTED_ESTIMATE,
@@ -136,7 +89,7 @@ class DayDetailBuilderTest {
 
     @Test fun `legacy zero and stored verdict survive without invented monetary explanation`() {
         val legacy = offer(1, 0.0, OfferOutcome.ACCEPTED, VerdictLevel.RED).copy(inputProvenance = "LEGACY_UNSPECIFIED")
-        val row = DayDetailBuilder.build("2026-10-19", PeriodStats.EMPTY, emptyList(), emptyList(), listOf(legacy), emptyList()).offers.rows.single()
+        val row = DayDetailBuilder.rows(emptyList(), listOf(legacy)).single()
         assertEquals(VerdictLevel.RED, row.verdict)
         org.junit.Assert.assertNull(row.fareMxn)
         org.junit.Assert.assertNull(row.evaluation)

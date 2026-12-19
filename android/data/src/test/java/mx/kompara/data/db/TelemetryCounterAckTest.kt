@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.runTest
 import mx.kompara.data.db.entity.TelemetryCounterEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,5 +31,41 @@ class TelemetryCounterAckTest {
             dao.deleteAcked(listOf(left))
             assertEquals("Nothing left once every count was acknowledged", emptyList<TelemetryCounterEntity>(), dao.all())
         } finally { db.close() }
+    }
+
+    // TD-V4-23: a batch keeps its id and exact counts in telemetry_counters until acknowledged, through a process that
+    // dies between the upload and its answer; counts recorded meanwhile wait on the total for the next batch, which takes
+    // a new id. "Borrar datos del teléfono" empties the table, batches included.
+    @Test fun `a batch keeps its id and counts until acknowledged, across a reopened database`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val name = "telemetry-batch-test.db"
+        context.deleteDatabase(name)
+        fun open() = Room.databaseBuilder(context, KomparaDatabase::class.java, name).build()
+        fun counts(row: TelemetryCounterEntity) = listOf(row.attempts, row.successes, row.failures)
+        val batch = { row: TelemetryCounterEntity -> row.variant.startsWith(TelemetryCounterEntity.BATCH) }
+        var db = open()
+        try {
+            suspend fun add(attempts: Long, successes: Long, failures: Long) = db.telemetryCounterDao().increment(
+                "com.ubercab.driver", 500L, 7, TelemetryCounterEntity.TOTAL, "2026-12-17", attempts, successes, failures)
+            add(100, 70, 30)
+            val sent = db.telemetryCounterDao().prepareBatches().single()
+            assertTrue(sent.variant, batch(sent) && java.util.UUID.fromString(sent.variant.removePrefix(TelemetryCounterEntity.BATCH)) != null)
+            assertEquals(listOf(100L, 70L, 30L), counts(sent))
+            add(1, 1, 0) // read while the upload is on its way
+
+            db.close(); db = open() // the process died before the answer
+            val retried = db.telemetryCounterDao().prepareBatches()
+            assertEquals("The same batch, and no second one for its bucket", sent, retried.single(batch))
+            assertEquals(listOf(1L, 1L, 0L), counts(retried.single { it.variant == TelemetryCounterEntity.TOTAL }))
+
+            db.telemetryCounterDao().deleteAcked(listOf(sent)) // the 2xx
+            val next = db.telemetryCounterDao().prepareBatches().single()
+            assertTrue(batch(next)); assertNotEquals(sent.variant, next.variant)
+            assertEquals(listOf(1L, 1L, 0L), counts(next))
+
+            add(2, 1, 1)
+            db.localDataDao().eraseHistory()
+            assertEquals(emptyList<TelemetryCounterEntity>(), db.telemetryCounterDao().all())
+        } finally { db.close(); context.deleteDatabase(name) }
     }
 }

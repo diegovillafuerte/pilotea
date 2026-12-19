@@ -39,7 +39,9 @@ data class TelemetryCounterEntity(
      * Card-variant tag from the spec (e.g. `surge`, `multi_stop`), or the
      * sentinel [TOTAL] for the package-level attempt/success/failure aggregate
      * that isn't tied to a recognized variant. Free-form spec vocabulary only —
-     * never extracted text.
+     * never extracted text. A row whose variant starts with [BATCH] is an upload
+     * waiting for its acknowledgement (TD-V4-23): the rest is its batch id, a
+     * random UUID, and its counts are exactly the total's counts it carries.
      */
     val variant: String,
 
@@ -58,5 +60,8 @@ data class TelemetryCounterEntity(
     companion object {
         /** Variant sentinel for the package-level aggregate (no specific card shape). */
         const val TOTAL = "_total"
+
+        /** Variant prefix of a [TOTAL] upload waiting for its acknowledgement; its batch id follows. */
+        const val BATCH = "_batch:"
     }
 }
