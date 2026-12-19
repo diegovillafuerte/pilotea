@@ -9,11 +9,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import mx.kompara.ui.R
 import mx.kompara.ui.theme.KomparaTheme
+import mx.kompara.ui.theme.SheetColors
+import mx.kompara.ui.theme.sheetScrim
 import mx.kompara.ui.theme.KomparaType
 
 /** Native modal over the caller's scaffold; keeps its underlying navigation and Android insets. */
@@ -21,12 +22,12 @@ import mx.kompara.ui.theme.KomparaType
 @Composable
 fun SheetScaffold(title: String, onDismiss: () -> Unit, modifier: Modifier = Modifier,
     heading: (@Composable () -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit) {
+    content: @Composable ColumnScope.() -> Unit) = SheetColors {
     ModalBottomSheet(onDismissRequest = onDismiss, modifier = modifier,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         containerColor = KomparaTheme.colors.paper, contentColor = KomparaTheme.colors.ink,
-        tonalElevation = 0.dp, scrimColor = Color.Black.copy(alpha = .35f),
+        tonalElevation = 0.dp, scrimColor = KomparaTheme.colors.sheetScrim,
         dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(32.dp, 4.dp)
             .background(KomparaTheme.colors.rule, RoundedCornerShape(2.dp))) },
     ) {

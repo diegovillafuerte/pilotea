@@ -141,8 +141,8 @@ private fun AppBars(question: TuQuestion) {
 }
 
 /**
- * The kit's `.bars` + `.axis`: one scale per chart, the best group in ink with its rate (and the worst's, quieter);
- * a group under 3 trips is a hairline. A rate sits above the bars it spans; at large type two labels that would
+ * The kit's `.bars` + `.axis`: one scale per chart, the best group in ink with its rate (and the worst's, quieter), the
+ * others in a lighter ink (at least 3:1 on the page, C-11); a group under 3 trips is a hairline. A rate sits above the bars it spans; at large type two labels that would
  * run into each other move apart.
  */
 @Composable
@@ -188,7 +188,7 @@ private fun Columns(question: TuQuestion, height: Dp) {
             Box(Modifier.fillMaxWidth().height(height + room)) {
                 question.bars.forEachIndexed { i, bar ->
                     Box(Modifier.offset(x = left(i), y = room + height - tall[i]).size(slot, tall[i])
-                        .background(if (bar.best) c.ink else c.rule, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+                        .background(when { bar.best -> c.ink; bar.fraction == null -> c.rule; else -> c.inkTertiary }, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
                 }
                 placed.forEach { (i, o, s) ->
                     Text(question.bars[i].value!!, Modifier.offset(x = o.x, y = room + height - o.y - s.height), style = barLabel,

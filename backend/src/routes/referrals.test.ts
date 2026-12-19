@@ -71,7 +71,7 @@ function adminReq(method: "GET" | "POST", path: string, body?: unknown, token = 
 
 beforeEach(async () => {
   db = await makeTestDb();
-  app = createApp(asDb(db));
+  app = createApp(asDb(db), undefined, undefined, { imports: false, billing: false, referrals: true });
   savedAdmin = process.env.ADMIN_TOKEN;
   process.env.ADMIN_TOKEN = ADMIN;
 });

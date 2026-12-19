@@ -13,7 +13,7 @@
  * single device's two failed reads).
  */
 
-import { gte, sql } from "drizzle-orm";
+import { and, gte, lte, sql } from "drizzle-orm";
 import { telemetryCounters } from "../db/schema.js";
 import type { Database } from "../db/client.js";
 
@@ -56,20 +56,24 @@ export async function computeAlerts(
   const minAttempts = opts.minAttempts ?? ALERT_MIN_ATTEMPTS;
   const now = opts.now ?? new Date();
 
-  // telemetry_counters.day is a DATE; compare against the window's start date.
+  // telemetry_counters.day is a DATE; compare against the window's start date. Days after today
+  // (a phone's clock ahead of ours) wait until they are inside the window.
   const windowStart = new Date(now.getTime() - windowHours * 60 * 60 * 1000);
   const windowStartDay = windowStart.toISOString().slice(0, 10);
+  const today = now.toISOString().slice(0, 10);
 
+  // Sums go out as float8: the summed integer columns can pass the 32-bit range, which an ::int
+  // cast would turn into an error for the whole report; float8 holds counts exactly up to 2^53.
   const rows = await db
     .select({
       hostPackage: telemetryCounters.hostPackage,
       hostVersion: telemetryCounters.hostVersion,
-      attempts: sql<number>`coalesce(sum(${telemetryCounters.attempts}), 0)::int`,
-      successes: sql<number>`coalesce(sum(${telemetryCounters.successes}), 0)::int`,
-      failures: sql<number>`coalesce(sum(${telemetryCounters.failures}), 0)::int`,
+      attempts: sql<number>`coalesce(sum(${telemetryCounters.attempts}), 0)::float8`,
+      successes: sql<number>`coalesce(sum(${telemetryCounters.successes}), 0)::float8`,
+      failures: sql<number>`coalesce(sum(${telemetryCounters.failures}), 0)::float8`,
     })
     .from(telemetryCounters)
-    .where(gte(telemetryCounters.day, windowStartDay))
+    .where(and(gte(telemetryCounters.day, windowStartDay), lte(telemetryCounters.day, today)))
     .groupBy(telemetryCounters.hostPackage, telemetryCounters.hostVersion);
 
   return rows

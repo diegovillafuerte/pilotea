@@ -42,10 +42,12 @@ import java.util.concurrent.Executor
  * OCR failure or timeout), the lane disables itself and clears [ScreenReaderState.silentLaneActive],
  * which re-enables the manual MediaProjection path (reader-down, then Semáforo's CAPTURE action). The
  * lane never restarts itself: only an accessibility rebind or a new process brings it back (TD-064).
+ * It also stands down after [MAX_ATTEMPTS_WITHOUT_FRAME] attempts of any kind, rate limits and skips included, with a
+ * host in front, the screen on and no frame answered (A-06): a retained projection then takes over, else reader-down.
  */
 class SilentScreenshotLane(
     private val readiness: mx.kompara.data.service.ReaderReadinessRepository,
-    coordinator: CaptureCoordinator,
+    private val coordinator: CaptureCoordinator,
     private val recognize: suspend (Bitmap) -> List<OcrBlock>? = OcrEngine()::recognize,
 ) : ScreenReaderLane {
 
@@ -53,11 +55,14 @@ class SilentScreenshotLane(
     // Both fields, all ownership changes, and all pipeline publications use the same monitor.
     private var loop: Job? = null
     private var activeSession: CaptureSession? = null
+    /** F2: the offer the last stopped pipeline held, for the next one; never after a stand-down. */
+    private var handoff: SessionHandoff? = null
 
     override fun start(scope: CoroutineScope, service: AccessibilityService): Boolean = ownership.serialized {
         // Every bind resets readiness, including devices where this lane can never start.
         ownership.reaffirm()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            coordinator.boundWithoutSilentLane()
             Log.i(TAG, "silent lane unavailable: API below 30; MediaProjection required")
             return@serialized false
         }
@@ -75,9 +80,11 @@ class SilentScreenshotLane(
             Log.e(TAG, "silent lane unavailable: screenshot capability missing capabilities=$capabilities")
             return@serialized false
         }
-        val pipeline = OfferFramePipeline(readiness)
+        val pipeline = OfferFramePipeline(readiness, resume = handoff)
+        handoff = null
         val session = ownership.start(CaptureLane.SILENT) {
             try {
+                handoff = pipeline.heldOffer()
                 pipeline.onCaptureEnd(System.currentTimeMillis())
             } catch (error: Throwable) {
                 Log.e(TAG, "capture cleanup failed (${error.javaClass.simpleName})")
@@ -116,6 +123,7 @@ class SilentScreenshotLane(
         if (ownership.stop(session, failed = true)) {
             Log.e(TAG, "silent screenshot lane disabled: $reason; MediaProjection fallback")
         }
+        handoff = null // the projection reads next: what it sees is not this pipeline's to continue
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -131,15 +139,19 @@ class SilentScreenshotLane(
         try {
             val power = service.getSystemService(PowerManager::class.java)
             var hardFailures = 0
+            // A-06: attempts since OCR last answered a frame, while a host is in front with the screen on.
+            var attemptsWithoutFrame = 0
             while (currentCoroutineContext().isActive) {
                 val permit = ownership.permit(session) ?: return
                 val observation = foregroundHostObservation(service)
                 val host = (observation as? HostForegroundObservation.Target)?.packageName
                 val screenInteractive = power?.isInteractive != false
                 val readingAllowed = readiness.canRead() && (host == null || readiness.canRead(host))
-                when (SilentLaneGate.decide(host != null, screenInteractive, hardFailures, MAX_HARD_FAILURES, readingAllowed)) {
+                when (SilentLaneGate.decide(host != null, screenInteractive, hardFailures, MAX_HARD_FAILURES, readingAllowed,
+                    attemptsWithoutFrame, MAX_ATTEMPTS_WITHOUT_FRAME)) {
                     LaneAction.DISABLE -> {
-                        standDown(session, "$hardFailures consecutive capture failures")
+                        standDown(session, if (hardFailures >= MAX_HARD_FAILURES) "$hardFailures consecutive capture failures"
+                            else "no frame answered in $attemptsWithoutFrame attempts")
                         return
                     }
                     LaneAction.IDLE -> {
@@ -161,6 +173,7 @@ class SilentScreenshotLane(
                             hostPackage = null
                         }
                         rateLimits.reset()
+                        attemptsWithoutFrame = 0
                         delay(IDLE_POLL_MS)
                     }
                     LaneAction.CAPTURE -> {
@@ -173,6 +186,7 @@ class SilentScreenshotLane(
                         }) return
                         capturing = true
                         hostPackage = host
+                        attemptsWithoutFrame++
                         val token = readiness.captureToken()
                         val capturedAtMs = System.currentTimeMillis()
                         val windowOwnership = mx.kompara.capture.HostWindowOwnershipSource.current(requireNotNull(host), capturedAtMs)
@@ -188,7 +202,7 @@ class SilentScreenshotLane(
                                     capturedAtMs, windowOwnership, SystemClock.elapsedRealtime() - shotStarted, retries)
                                 // A screenshot alone proves nothing: only a frame OCR answered clears the run.
                                 when (outcome) {
-                                    FrameOutcome.RECOGNIZED -> hardFailures = 0
+                                    FrameOutcome.RECOGNIZED -> { hardFailures = 0; attemptsWithoutFrame = 0 }
                                     FrameOutcome.FAILED -> hardFailures++
                                     FrameOutcome.SKIPPED -> Unit
                                 }
@@ -409,6 +423,11 @@ class SilentScreenshotLane(
         // How many consecutive capture attempts may fail (hard error, lost callback, OCR failure or
         // timeout) before the lane stands down. Rate limits and skipped frames do not count.
         private const val MAX_HARD_FAILURES = 5
+        // A-06: capture attempts of any kind (rate limits and skipped frames too) with a host in front and the screen
+        // on and no frame OCR answered. Every attempt waits at least THROTTLE_MS and a rate limit RATE_LIMIT_BACKOFF_MS,
+        // so this is 10.5 s at the very least and 15 s of refusals; a frozen process makes no attempts, so its thaw
+        // is never mistaken for a stall.
+        private const val MAX_ATTEMPTS_WITHOUT_FRAME = 15
         // 0.2.19 run, 976 frames on S25: shotMs p50 36, max 71. Throttle + this bound + the frame costs
         // land just under OverlayController.FRAME_SILENCE_MS: a lost callback means usually no blink on
         // an S25, at worst one frame. A shorter bound would trade that for more false timeouts.

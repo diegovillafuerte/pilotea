@@ -67,6 +67,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -141,18 +142,37 @@ class InvisibleChipReplayTest {
     @Implements(ViewGroup::class)
     class GroupWindowLocation : WindowLocation()
 
-    /** A window whose traversals stop: scheduleTraversals is dropped for the one frozen ViewRootImpl. */
+    /**
+     * A window whose traversals stop: scheduleTraversals is dropped for the one frozen ViewRootImpl. With [requestedFrames]
+     * a WRAP_CONTENT window gets the frame it asked for, its root's measured size, as the phone's WindowManager gives it
+     * (Robolectric's session hands every window the whole display, so a root measured narrower still lays out wider).
+     */
     @Implements(className = "android.view.ViewRootImpl", isInAndroidSdk = false)
     class FreezableViewRoot : ShadowViewRootImpl() {
         @RealObject lateinit var root: Any
         @Implementation protected fun scheduleTraversals() {
             if (root !== frozen) reflector(Traversals::class.java, root).scheduleTraversals()
         }
-        companion object { var frozen: Any? = null }
+        @Implementation protected fun setFrame(frame: android.graphics.Rect, withinRelayout: Boolean) {
+            val view = root.javaClass.getMethod("getView").invoke(root) as View?
+            val params = view?.layoutParams as? WindowManager.LayoutParams
+            if (requestedFrames && view != null && params != null) {
+                if (params.width == WindowManager.LayoutParams.WRAP_CONTENT) frame.right = frame.left + view.measuredWidth
+                if (params.height == WindowManager.LayoutParams.WRAP_CONTENT) frame.bottom = frame.top + view.measuredHeight
+            }
+            reflector(Traversals::class.java, root).setFrame(frame, withinRelayout)
+        }
+        companion object {
+            var frozen: Any? = null
+            var requestedFrames = false
+        }
     }
 
     @ForType(className = "android.view.ViewRootImpl")
-    interface Traversals { @Direct fun scheduleTraversals() }
+    interface Traversals {
+        @Direct fun scheduleTraversals()
+        @Direct fun setFrame(frame: android.graphics.Rect, withinRelayout: Boolean)
+    }
 
     private enum class Freeze { NONE, COMPOSITION, TRAVERSALS, VSYNC }
 
@@ -185,7 +205,7 @@ class InvisibleChipReplayTest {
     @OptIn(InternalComposeUiApi::class)
     @After fun thaw() {
         WindowRecomposerPolicy.setFactory(WindowRecomposerFactory.LifecycleAware)
-        FreezableViewRoot.frozen = null
+        FreezableViewRoot.frozen = null; FreezableViewRoot.requestedFrames = false
         ShadowChoreographer.setPaused(false); ShadowChoreographer.setFrameDelay(frameDelay)
         ScreenReaderState.clearOverlayChipRect()
         android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
@@ -304,9 +324,9 @@ class InvisibleChipReplayTest {
     private fun freeze(controller: OverlayController, how: Freeze) {
         val view = field("composeView").get(controller) as ComposeView? ?: return
         when (how) {
-            Freeze.COMPOSITION -> (view.compositionContext as Recomposer).cancel()
+            Freeze.COMPOSITION -> (view.rootView.compositionContext as Recomposer).cancel()
             // No further traversal, including one already scheduled (an attached window's first one).
-            Freeze.TRAVERSALS -> view.parent.let { root ->
+            Freeze.TRAVERSALS -> view.rootView.parent.let { root ->
                 FreezableViewRoot.frozen = root
                 root.javaClass.getDeclaredMethod("unscheduleTraversals").apply { isAccessible = true }.invoke(root)
             }
@@ -600,6 +620,79 @@ class InvisibleChipReplayTest {
     }
 
     /**
+     * F1 (Android 16 emulator, 411 dp wide, 2026-12-17): at twice the text size every DiDi card showed no chip. The
+     * placement asked for the 2× plate, 887 px (338 dp), and the window laid it out 840 px wide, so settleWindow never
+     * settled and the draw check took the window down on every frame. 840 px is 320 dp: Android's first offer to a
+     * WRAP_CONTENT window (config_prefDialogWidth), which a ComposeView accepts without saying it is too small. The
+     * frame line of the emulator's Más Rápido card (invented numbers), with the 0.3.1 emulator's density.
+     */
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi")
+    fun `at twice the text size a plate wider than 320 dp is drawn at the size it was placed`() {
+        RuntimeEnvironment.setFontScale(2f)
+        FreezableViewRoot.requestedFrames = true
+        val controller = controller()
+        try {
+            val placed = showWide(controller)
+            assertTrue("the 2× plate is wider than 320 dp: ${placed.size}", placed.size.width > 320 * 2.625)
+            val view = field("composeView").get(controller) as ComposeView
+            assertEquals("the window is as wide as its plate", placed.size, ChipSize(view.rootView.width, view.rootView.height))
+            assertEquals("revealed", 1f, view.alpha)
+            assertEquals(rated.regla.spokenBand, spoken(view))
+            assertFalse(logs().any { "SIZE_CHANGED" in it || "UNDRAWN" in it })
+        } finally { controller.stop(); RuntimeEnvironment.setFontScale(1f) }
+    }
+
+    /**
+     * F1's other half: a window that gives its plate less room than placed, for whatever reason, must never mean no chip
+     * for the whole offer. The plate is placed again within what the window gave: the next smaller scale (A-10's 1.3×).
+     * Here the window is held 800 px wide, as a system that ignores the frame's request would.
+     */
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi")
+    fun `a window narrower than its plate shows the next smaller plate instead of none`() {
+        RuntimeEnvironment.setFontScale(2f)
+        FreezableViewRoot.requestedFrames = true
+        val controller = controller()
+        try {
+            val placed = showWide(controller) { params -> params.width = 800 }
+            assertTrue("a smaller plate, within the 800 px the window gave: ${placed.size}", placed.size.width <= 800)
+            val view = field("composeView").get(controller) as ComposeView
+            assertEquals("revealed", 1f, view.alpha)
+            assertEquals(placed.size, ChipSize(view.width, view.height))
+            assertEquals(rated.regla.spokenBand, spoken(view))
+            assertTrue(logs().any { "chip hidden reason=WINDOW_TOO_SMALL" in it })
+            assertFalse(logs().any { "UNDRAWN" in it })
+        } finally { controller.stop(); RuntimeEnvironment.setFontScale(1f) }
+    }
+
+    /** The emulator's DiDi Más Rápido frame at 2×; [hold] changes the attached window's parameters before its first traversal. */
+    private fun showWide(controller: OverlayController, hold: (WindowManager.LayoutParams) -> Unit = {}): OverlayPlacement.Displayed {
+        val v = OverlayController::class.java.getDeclaredMethod("readViewport", android.view.WindowInsets::class.java)
+            .apply { isAccessible = true }.invoke(controller, null) as OverlayViewport
+        val w = v.bounds.right; val h = v.bounds.bottom
+        val at = System.currentTimeMillis()
+        val g = HostGeometry(didi, "replay", at, v.bounds, HostOrientation.PORTRAIT, HostRect(0, 0, w, 63),
+            HostRect(0, 937, w, h), listOf(HostRect(958, 169, 978, 194), HostRect(430, 2122, 630, 2177),
+                HostRect(905, 118, 1031, 244), HostRect(0, 0, w, 63)), emptyList(), source = HostGeometrySource.OCR_TEXT_BOUNDS,
+            ocrEvidence = HostOcrGeometryEvidence(null, listOf(HostRect(958, 169, 978, 194)),
+                listOf(HostRect(138, 1692, 456, 1740), HostRect(157, 1897, 553, 1961)), false),
+            fareBounds = HostRect(83, 979, 471, 1082), declineControls = listOf(HostRect(905, 118, 1031, 244)))
+        val event = OfferEvent.Parsed(didi, at, OfferCard(platform = didi, fare = 146.8, sessionId = "f1", hostGeometry = g))
+        ShadowLog.clear()
+        render(controller, OverlayVisibility.Reading("f1", event))
+        render(controller, OverlayVisibility.Showing(rated, "f1", event))
+        (field("layoutParams").get(controller) as WindowManager.LayoutParams?)?.let { params ->
+            hold(params)
+            val view = field("composeView").get(controller) as ComposeView
+            context.getSystemService(WindowManager::class.java).updateViewLayout(view.rootView, params)
+        }
+        // State the controller writes at pre-draw (the window's limit) reaches the composition as GlobalSnapshotManager's
+        // posted notification would.
+        repeat(60) { frame(); Snapshot.sendApplyNotifications() }
+        return field("placement").get(controller) as OverlayPlacement.Displayed?
+            ?: error("No chip: ${logs().filter { "chip hidden" in it || "detach" in it }.distinct()}")
+    }
+
+    /**
      * Codex review of WP-AA: a sustained drag must never be taken for a window that stopped. On DiDi a clear strict
      * chip is draggable; each move hides it (pass-through) until its next traversal settles it, reveals it and gives
      * touch back with a flags-only window update. That update requests layout after the traversal was verified, so
@@ -616,7 +709,7 @@ class InvisibleChipReplayTest {
             render(controller, OverlayVisibility.Showing(rated, "ptp", event))
             repeat(40) { frame() }
             val view = field("composeView").get(controller) as ComposeView
-            val params = view.layoutParams as WindowManager.LayoutParams
+            val params = view.rootView.layoutParams as WindowManager.LayoutParams
             val start = field("placement").get(controller) as OverlayPlacement.Displayed
             assertEquals("A clear strict DiDi chip takes touches", 0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
             assertTrue(ShadowLog.getLogsForTag("OverlayController").any { "TEMP DIAG window drawn" in it.msg })
@@ -806,7 +899,7 @@ class InvisibleChipReplayTest {
         assertClearOfCard("the shown notice", claim, shown.notice.card)
         assertEquals("Drawn where placed", claim, replay.screens[view]?.rect)
         assertTrue("Drawn whole", (replay.screens[view]?.ink ?: 0) >= 250)
-        assertTrue("Taps pass through", (view.layoutParams as WindowManager.LayoutParams).flags and
+        assertTrue("Taps pass through", (view.rootView.layoutParams as WindowManager.LayoutParams).flags and
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
         assertTrue(logs().any { "TEMP DIAG window drawn" in it })
         assertEquals("No ledger row", emptyList<mx.kompara.data.db.entity.OfferEntity>(), offers.all())
@@ -1130,7 +1223,7 @@ class InvisibleChipReplayTest {
             states.forEach { render(controller, it) }
             repeat(40) { frame() }
             val view = field("composeView").get(controller) as ComposeView
-            val params = view.layoutParams as WindowManager.LayoutParams
+            val params = view.rootView.layoutParams as WindowManager.LayoutParams
             assertEquals(1f, view.alpha)
             assertEquals(ReglaUnavailable.FARE.spoken, spoken(view))
             assertTrue("The notice takes no touch", params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
@@ -1190,7 +1283,7 @@ class InvisibleChipReplayTest {
         val readiness = ReaderReadinessRepository(object : ReaderMemoryStore {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) = Unit
-        }, Clock.systemUTC()).apply { supportedApps(setOf(uber, didi)); bound(); captureRunning(true) }
+        }, Clock.systemUTC()).apply { disclosure(true); supportedApps(setOf(uber, didi)); bound(); captureRunning(true) }
         return OverlayController(OfferRecorder(offers, CostProfileRepository(costs), settings, NetProfitEngine()),
             settings, OverlayPrefs(store), PresentationRecorder(presentations), readiness).also {
             field("overlayContext").set(it, context)

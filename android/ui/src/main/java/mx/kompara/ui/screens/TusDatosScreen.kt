@@ -80,7 +80,7 @@ internal fun TusDatosContent(state: TusDatosState, onBack: () -> Unit = {}, tele
     if (dialog != null) SettingsConfirmation(
         title = if (dialog == "account") "¿Eliminar tu cuenta?" else "¿Borrar datos del teléfono?",
         body = if (dialog == "account") deletionBody(state.playSubscription)
-            else "Se borran de este teléfono las ofertas, viajes, turnos y resúmenes, los incentivos que escribiste y las copias para compartir. Tu cuenta, tus costos y tus límites se conservan.",
+            else "Se borran de este teléfono las ofertas, viajes, turnos y resúmenes, los incentivos que escribiste y las copias para compartir. Tu cuenta, tus costos y tus límites se conservan. No se puede deshacer.",
         confirm = if (dialog == "account") "Eliminar" else "Borrar", dismiss = { dialog = null },
         accept = { val action = dialog; dialog = null; if (action == "account") delete() else erase() })
 }

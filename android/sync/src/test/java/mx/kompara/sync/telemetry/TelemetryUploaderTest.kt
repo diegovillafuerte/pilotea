@@ -14,6 +14,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.content.OutgoingContent
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import mx.kompara.data.db.dao.FixtureReportDao
@@ -75,7 +78,7 @@ class TelemetryUploaderTest {
 
     /** Build an ApiClient over a MockEngine recording the serialized body of each request. */
     private fun api(
-        handler: MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
         recorder: MutableList<String>,
     ): ApiClient {
         val engine = MockEngine { req ->
@@ -150,6 +153,113 @@ class TelemetryUploaderTest {
         assertEquals(1, outcome.countersUploaded)
         assertFalse(outcome.failed)
         assertTrue(counters.rows.isEmpty())
+    }
+
+    // B-13: the backend adds every body under host, version, spec and day; a variant row sent beside its _total row would
+    // count the same attempts twice. Only the _total row leaves the phone, and the variant row goes with its upload.
+    @Test
+    fun `a variant row is never uploaded beside its total`() = runTest {
+        val counters = FakeCounterDao().apply {
+            put(uberCounter())
+            put(uberCounter(attempts = 4, successes = 4, failures = 0).copy(variant = "surge"))
+        }
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, bodies), { true }, json)
+
+        val outcome = uploader.flush()
+
+        assertEquals(listOf("\"attempts\":10"), bodies.map { Regex("\"attempts\":\\d+").find(it)!!.value })
+        assertEquals(1, outcome.countersUploaded)
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // B-13: counts that arrive while an upload is in flight are sent on the next run, once, never with the acknowledged ones.
+    @Test
+    fun `counts added during an upload are sent once on the next run`() = runTest {
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val bodies = mutableListOf<String>()
+        var arriving = true
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (arriving) { counters.rows[0] = uberCounter(attempts = 11, successes = 8); arriving = false }
+            ok()
+        }, bodies), { true }, json)
+
+        uploader.flush()
+        uploader.flush()
+
+        assertEquals(2, bodies.size)
+        assertTrue(bodies[0], bodies[0].contains("\"attempts\":10"))
+        assertTrue(bodies[1], bodies[1].contains("\"attempts\":1,") && bodies[1].contains("\"successes\":1,") &&
+            bodies[1].contains("\"failures\":0"))
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // B-13 review: WorkManager cancels the worker when connectivity goes while a later POST is pending. A total the
+    // backend acknowledged is taken off before the next POST, so the cancellation can never send it again.
+    @Test
+    fun `an acknowledged total is never sent again when a later upload is cancelled`() = runTest {
+        val didi = uberCounter(attempts = 2, successes = 1, failures = 1).copy(hostPackage = "com.didiglobal.driver")
+        val counters = FakeCounterDao().apply { put(uberCounter()); put(didi) }
+        val bodies = mutableListOf<String>()
+        lateinit var run: Job
+        val uploader = TelemetryUploader(counters, FakeFixtureDao(), api({
+            if (bodies.size == 2) { run.cancel(); awaitCancellation() }
+            ok()
+        }, bodies), { true }, json)
+        run = launch { uploader.flush() }
+        run.join()
+
+        assertTrue(run.isCancelled)
+        assertEquals("Only DiDi's unacknowledged total is left", listOf(didi), counters.rows)
+        val next = mutableListOf<String>()
+        TelemetryUploader(counters, FakeFixtureDao(), api({ ok() }, next), { true }, json).flush()
+        assertEquals(1, next.size)
+        assertTrue(next[0], next[0].contains("com.didiglobal.driver") && next[0].contains("\"attempts\":2"))
+        assertTrue(counters.rows.isEmpty())
+    }
+
+    // "Borrar datos del teléfono" while a count is on its way. The run had already read the whole queue: nothing else it
+    // read leaves the phone, and the count it waited on is not taken off counts recorded after the erase.
+    @Test
+    fun `erasing the phone's data during an upload sends nothing else the run had read`() = runTest {
+        val queue = TelemetryQueueGeneration()
+        val counters = FakeCounterDao().apply { put(uberCounter()); put(uberCounter().copy(dayUtc = "2026-06-02")) }
+        val fixtures = FakeFixtureDao().apply { add(reportRow()) }
+        val after = uberCounter(attempts = 1, successes = 1, failures = 0)
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, fixtures, api({
+            if (bodies.size == 1) {
+                queue.erase { counters.rows.clear(); fixtures.rows.clear() } // the erase
+                counters.put(after) // the next offer read after it
+            }
+            ok()
+        }, bodies), { true }, json, queue)
+
+        uploader.flush()
+
+        assertEquals(1, bodies.size)
+        assertEquals(listOf(after), counters.rows)
+    }
+
+    // Codex final review, Part 1 leftover 9: a worker that starts after the erase advanced the queue's generation but
+    // before Room deleted the rows read the new generation with the old rows, and sent them after the erase succeeded.
+    // Reading the queue now waits for the erase as a whole, so the run finds it empty.
+    @Test
+    fun `an upload that starts during an erase sends nothing it erased`() = runTest {
+        val queue = TelemetryQueueGeneration()
+        val counters = FakeCounterDao().apply { put(uberCounter()) }
+        val fixtures = FakeFixtureDao().apply { add(reportRow()) }
+        val bodies = mutableListOf<String>()
+        val uploader = TelemetryUploader(counters, fixtures, api({ ok() }, bodies), { true }, json, queue)
+        lateinit var run: Job
+        queue.erase {
+            run = launch { uploader.flush() }
+            kotlinx.coroutines.yield() // the worker runs as far as it can before the rows go
+            counters.rows.clear(); fixtures.rows.clear()
+        }
+        run.join()
+
+        assertEquals(emptyList<String>(), bodies)
     }
 
     @Test
@@ -265,16 +375,25 @@ private class FakeCounterDao : TelemetryCounterDao {
     override suspend fun all(): List<TelemetryCounterEntity> = rows.toList()
     override suspend fun count(): Int = rows.size
 
-    override suspend fun deleteIfUnchanged(
+    override suspend fun subtractAcked(
         hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String,
         dayUtc: String, attempts: Long, successes: Long, failures: Long,
-    ): Int {
-        val removed = rows.removeAll {
+    ) {
+        val i = rows.indexOfFirst {
             it.hostPackage == hostPackage && it.hostVersionCode == hostVersionCode &&
-                it.specVersion == specVersion && it.variant == variant && it.dayUtc == dayUtc &&
-                it.attempts == attempts && it.successes == successes && it.failures == failures
+                it.specVersion == specVersion && it.variant == variant && it.dayUtc == dayUtc
         }
-        return if (removed) 1 else 0
+        if (i >= 0) rows[i] = rows[i].let {
+            it.copy(attempts = maxOf(it.attempts - attempts, 0), successes = maxOf(it.successes - successes, 0),
+                failures = maxOf(it.failures - failures, 0))
+        }
+    }
+
+    override suspend fun deleteIfEmpty(hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String, dayUtc: String) {
+        rows.removeAll {
+            it.hostPackage == hostPackage && it.hostVersionCode == hostVersionCode && it.specVersion == specVersion &&
+                it.variant == variant && it.dayUtc == dayUtc && it.attempts == 0L && it.successes == 0L && it.failures == 0L
+        }
     }
 }
 

@@ -8,7 +8,7 @@
 
 import { and, eq, gt } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
-import type { Database } from "../db/client.js";
+import type { Database, Queryable } from "../db/client.js";
 import {
   SESSION_EXPIRY_DAYS,
   generateSessionToken,
@@ -20,7 +20,7 @@ import {
  * is persisted, so the caller must return the raw token to the client now — it
  * cannot be recovered later.
  */
-export async function createSession(db: Database, driverId: string): Promise<string> {
+export async function createSession(db: Queryable, driverId: string): Promise<string> {
   const rawToken = generateSessionToken();
   const tokenHash = sha256Hex(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_EXPIRY_DAYS * 24 * 60 * 60 * 1000);

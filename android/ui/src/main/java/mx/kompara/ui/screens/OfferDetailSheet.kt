@@ -97,6 +97,8 @@ fun OfferDetailContent(model: OfferDetailModel, onReport: () -> Unit, onCancel: 
     // Snackbar is in a dedicated gap above the rows, never on top of a reading or action.
     message?.invoke()
     listOfNotNull(model.fare, model.running, model.other).forEach { LedgerLine(it) }
+    // As Cómo se calculó says it (CalculationSheet).
+    model.note?.let { Text(it, Modifier.padding(top = 6.dp), style = KomparaType.small, color = c.inkSecondary) }
     val links = listOfNotNull(("Quitar de mi día" to onCancel).takeIf { model.cancellableTripId != null },
         ("Avisar que se leyó mal" to onReport).takeIf { reportAvailable })
     if (links.isNotEmpty()) {

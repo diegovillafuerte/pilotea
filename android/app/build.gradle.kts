@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // 0.3.0 is the v4 launch set; codes 23–29 are left for the 0.2.x line that continues on another branch.
-        versionCode = 30
-        versionName = "0.3.0"
+        versionCode = 31
+        versionName = "0.3.1"
         manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 

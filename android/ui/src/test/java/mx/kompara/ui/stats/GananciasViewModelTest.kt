@@ -58,7 +58,7 @@ class GananciasViewModelTest {
             private var value = ReaderMemory()
             override fun load() = value
             override fun save(memory: ReaderMemory) { value = memory }
-        }, Clock.fixed(fixture.afternoon, zone))
+        }, Clock.fixed(fixture.afternoon, zone)).apply { disclosure(true) }
         val store = ViewModelStore()
         var id = 0
         suspend fun seed(offers: Boolean = true) {
@@ -69,7 +69,7 @@ class GananciasViewModelTest {
             day.trips.forEach { db.tripDao().insert(it) }
             day.shifts.forEach { db.shiftDao().insert(it) }
         }
-        fun vm(handle: SavedStateHandle = SavedStateHandle()) = GananciasViewModel(handle, selected, snapshots, reader, prefs, repo, clock, zone)
+        fun vm(handle: SavedStateHandle = SavedStateHandle()) = GananciasViewModel(handle, snapshots, reader, prefs, repo, clock, zone)
             .also { store.put("${id++}", it); jobs += it.viewModelScope.coroutineContext[Job]!! }
         private val jobs = mutableListOf<Job>()
         // Wait for the cleared ViewModels' Room work to finish before @After resets Dispatchers.Main (a concurrent
@@ -121,6 +121,52 @@ class GananciasViewModelTest {
                 vm.resume()
                 assertEquals(HoyMode.DAY, vm.await { it.mode == HoyMode.DAY }.mode)
                 assertFalse(h.reader.state.value.paused)
+            } finally { job.cancel() }
+        }
+    }
+
+    /**
+     * S7: on a phone that reads by sharing the screen (below Android 11, or a measured silent-lane failure) "Ahora no" on
+     * that step leaves nothing to read with. Ganancias says the semáforo is off and offers to continue, as onboarding does.
+     */
+    @Test fun `with screen sharing needed and missing Ganancias says the semáforo is off and offers to continue`() = runBlocking {
+        Harness().use { h ->
+            h.seed(offers = false)
+            ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false); ScreenReaderState.setSilentLaneFailed(true)
+            h.reader.observeEnvironment(true, false); h.reader.bound()
+            val vm = h.vm()
+            val job = launch { vm.uiState.collect() }
+            try {
+                val off = vm.await { it.mode != HoyMode.LOADING }
+                assertEquals(HoyMode.OFF, off.mode)
+                assertEquals(GananciasStatus("Semáforo apagado", "falta otro permiso", StatusGlyph.OFF, false), off.status)
+                assertEquals("Este teléfono necesita otro permiso", off.off!!.headline)
+                assertTrue("F4: it asks for the whole screen", "Elige compartir toda la pantalla, no una sola app." in off.off!!.body)
+                assertEquals("Continuar", off.off!!.primary)
+                assertEquals(OffAction.CAPTURE, off.off!!.action)
+                // Sharing the screen starts: the first day's promise holds again.
+                ScreenReaderState.setRunning(true)
+                assertEquals("Semáforo preparado", vm.await { it.mode == HoyMode.FIRST_DAY }.status!!.title)
+            } finally { job.cancel(); ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneFailed(false) }
+        }
+    }
+
+    /** S1: Android kept the permission after "No acepto"; Ganancias says why nothing is read and opens the disclosure. */
+    @Test fun `after No acepto Ganancias says the semáforo is off and offers the disclosure`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            h.reader.observeEnvironment(true, false); h.reader.bound(); h.reader.captureRunning(true)
+            h.reader.disclosure(false)
+            val vm = h.vm()
+            val job = launch { vm.uiState.collect() }
+            try {
+                val off = vm.await { it.mode != HoyMode.LOADING }
+                assertEquals(HoyMode.OFF, off.mode)
+                // F8: what is missing is the driver's yes, not Android's permission.
+                assertEquals(GananciasStatus("Semáforo apagado", "falta aceptar lo que hace Kompara", StatusGlyph.OFF, false), off.status)
+                assertEquals(ReaderOff("Activa el semáforo", "Para leer tus ofertas, acepta lo que hace Kompara.", "Activar el semáforo",
+                    OffAction.RECOVERY, secondary = false), off.off)
+                assertTrue("C-09: what the driver kept stays one tap away", off.earnings)
             } finally { job.cancel() }
         }
     }
@@ -185,7 +231,68 @@ class GananciasViewModelTest {
             val routed = h.vm(SavedStateHandle(mapOf(GananciasViewModel.ARG_WEEK_START to "2026-10-14")))
             assertEquals(1, routed.period.value)
             assertEquals(LocalDate.parse("2026-10-12"), routed.awaitWeek { it.start == LocalDate.parse("2026-10-12") }.start)
-            assertEquals("2026-10-12", h.selected.week.first())
+            // The dated route carries its own week; it no longer writes a stored choice that a later visit would open on.
+            assertNull(h.selected.week.first())
+        }
+    }
+
+    /**
+     * The Monday notice opens the finished week; an arrow choice holds for its visit. A later visit to Semana opens on
+     * the week in progress: a stored past week used to open every visit after it, until the driver tapped ›.
+     */
+    @Test fun `a later visit opens Semana on the week in progress after the notice's week or an arrow choice`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val notice = h.vm(SavedStateHandle(mapOf(GananciasViewModel.ARG_WEEK_START to "2026-10-12")))
+            assertEquals("Ganaste", notice.awaitWeek { it.start == LocalDate.parse("2026-10-12") }.label)
+            val visit = h.vm()
+            assertEquals(h.fixture.date, visit.awaitWeek().start)
+            visit.step(-1)
+            assertEquals("Ganaste", visit.awaitWeek { it.start == LocalDate.parse("2026-10-12") }.label)
+            val next = h.vm()
+            val week = next.awaitWeek()
+            assertEquals(h.fixture.date, week.start); assertTrue(week.open)
+        }
+    }
+
+    /**
+     * TD-V4-36: a warm return used to keep an arrow's week, so Semana could open on a past week days later. Back in view,
+     * Ganancias keeps a week chosen today after a quick switch away (under 5 minutes); after a longer absence, or on a
+     * later day, it is on the week in progress again. The Monday notice's week follows the same rule.
+     */
+    @Test fun `a chosen week lasts a quick switch away but not a long absence or another day`() = runBlocking {
+        Harness().use { h ->
+            h.seed()
+            val minute = 60_000L
+            val past = LocalDate.parse("2026-10-12")
+            val vm = h.vm()
+            vm.awaitWeek()
+            vm.step(-1)
+            assertEquals(past, vm.awaitWeek { it.start == past }.start)
+            vm.left(); h.now += 4 * minute; vm.returned()
+            assertEquals("a quick switch keeps the choice", past, vm.awaitWeek { it.start == past }.start)
+            vm.left(); h.now += 5 * minute; vm.returned()
+            assertTrue("five minutes away opens the week in progress", vm.awaitWeek { it.start == h.fixture.date }.open)
+
+            // Chosen at 23:58, back at 00:01 the next day: three minutes away, but chosen on an earlier day.
+            h.now = h.fixture.at(h.fixture.date, "23:58").toEpochMilli(); h.snapshots.retry()
+            vm.step(-1)
+            assertEquals(past, vm.awaitWeek { it.start == past }.start)
+            vm.left(); h.now += 3 * minute; vm.returned(); h.snapshots.retry()
+            val tuesday = vm.awaitWeek { it.start == h.fixture.date && it.today == h.fixture.date.plusDays(1) }
+            assertTrue(tuesday.open)
+
+            // The notice's week, and a process restored from its saved state, follow the same rule.
+            h.now = h.fixture.afternoon.toEpochMilli(); h.snapshots.retry()
+            val handle = SavedStateHandle(mapOf(GananciasViewModel.ARG_WEEK_START to "2026-10-12"))
+            val notice = h.vm(handle)
+            assertEquals(past, notice.awaitWeek { it.start == past }.start)
+            notice.left(); h.now += minute; notice.returned()
+            assertEquals(past, notice.awaitWeek { it.start == past }.start)
+            notice.left(); h.now += 30 * minute
+            val restored = h.vm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
+            restored.returned()
+            assertTrue(restored.awaitWeek { it.start == h.fixture.date }.open)
         }
     }
 

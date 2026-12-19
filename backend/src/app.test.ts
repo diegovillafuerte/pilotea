@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { createApp } from "./app.js";
+import { featuresFromEnv, type Features } from "./features.js";
 import { drivers } from "./db/schema.js";
 import { createSession } from "./auth/sessions.js";
 import { makeTestDb, type TestDb } from "./test/db.js";
@@ -115,7 +116,7 @@ describe("POST /v1/telemetry", () => {
       hostPackage: "com.ubercab.driver",
       hostVersion: "4.500.10",
       specVersion: 3,
-      day: "2026-06-09",
+      day: new Date().toISOString().slice(0, 10),
     };
     const r1 = await app.request("/v1/telemetry", {
       method: "POST",
@@ -141,5 +142,103 @@ describe("GET /v1/parser-configs", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { configs: unknown[] };
     expect(body.configs).toEqual([]);
+  });
+});
+
+describe("routers the 0.3.x app does not call", () => {
+  const dormant: [keyof Features, string, string][] = [
+    ["imports", "POST", "/v1/imports"],
+    ["billing", "POST", "/v1/subscriptions/sync"],
+    ["billing", "POST", "/v1/rtdn"],
+    ["referrals", "GET", "/v1/referrals/mine"],
+    ["referrals", "POST", "/v1/referrals/redeem"],
+    ["referrals", "GET", "/v1/admin/partners"],
+    ["referrals", "POST", "/v1/admin/partners"],
+  ];
+  const none: Features = { imports: false, billing: false, referrals: false };
+
+  it("are off unless their variable is exactly \"true\"", () => {
+    expect(featuresFromEnv({})).toEqual(none);
+    expect(featuresFromEnv({ ENABLE_IMPORTS: "1", ENABLE_BILLING: "yes", ENABLE_REFERRALS: "TRUE" })).toEqual(
+      none,
+    );
+    expect(
+      featuresFromEnv({ ENABLE_IMPORTS: "true", ENABLE_BILLING: "true", ENABLE_REFERRALS: "true" }),
+    ).toEqual({ imports: true, billing: true, referrals: true });
+  });
+
+  it.each(dormant)("%s off: %s %s answers 404", async (_feature, method, path) => {
+    const off = createApp(db as unknown as Parameters<typeof createApp>[0], undefined, undefined, none);
+    const res = await off.request(path, {
+      method,
+      headers: { "content-type": "application/json", ...BEARER },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it.each(dormant)("%s on: %s %s is served", async (feature, method, path) => {
+    const on = createApp(db as unknown as Parameters<typeof createApp>[0], undefined, undefined, {
+      ...none,
+      [feature]: true,
+    });
+    const res = await on.request(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    });
+    expect(res.status).not.toBe(404);
+  });
+});
+
+describe("request body bounds", () => {
+  it("refuses a JSON body over 64 KiB before parsing it", async () => {
+    const res = await app.request("/v1/telemetry", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hostPackage: "x".repeat(70 * 1024) }),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it("refuses an import whose declared size is over two files' limit", async () => {
+    const on = createApp(db as unknown as Parameters<typeof createApp>[0], undefined, undefined, {
+      imports: true,
+      billing: false,
+      referrals: false,
+    });
+    const res = await on.request("/v1/imports", {
+      method: "POST",
+      headers: {
+        ...BEARER,
+        "content-type": "multipart/form-data; boundary=x",
+        "content-length": String(22 * 1024 * 1024),
+      },
+      body: "--x--",
+    });
+    expect(res.status).toBe(413);
+  });
+});
+
+describe("production configuration", () => {
+  it("refuses to build the app on development or sandbox sign-in, or development storage", () => {
+    const saved = { ...process.env };
+    try {
+      for (const key of Object.keys(process.env)) {
+        if (key.startsWith("TWILIO_") || key.startsWith("R2_")) delete process.env[key];
+      }
+      process.env.NODE_ENV = "production";
+      expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(/TWILIO_/);
+      process.env.TWILIO_ACCOUNT_SID = "AC123";
+      process.env.TWILIO_AUTH_TOKEN = "tok";
+      expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(
+        /TWILIO_WHATSAPP_FROM, TWILIO_TEMPLATE_SID/,
+      );
+      process.env.TWILIO_WHATSAPP_FROM = "whatsapp:+1";
+      process.env.TWILIO_TEMPLATE_SID = "HXapproved";
+      expect(() => createApp(db as unknown as Parameters<typeof createApp>[0])).toThrow(/R2_/);
+    } finally {
+      process.env = saved;
+    }
   });
 });

@@ -15,6 +15,11 @@ class FunnelCountersTest {
             "onboarding_funnel_disclosure_accepted",
             FunnelCounters.key(OnboardingStep.DISCLOSURE_ACCEPTED),
         )
+        // S1: the settings decode reads 0.1.x's disclosure answer from these two counters.
+        assertEquals(mx.kompara.data.settings.SettingsSerialization.KEY_LEGACY_DISCLOSURE_ACCEPTED,
+            FunnelCounters.key(OnboardingStep.DISCLOSURE_ACCEPTED))
+        assertEquals(mx.kompara.data.settings.SettingsSerialization.KEY_LEGACY_DISCLOSURE_DECLINED,
+            FunnelCounters.key(OnboardingStep.DISCLOSURE_DECLINED))
         // Every step has a distinct key.
         val keys = OnboardingStep.entries.map { FunnelCounters.key(it) }
         assertEquals(keys.size, keys.toSet().size)

@@ -5,7 +5,8 @@
  * (see src/test/db.ts) so DB tests run with zero infrastructure.
  */
 
-import { drizzle } from "drizzle-orm/postgres-js";
+import { drizzle, type PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
+import type { PgDatabase } from "drizzle-orm/pg-core";
 import postgres from "postgres";
 import * as schema from "./schema.js";
 
@@ -32,3 +33,6 @@ export function getDb() {
 }
 
 export type Database = ReturnType<typeof getDb>;
+
+/** The database or a transaction open on it: what code that only runs queries needs. */
+export type Queryable = PgDatabase<PostgresJsQueryResultHKT, typeof schema>;

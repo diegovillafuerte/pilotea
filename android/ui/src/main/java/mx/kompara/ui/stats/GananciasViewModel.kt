@@ -12,6 +12,7 @@ import mx.kompara.data.service.ReaderReadinessRepository
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.metrics.PeriodMoneyRepository
 import mx.kompara.ui.notifications.NotificationAsk
+import mx.kompara.ui.service.captureConsentNeeded
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -25,30 +26,31 @@ import javax.inject.Inject
 @HiltViewModel
 class GananciasViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
-    private val selectedPeriod: SelectedPeriod,
     private val snapshots: TodaySnapshots,
     private val reader: ReaderReadinessRepository,
     private val settings: SettingsRepository,
     repository: PeriodMoneyRepository,
-    clock: AppClock,
-    zone: ZoneId,
+    private val clock: AppClock,
+    private val zone: ZoneId,
 ) : ViewModel() {
     /** 0 Hoy, 1 Semana. A dated week route opens on Semana. */
     val period = savedStateHandle.getStateFlow(PERIOD, if (savedStateHandle.get<String>(ARG_WEEK_START) != null) 1 else 0)
     val weekSheet = savedStateHandle.getStateFlow(WEEK_SHEET, false)
     private val initialWeek = SelectedPeriod.resolve(savedStateHandle[ARG_WEEK_START], Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate())
-    init {
-        // Consume a dated route once; later visits keep the shared choice.
-        if (savedStateHandle.get<String>(ARG_WEEK_START) != null && savedStateHandle.get<Boolean>(WEEK_ARG_CONSUMED) != true) {
-            viewModelScope.launch { selectedPeriod.select(initialWeek); savedStateHandle[WEEK_ARG_CONSUMED] = true }
-        }
-    }
+    /**
+     * This visit's week: a dated route's (the Monday notice), then the arrows'; null follows the week in progress. Kept
+     * for the visit only ([returned]): a stored past week used to open every later visit on a closed week.
+     */
+    private val chosenWeek = savedStateHandle.getStateFlow<String?>(WEEK_CHOICE, savedStateHandle[ARG_WEEK_START])
+    /** When the week was chosen: the notice's when this screen opened, an arrow's when tapped. */
+    init { if (!savedStateHandle.contains(CHOSEN_AT)) savedStateHandle[CHOSEN_AT] = clock.nowMs() }
 
-    val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings) { result, readiness, prefs ->
-        result.fold({ GananciasStats.of(it, readiness, prefs) }, { GananciasUiState(HoyMode.ERROR) })
+    /** S7: onboarding's screen-sharing condition, so Ganancias never calls a phone with nothing to read with prepared. */
+    val uiState: StateFlow<GananciasUiState> = combine(snapshots.state, reader.state, settings.settings, captureConsentNeeded) { result, readiness, prefs, capture ->
+        result.fold({ GananciasStats.of(it, readiness, prefs, capture) }, { GananciasUiState(HoyMode.ERROR) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GananciasUiState())
 
-    private val weekData: Flow<WeekUiState> = combine(selectedPeriod.week, snapshots.state) { selected, today -> selected to today }
+    private val weekData: Flow<WeekUiState> = combine(chosenWeek, snapshots.state) { selected, today -> selected to today }
         .flatMapLatest { (selected, today) ->
             val window = today.getOrNull()?.today?.money?.window
                 ?: return@flatMapLatest flowOf(WeekUiState(initialWeek, loading = false, error = true))
@@ -71,11 +73,29 @@ class GananciasViewModel @Inject constructor(
     fun notificationsAnswered() { viewModelScope.launch { settings.setNotificationsAsked() } }
 
     fun selectPeriod(index: Int) { savedStateHandle[PERIOD] = index }
-    /** One week back or forward; never past the current week. */
+    /** One week back or forward; never past the current week, which is followed rather than dated. */
     fun step(offset: Long) {
         val state = week.value
         val next = state.weekStart.plusWeeks(offset)
-        if (state.week?.today?.monday()?.let { next > it } != true) viewModelScope.launch { selectedPeriod.select(next) }
+        val current = state.week?.today?.monday()
+        if (current?.let { next > it } != true) {
+            savedStateHandle[WEEK_CHOICE] = next.takeIf { it != current }?.toString()
+            savedStateHandle[CHOSEN_AT] = clock.nowMs()
+        }
+    }
+    /** TD-V4-36: Ganancias (or the notice's week) left the screen: another tab, a day, another app. */
+    fun left() { savedStateHandle[LEFT_AT] = clock.nowMs() }
+    /**
+     * TD-V4-36: back on screen, the chosen week (an arrow's or the Monday notice's) is kept only if it was chosen today and
+     * the screen was away less than [KEEP_CHOICE_MS]; otherwise Semana is on the week in progress again. A warm return
+     * used to keep it, so Semana could open on a past week days later.
+     */
+    fun returned() {
+        val leftAt = savedStateHandle.remove<Long>(LEFT_AT) ?: return
+        val now = clock.nowMs()
+        fun day(at: Long) = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        val chosenAt = savedStateHandle.get<Long>(CHOSEN_AT) ?: now
+        if (now - leftAt >= KEEP_CHOICE_MS || day(chosenAt) != day(now)) savedStateHandle[WEEK_CHOICE] = null
     }
     fun showWeekCalculation(show: Boolean) { savedStateHandle[WEEK_SHEET] = show }
     fun retry() = snapshots.retry()
@@ -86,7 +106,11 @@ class GananciasViewModel @Inject constructor(
         const val ARG_WEEK_START = "weekStart"
         private const val PERIOD = "gananciasPeriod"
         private const val WEEK_SHEET = "weekCalculation"
-        private const val WEEK_ARG_CONSUMED = "weekArgConsumed"
+        private const val WEEK_CHOICE = "weekChoice"
+        private const val CHOSEN_AT = "weekChosenAt"
+        private const val LEFT_AT = "weekLeftAt"
+        /** A switch to another app (or tab) and back within this keeps the chosen week. */
+        const val KEEP_CHOICE_MS = 5 * 60_000L
     }
 }
 

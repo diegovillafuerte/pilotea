@@ -18,6 +18,7 @@ import mx.kompara.parsers.model.HostRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -115,8 +116,17 @@ class OfferFramePipelineUnreadNoticeTest {
         assertEquals("No offer reaches the lifecycle", emptyList<LifecycleSignal>(), result.signals)
         assertEquals(1, result.logs.count { it.startsWith("offer visibility: UNREAD_NOTICE_SHOWN") })
         assertTrue(result.logs.toString(), result.logs.any { it == "offer visibility: UNREAD_NOTICE_SHOWN; frames=3 spanMs=1800" })
-        for (line in result.logs) assertFalse("an amount or text logged: $line",
-            "109" in line || "9.99" in line || "Colonia" in line || "Calle" in line)
+        for (line in result.logs) assertFalse("an amount or text logged: $line", loggedAmountOrText(line))
+    }
+
+    /** The card's amounts as numbers of their own (never digits of a longer one) or its address words, in a log line. */
+    private fun loggedAmountOrText(line: String) =
+        Regex("""(?<![\d.])(109|9\.99)(?!\d)""").containsMatchIn(line) || "Colonia" in line || "Calle" in line
+
+    // A diagnostic line carries the frame's wall-clock time: "109" inside it is no amount.
+    @Test fun `the logged-amount check reads amounts, never digits inside a timestamp`() {
+        assertFalse(loggedAmountOrText("frame at=1781109234567 gapMs=900 sid=1093"))
+        assertTrue(listOf("fare=109.0", "\$109", "\$9.99/km", "Colonia").all(::loggedAmountOrText))
     }
 
     @Test fun `at the S25's 850 ms cadence the fourth frame shows it`() {
@@ -167,11 +177,24 @@ class OfferFramePipelineUnreadNoticeTest {
         }
     }
 
+    /** C-08: the notice is remembered by the reader (once, with the frame that showed it), so Ganancias can say a card went unread. */
+    @Test fun `a shown notice is remembered by the reader, and nothing before it is`() {
+        val readiness = reader()
+        val result = run(frames(contradictory, 2), readiness = readiness)
+        assertTrue(result.allNotices().isEmpty())
+        assertNull("no notice yet", readiness.state.value.lastUnreadAt)
+        val shown = run(frames(contradictory, 4), readiness = readiness)
+        val first = shown.events.flatten().filterIsInstance<OfferEvent.Unreadable>().first().timestampMs
+        assertEquals(first, readiness.state.value.lastUnreadAt)
+        assertNull("a notice is not a read", readiness.state.value.apps.getValue(uber).lastReadAt)
+    }
+
     @Test fun `with the reader not allowed to read the host it never shows`() {
         val readiness = ReaderReadinessRepository(object : ReaderMemoryStore {
             override fun load() = ReaderMemory()
             override fun save(memory: ReaderMemory) = Unit
         }, java.time.Clock.systemUTC()).apply {
+            disclosure(true)
             bound()
             supportedApps(setOf(DidiOcrParser.DIDI_PACKAGE))
         }
@@ -284,7 +307,7 @@ class OfferFramePipelineUnreadNoticeTest {
     private fun reader() = ReaderReadinessRepository(object : ReaderMemoryStore {
         override fun load() = ReaderMemory()
         override fun save(memory: ReaderMemory) = Unit
-    }, java.time.Clock.systemUTC()).apply { bound(); supportedApps(setOf(uber, DidiOcrParser.DIDI_PACKAGE)) }
+    }, java.time.Clock.systemUTC()).apply { disclosure(true); bound(); supportedApps(setOf(uber, DidiOcrParser.DIDI_PACKAGE)) }
 
     private fun hidden(events: List<OfferEvent>) = listOf<OfferEvent>(OfferEvent.NoCard(uber,
         (events.single() as OfferEvent.NoCard).timestampMs, OfferEvent.Reason.CONFIRMED_ABSENCE))

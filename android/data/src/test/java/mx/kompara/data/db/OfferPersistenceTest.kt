@@ -130,6 +130,59 @@ class OfferPersistenceTest {
         } finally { db.close() }
     }
 
+    // A-04 on the real schema, across a reopen: a later acceptance while trip A is open gets its own row;
+    // A keeps its money and no end time, leaves the open set, and counts as taken, not under way.
+    @Test fun `a superseded trip keeps its money and no end and leaves the open set`() = runTest {
+        val name = "trip-supersede"
+        context.deleteDatabase(name)
+        fun open() = Room.databaseBuilder(context, KomparaDatabase::class.java, name).build()
+        var db = open()
+        try {
+            val a = db.offerDao().insert(offer("a"))
+            val b = db.offerDao().insert(offer("b").copy(seenAt = at + 600_000, fareMxn = 90.0))
+            fun trip(offer: Long, start: Long) = TripEntity(offerId = offer, startedAt = start, platform = "UBER",
+                grossMxn = null, distanceKm = null, durationMin = null, lifecycle = "ACCEPTED_ESTIMATE")
+            val tripA = db.tripDao().accept(trip(a, at + 5_000))
+            db.close(); db = open()
+            val tripB = db.tripDao().acceptSuperseding(db.tripDao().latestOpen("UBER")!!, trip(b, at + 605_000))
+            db.close(); db = open()
+            assertEquals(tripB, db.tripDao().latestOpen("UBER")!!.id)
+            val superseded = db.tripDao().findById(tripA)!!
+            assertEquals("END_UNOBSERVED", superseded.lifecycle)
+            assertNull(superseded.endedAt)
+            assertEquals(148.0, superseded.grossMxn!!, 0.0)
+            assertTrue(db.tripDao().cancel(tripB, at + 700_000, "OBSERVED_HOST"))
+            assertNull("A is never open again", db.tripDao().latestOpen("UBER"))
+            assertEquals(148.0, db.tripDao().observeGrossSince(at).first(), 0.0)
+            val income = capturedIncomeRecords(db.tripDao().startedBetween(at, at + 800_000),
+                db.offerDao().seenBetween(at, at + 800_000), at + 800_000, zone)
+            assertEquals(listOf("trip:$tripA"), income.map { it.id })
+            assertEquals(0, income.single().inProgress)
+        } finally { db.close(); context.deleteDatabase(name) }
+    }
+
+    // Codex 3, finding 2 on the real schema: a shift's reconciliation retires every trip still open from before it (another
+    // shift's, or a row with no shift that started before it), each with its money and no end, and leaves its own open.
+    @Test fun `a shift's reconciliation retires only the trips open from before it`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
+        try {
+            val dao = db.tripDao()
+            fun trip(shift: Long?, start: Long, platform: String) = TripEntity(shiftId = shift, startedAt = start,
+                platform = platform, grossMxn = 80.0, distanceKm = 8.0, durationMin = 20.0, lifecycle = "ACCEPTED_ESTIMATE")
+            val earlier = listOf(dao.insert(trip(1, at, "DIDI")), dao.insert(trip(null, at + 1_000, "UBER")))
+            val own = listOf(dao.insert(trip(2, at + 60_000, "DIDI")), dao.insert(trip(null, at + 61_000, "UBER")))
+            assertTrue(dao.endOpenBefore(2, at + 50_000))
+            assertEquals(own, dao.allOpen().map { it.id })
+            for (id in earlier) {
+                val trip = dao.findById(id)!!
+                assertEquals("END_UNOBSERVED", trip.lifecycle)
+                assertNull(trip.endedAt)
+                assertEquals(80.0, trip.grossMxn!!, 0.0)
+            }
+            assertFalse("Nothing left from before the shift", dao.endOpenBefore(2, at + 50_000))
+        } finally { db.close() }
+    }
+
     @Test fun `resolving a pending snapshot preserves concurrently recovered money and newer observations`() = runTest {
         val db = Room.inMemoryDatabaseBuilder(context, KomparaDatabase::class.java).build()
         try {

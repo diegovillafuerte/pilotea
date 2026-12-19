@@ -13,11 +13,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mx.kompara.billing.EntitlementRepository
 import mx.kompara.data.db.dao.LocalDataDao
+import mx.kompara.data.service.DebugRecordings
 import mx.kompara.data.service.ReaderReadinessRepository
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.sync.auth.AuthRepository
 import mx.kompara.sync.auth.SessionState
 import mx.kompara.sync.privacy.UploadPrivacy
+import mx.kompara.ui.notifications.SummaryDelivery
 import java.io.File
 import javax.inject.Inject
 
@@ -26,18 +28,23 @@ class LocalHistoryEraser @Inject constructor(
     private val settings: SettingsRepository,
     private val reader: ReaderReadinessRepository,
     private val uploads: UploadPrivacy,
+    private val summaries: SummaryDelivery,
     @ApplicationContext private val context: Context,
 ) {
-    suspend fun erase() {
-        uploads.revoke(deleting = true)
-        reader.forgetHistory()
-        localData.eraseHistory()
+    suspend fun erase() = summaries.erase {
+        // TD-V4-33: phone data only. "Enviar conteos de lectura" stays as the driver left it; the counts and reports
+        // waiting to go are history and go with it. Deleting the account still turns the counts off (AuthRepository).
+        uploads.contribution(false)
+        // Codex final review, finding 1: an offer, signal or count the reader saw before this, still on its way to the
+        // ledger (a busy database), is never written after it.
+        reader.forgetHistory { uploads.endQueuedUploads { localData.eraseHistory() } }
         settings.selectWeekStart(null)
         withContext(Dispatchers.IO) {
             for (directory in listOf("share_cards", "fiscal_reports")) {
                 val file = File(context.cacheDir, directory)
                 check(!file.exists() || file.deleteRecursively()) { "Could not erase export" }
             }
+            check(DebugRecordings.erase(context.getExternalFilesDir(null))) { "Could not erase recordings" }
         }
     }
 }

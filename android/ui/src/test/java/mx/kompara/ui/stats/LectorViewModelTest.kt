@@ -6,6 +6,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.*
 import mx.kompara.data.service.*
+import mx.kompara.ui.components.StatusGlyph
 import mx.kompara.ui.fixtures.DayFixture
 import mx.kompara.ui.screens.LectorViewModel
 import org.junit.*
@@ -19,8 +20,8 @@ import java.time.*
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LectorViewModelTest {
-    @Before fun before() { Dispatchers.setMain(Dispatchers.Unconfined); ScreenReaderState.setSilentLaneFailed(false); ScreenReaderState.setRunning(false) }
-    @After fun after() { Dispatchers.resetMain(); ScreenReaderState.setSilentLaneFailed(false); ScreenReaderState.setRunning(false) }
+    @Before fun before() { Dispatchers.setMain(Dispatchers.Unconfined); ScreenReaderState.setSilentLaneFailed(false); ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false) }
+    @After fun after() { Dispatchers.resetMain(); ScreenReaderState.setSilentLaneFailed(false); ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false) }
     @Test fun `live readiness and the capture fallback share real sources and a stored pause turns back on`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val f = DayFixture(context); val day = f.day()
@@ -31,9 +32,15 @@ class LectorViewModelTest {
             override fun save(memory: ReaderMemory) { value = memory }
         }, Clock.fixed(day.money.window.asOf, f.fixture.zone))
         reader.observeEnvironment(true, false); reader.supportedApps(setOf(ReaderReadinessReducer.UBER, ReaderReadinessReducer.DIDI)); reader.bound(); reader.captureRunning(true)
+        reader.disclosure(true)
         ScreenReaderState.setRunning(true)
         reader.readOffer(ReaderReadinessReducer.UBER, "live", at("14:32"), reader.captureToken())
-        val vm = LectorViewModel(reader, WeekClock(f.fixture.zone))
+        val vm = LectorViewModel(reader, WeekClock(f.fixture.zone), mx.kompara.data.settings.SettingsRepository(object :
+            androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+            override val data = MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
+            override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) ->
+                androidx.datastore.preferences.core.Preferences) = transform(data.value).also { data.value = it }
+        }))
         val store = ViewModelStore(); store.put("reader", vm)
         val collect = launch { vm.state.collect() }
         suspend fun await(predicate: (SemaforoState) -> Boolean = { true }) = withTimeout(10_000) { vm.state.filterNotNull().first(predicate) }
@@ -41,13 +48,14 @@ class LectorViewModelTest {
             assertEquals("Semáforo funcionando", await().title)
             assertNull(await().primary)
             assertEquals("Leyó tu última oferta · 14:32", await().apps.first().detail)
-            // A manual retry follows the actual owner even before a silent failure is reported.
-            ScreenReaderState.setRunning(false)
-            assertFalse(ScreenReaderState.silentLaneFailed.value)
-            assertEquals(SemaforoAction.CAPTURE, await { it.primary == SemaforoAction.CAPTURE }.primary)
-            ScreenReaderState.setRunning(true)
-            assertNull(await { it.primary == null }.primary)
+            // S7: the silent lane failed and nothing shares the screen: off, with Ganancias' cause and button.
             ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneFailed(true)
+            val capture = await { it.primary == SemaforoAction.CAPTURE }
+            assertEquals("Semáforo apagado", capture.title); assertEquals(StatusGlyph.OFF, capture.glyph)
+            assertEquals("Este teléfono necesita otro permiso", capture.detail)
+            ScreenReaderState.setRunning(true)
+            assertEquals("Semáforo funcionando", await { it.primary == null }.title)
+            ScreenReaderState.setRunning(false)
             assertEquals(SemaforoAction.CAPTURE, await { it.primary == SemaforoAction.CAPTURE }.primary)
             reader.observeEnvironment(false, false)
             assertEquals("Sin permiso, no leemos ofertas", await { it.primary == SemaforoAction.PERMISSION }.apps.first().detail)
@@ -57,6 +65,39 @@ class LectorViewModelTest {
             vm.resume()
             assertNotEquals(SemaforoAction.RESUME, await { it.primary != SemaforoAction.RESUME }.primary)
             assertFalse(reader.state.value.paused)
+        } finally { collect.cancelAndJoin(); val job = vm.viewModelScope.coroutineContext[Job]!!; store.clear(); job.join() }
+    }
+
+    /**
+     * S7: the Semáforo screen, Ajustes and Ganancias share onboarding's screen-sharing condition. On Android 11+ the silent
+     * lane is the reader until it fails; before the service binds nothing runs yet, and there is no screen sharing to ask
+     * for: prepared, as Ganancias says. Once the lane failed with nothing sharing the screen, all three say off.
+     */
+    @Test fun `the Semáforo screen asks to share the screen exactly when Ganancias and Ajustes do`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val f = DayFixture(context); val day = f.day()
+        val reader = ReaderReadinessRepository(object : ReaderMemoryStore {
+            private var value = ReaderMemory()
+            override fun load() = value
+            override fun save(memory: ReaderMemory) { value = memory }
+        }, Clock.fixed(day.money.window.asOf, f.fixture.zone))
+        reader.observeEnvironment(true, false); reader.supportedApps(setOf(ReaderReadinessReducer.UBER)); reader.disclosure(true)
+        val vm = LectorViewModel(reader, WeekClock(f.fixture.zone), mx.kompara.data.settings.SettingsRepository(object :
+            androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> {
+            override val data = MutableStateFlow(androidx.datastore.preferences.core.emptyPreferences())
+            override suspend fun updateData(transform: suspend (androidx.datastore.preferences.core.Preferences) ->
+                androidx.datastore.preferences.core.Preferences) = transform(data.value).also { data.value = it }
+        }))
+        val store = ViewModelStore(); store.put("reader", vm)
+        val collect = launch { vm.state.collect() }
+        suspend fun await(predicate: (SemaforoState) -> Boolean = { true }) = withTimeout(10_000) { vm.state.filterNotNull().first(predicate) }
+        try {
+            val prepared = await { it.title == "Semáforo preparado" }
+            assertNull(prepared.primary); assertEquals("Tu primera oferta lo confirma", prepared.detail)
+            assertEquals("Preparado · permiso listo", settingsReaderText(reader.state.value))
+            ScreenReaderState.setSilentLaneFailed(true)
+            val off = await { it.primary == SemaforoAction.CAPTURE }
+            assertEquals("Semáforo apagado", off.title); assertEquals(StatusGlyph.OFF, off.glyph)
         } finally { collect.cancelAndJoin(); val job = vm.viewModelScope.coroutineContext[Job]!!; store.clear(); job.join() }
     }
 }

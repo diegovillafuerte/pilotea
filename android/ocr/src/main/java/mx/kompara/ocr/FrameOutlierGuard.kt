@@ -29,7 +29,8 @@ import kotlin.math.min
  */
 class FrameOutlierGuard(private val windowMs: Long = WINDOW_MS) {
 
-    private data class Sample(
+    /** One recorded reading; [atMs] is monotonic. */
+    data class Sample(
         val fare: Double?,
         val pickupKm: Double?,
         val tripKm: Double?,
@@ -53,6 +54,18 @@ class FrameOutlierGuard(private val windowMs: Long = WINDOW_MS) {
 
     /** Forget the session (card left the screen / capture torn down) so the next offer is judged fresh. */
     fun reset() = window.clear()
+
+    /** F2: the recorded readings, for the next reader to judge the same offer by ([restore]). */
+    fun window(): List<Sample> = window.toList()
+
+    /**
+     * F2: the stopped reader's readings of the offer this reader continues, older than any of its own, judge its frames
+     * as they would have without the restart; expired ones leave at the next [accept]. Adding them twice adds nothing.
+     */
+    fun restore(earlier: List<Sample>) {
+        val oldest = window.firstOrNull()?.atMs ?: Long.MAX_VALUE
+        earlier.filter { it.atMs < oldest }.asReversed().forEach(window::addFirst)
+    }
 
     /** A positive value is a gross outlier when it differs from the window median by ≥ [OUTLIER_FACTOR]×. */
     private fun isGrossOutlier(value: Double?, priors: List<Double>): Boolean {

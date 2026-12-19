@@ -59,18 +59,21 @@ data class OfferRowModel(
     val evaluation: OfferEvaluation? = null,
 ) {
     val inProgress: Boolean get() = lifecycle == TripLifecycle.ACCEPTED_ESTIMATE || lifecycle == TripLifecycle.IN_PROGRESS
+    /** Taken and no longer under way: finished, or its end went unseen before the next acceptance. */
+    val taken: Boolean get() = (lifecycle == TripLifecycle.FINISHED || lifecycle == TripLifecycle.END_UNOBSERVED) &&
+        outcome == OfferOutcome.ACCEPTED
     val outcomeLabel: String get() = when {
         lifecycle == TripLifecycle.CANCELLED || outcome == OfferOutcome.CANCELLED -> "Se canceló"
         inProgress -> "En curso"
         evaluation?.unavailableReason == "FARE" -> "Sin lectura"
-        lifecycle == TripLifecycle.FINISHED && outcome == OfferOutcome.ACCEPTED -> "La tomaste"
+        taken -> "La tomaste"
         outcome in setOf(OfferOutcome.NOT_TAKEN, OfferOutcome.DECLINED, OfferOutcome.EXPIRED) -> "Se fue sin tomar"
         else -> "Sin confirmar"
     }
     val contributionLabel: String? get() = when {
         evaluation?.contribution == null -> null
         inProgress -> "Te deja"
-        lifecycle == TripLifecycle.FINISHED && outcome == OfferOutcome.ACCEPTED -> "Te dejó"
+        taken -> "Te dejó"
         outcome in setOf(OfferOutcome.NOT_TAKEN, OfferOutcome.DECLINED, OfferOutcome.EXPIRED) -> "Te habría dejado"
         else -> null
     }

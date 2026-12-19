@@ -12,6 +12,8 @@ import mx.kompara.sync.auth.*
 import mx.kompara.ui.components.StatusGlyph
 import mx.kompara.ui.format.Formatters
 import mx.kompara.ui.format.spanishDate
+import mx.kompara.ui.service.captureConsentNeeded
+import mx.kompara.ui.service.captureMissing
 import mx.kompara.ui.service.statusGlyph
 import java.time.*
 import javax.inject.Inject
@@ -31,9 +33,14 @@ fun accountSummary(phone: String?, city: City?): String = listOfNotNull(
     city?.displayName).joinToString(" · ")
 fun costDate(date: LocalDate, today: LocalDate = date) = date.format(spanishDate(
     if (date.year == today.year) "EEEE d MMM" else "EEEE d MMM yyyy"))
-fun settingsReaderText(reader: ReaderReadiness): String = when (reader.phase) {
-    ReaderPhase.OFF -> if (reader.permission == false) "Apagado · falta el permiso" else "Apagado · sin lectura"
-    ReaderPhase.PREPARED -> if (reader.permission == true) "Preparado · permiso listo" else "Comprobando el permiso"
+/** [captureMissing]: S7, the screen sharing this phone reads with is missing; Ganancias says "falta otro permiso" too. */
+fun settingsReaderText(reader: ReaderReadiness, captureMissing: Boolean = false): String =
+    if (captureMissing && reader.phase != ReaderPhase.OFF) "Apagado · falta otro permiso" else when (reader.phase) {
+    ReaderPhase.OFF -> if (reader.disclosureAccepted == false) "Apagado · $DISCLOSURE_MISSING"
+        else if (reader.permission == false) "Apagado · falta el permiso" else "Apagado · sin lectura"
+    // TD-V4-17: before a read can raise ATTENTION, a restricted battery is said here too, as on Ganancias.
+    ReaderPhase.PREPARED -> if (reader.permission != true) "Comprobando el permiso"
+        else if (reader.batteryRestricted) "Preparado · batería con restricciones" else "Preparado · permiso listo"
     ReaderPhase.WORKING -> "Funcionando"
     ReaderPhase.ATTENTION -> "Batería con restricciones · aún funciona"
     ReaderPhase.PAUSED -> "Apagado · lo detuviste"
@@ -57,11 +64,12 @@ class AjustesViewModel @Inject constructor(
         costsSummary(schedule.runningAt(now.toEpochMilli())?.inputs?.costPerKm, schedule.carAt(now.atZone(zone).toLocalDate())?.weeklyMxn)
     }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val state = refresh.flatMapLatest { combine(settingsRepository.settings, money, reader.state, auth.sessionState) { prefs, costsLabel, ready, session ->
+    val state = refresh.flatMapLatest { combine(settingsRepository.settings, money, reader.state, auth.sessionState, captureConsentNeeded) { prefs, costsLabel, ready, session, needsCapture ->
         val driver = (session as? SessionState.Authenticated)?.driver
+        val capture = ready.captureMissing(needsCapture)
         AjustesState(
             limits = ThresholdEditor.summary(LimitDraft.from(prefs.effectiveThreshold, prefs.preferredMetric, prefs.rateBasis)),
-            costs = costsLabel, reader = settingsReaderText(ready), glyph = ready.statusGlyph(),
+            costs = costsLabel, reader = settingsReaderText(ready, capture), glyph = ready.statusGlyph(capture),
             account = accountSummary(driver?.phone, driver?.city?.let { City.fromKey(it) } ?: prefs.city.takeIf { prefs.cityChosen }),
             signedIn = driver != null,
             firstPermission = ready.permission == false && ready.apps.values.none { it.lastReadAt != null } && ready.incident == null,

@@ -16,6 +16,13 @@ data class ReaderMemory(
     val incident: ReaderIncident? = null,
     val suppressionDate: LocalDate? = null,
     val suppressionCount: Int = 0,
+    /** C-08: when the reader last showed "Sin lectura" for a card it could not read; never a financial record. */
+    val lastUnread: Long? = null,
+    /**
+     * Screen capture was running when last seen and was not stopped on purpose. Below Android 11 the screen sharing
+     * ends with the process, so a bind that finds none is then a stopped capture ([ReaderReadinessRepository.captureNotRestored]).
+     */
+    val captureWasRunning: Boolean = false,
 )
 data class ReaderSignals(
     val permission: Boolean? = null,
@@ -24,6 +31,8 @@ data class ReaderSignals(
     val captureRunning: Boolean? = null,
     val batteryRestricted: Boolean = false,
     val supportedApps: Set<String> = emptySet(),
+    /** The driver's answer to the screen-reading disclosure; null until the stored answer loads. Only a yes reads. */
+    val disclosure: Boolean? = null,
 )
 data class AppReadiness(val supported: Boolean, val lastReadAt: Long?, val verifiedToday: Boolean)
 data class ReaderReadiness(
@@ -36,9 +45,13 @@ data class ReaderReadiness(
     val incident: ReaderIncident?,
     val date: LocalDate,
     val noRoomCount: Int,
+    /** C-08: see [ReaderMemory.lastUnread]. */
+    val lastUnreadAt: Long? = null,
+    /** See [ReaderSignals.disclosure]: false is "No acepto". */
+    val disclosureAccepted: Boolean?,
 ) {
     val paused get() = phase == ReaderPhase.PAUSED
-    val canRead get() = !paused && permission == true && bound
+    val canRead get() = !paused && permission == true && bound && disclosureAccepted == true
     val canShowStoppedTab get() = canRead && incident?.cause == ReaderIncidentCause.CAPTURE_STOPPED
     val alertIncident get() = incident?.takeUnless { paused }
 }
@@ -65,13 +78,14 @@ object ReaderReadinessReducer {
         val phase = when {
             paused -> ReaderPhase.PAUSED
             signals.permission == false || signals.disconnected ||
-                memory.incident != null -> ReaderPhase.OFF
+                memory.incident != null || signals.disclosure == false -> ReaderPhase.OFF
             working && signals.batteryRestricted -> ReaderPhase.ATTENTION
             working -> ReaderPhase.WORKING
             else -> ReaderPhase.PREPARED
         }
         return ReaderReadiness(phase, signals.permission, signals.binding != null,
             signals.captureRunning == true, signals.batteryRestricted, appStates, memory.incident,
-            date, if (!paused && memory.suppressionDate == date) memory.suppressionCount.coerceAtLeast(0) else 0)
+            date, if (!paused && memory.suppressionDate == date) memory.suppressionCount.coerceAtLeast(0) else 0, memory.lastUnread,
+            signals.disclosure)
     }
 }

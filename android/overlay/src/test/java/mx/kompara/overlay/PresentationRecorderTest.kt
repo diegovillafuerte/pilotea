@@ -3,6 +3,8 @@ package mx.kompara.overlay
 import kotlinx.coroutines.test.runTest
 import mx.kompara.data.db.dao.OfferPresentationDao
 import mx.kompara.data.db.entity.OfferPresentationEntity
+import mx.kompara.data.service.ErasedSince
+import mx.kompara.data.service.HistoryErasures
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,6 +18,16 @@ class PresentationRecorderTest {
         override suspend fun seenBetween(from: Long, until: Long) = rows.values.filter { it.recordedAt in from until until }
     }
     private val full=OverlayPlacement.Displayed(OverlayPosition(141,417),ChipSize(240,112),PlateFormat.FULL)
+    // Codex final review, finding 1: a placement of an offer read before "Borrar datos del teléfono", still on its way to
+    // the ledger, is not written after the erase; the next offer's is.
+    @Test fun `a placement of an offer read before the erase is not written after it`() = runTest {
+        val dao=Dao(); val history=HistoryErasures(); val recorder=PresentationRecorder(dao, history)
+        val before=history.count()
+        history.erase { dao.rows.clear() }
+        assertTrue(runCatching { recorder.record("erased",full,true,1000,before) }.exceptionOrNull() is ErasedSince)
+        recorder.record("next",full,true,2000,history.count())
+        assertEquals(setOf("next"),dao.rows.keys)
+    }
     @Test fun `measured no room persists once with session cause and original time`() = runTest {
         val dao=Dao(); val recorder=PresentationRecorder(dao)
         recorder.record("one",OverlayPlacement.Suppressed("NAVIGATION"),true,1000)

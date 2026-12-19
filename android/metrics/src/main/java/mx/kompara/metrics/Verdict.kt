@@ -2,6 +2,7 @@ package mx.kompara.metrics
 
 import mx.kompara.data.settings.PreferredMetric
 import mx.kompara.data.settings.RateBasis
+import java.math.BigDecimal
 
 /**
  * The engine's full judgment on an offer: the traffic-light [level] plus the numbers behind it.
@@ -29,6 +30,8 @@ import mx.kompara.data.settings.RateBasis
  *   can never pair the light with the wrong hero figure.
  * @property rateBasis whether [level] judged the net or the gross rate (v4); the limits it was
  *   compared with are in the same basis.
+ * @property goal the [preferredMetric] goal [level] was judged against, in [rateBasis]; null when unknown
+ * @property minimum the [preferredMetric] minimum, likewise
  */
 data class Verdict(
     val level: VerdictLevel,
@@ -42,4 +45,20 @@ data class Verdict(
     val preferredMetric: PreferredMetric = PreferredMetric.DEFAULT,
     val unavailableReason: String? = null,
     val rateBasis: RateBasis = RateBasis.DEFAULT,
-)
+    val goal: BigDecimal? = null,
+    val minimum: BigDecimal? = null,
+) {
+    /** B-11: the limit [level] puts the judged rate under (the minimum for red, the goal for yellow), so no figure prints it. */
+    val under: BigDecimal? get() = when (level) {
+        VerdictLevel.RED -> minimum
+        VerdictLevel.YELLOW -> goal
+        else -> null
+    }
+
+    /** M1: the limit [level] says the judged rate reached (the goal for green, the minimum for yellow); no figure prints under it. */
+    val over: BigDecimal? get() = when (level) {
+        VerdictLevel.GREEN -> goal
+        VerdictLevel.YELLOW -> minimum
+        else -> null
+    }
+}

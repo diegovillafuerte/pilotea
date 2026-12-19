@@ -177,12 +177,25 @@ class RollupCalculatorTest {
         assertEquals(2.0, byDay.getValue("2026-06-11").hoursOnline, 1e-9)
     }
 
+    // B-10: a shift started at 10:00 whose last event was at 14:00, looked at 20:00, is four hours, not ten:
+    // past the inactivity gap it ends at its last event, as the tracker closes it when the next event comes.
+    @Test
+    fun `an open shift stops growing once the driver stopped`() {
+        val stopped = ShiftEntity(startedAt = at(2026, 6, 10, 10), lastEventAt = at(2026, 6, 10, 14))
+        val trips = listOf(trip(at(2026, 6, 10, 11), at(2026, 6, 10, 11, 30), gross = 10.0, km = 1.0))
+        assertEquals(4.0, calc().rollup(trips, listOf(stopped), emptyList(), at(2026, 6, 10, 20)).daily.single().hoursOnline, 1e-9)
+        // Inside the gap the shift may still be running: it counts to as of.
+        assertEquals(4.25, calc().rollup(trips, listOf(stopped), emptyList(), at(2026, 6, 10, 14, 15)).daily.single().hoursOnline, 1e-9)
+    }
+
     @Test
     fun `accepted linked open trip contributes once and shifts stop at as of`() {
         val now = at(2026, 6, 10, 10)
         val accepted = offer(at(2026, 6, 10, 9), OfferOutcome.ACCEPTED).copy(id = 12)
         val open = trip(accepted.seenAt, null, 100.0, 10.0).copy(id = 1, offerId = 12)
-        val shift = ShiftEntity(startedAt = at(2026, 6, 10, 8))
+        // B-10: a shift still live at as of (last event ten minutes before); one with no event since 08:00
+        // would have ended at 08:00.
+        val shift = ShiftEntity(startedAt = at(2026, 6, 10, 8), lastEventAt = at(2026, 6, 10, 9, 50))
         val day = calc().rollup(listOf(open, open), listOf(shift, shift), listOf(accepted), now).daily.single()
         assertEquals(1, day.totalTrips)
         assertEquals(80.0, day.netEarningsMxn, 1e-9)

@@ -80,7 +80,7 @@ class KomparaAccessibilityService : AccessibilityService() {
             HostForegroundObservation.fromWindow(activeWindowPackage(),
                 getSystemService(android.os.PowerManager::class.java)?.isInteractive != false, OCR_OWNED_PACKAGES)
         }
-        HostWindowOwnershipSource.attach(this, ::readWindowOwnership)
+        HostWindowOwnershipSource.attach(this, ::readDisplayBounds, ::readWindowOwnership)
         // Feed the pipeline from ALL current windows (read-only). Offer cards often live in a
         // non-focused window, so we cannot rely on rootInActiveWindow alone; getWindows() (enabled
         // by flagRetrieveInteractiveWindows) exposes the offer popup too. Fall back to the active
@@ -161,13 +161,19 @@ class KomparaAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun readHostDisplay(): HostDisplayFrame {
+    /** The display's bounds alone, as every frame's ownership measures them: no window list, no insets. */
+    private fun readDisplayBounds(): mx.kompara.parsers.model.HostRect {
         val manager = getSystemService(android.view.WindowManager::class.java)
         val bounds = if (android.os.Build.VERSION.SDK_INT >= 30) manager.currentWindowMetrics.bounds else {
             @Suppress("DEPRECATION")
             val size = android.graphics.Point().also { manager.defaultDisplay.getRealSize(it) }
             android.graphics.Rect(0, 0, size.x, size.y)
         }
+        return mx.kompara.parsers.model.HostRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+    }
+
+    private fun readHostDisplay(): HostDisplayFrame {
+        val manager = getSystemService(android.view.WindowManager::class.java)
         val top = if (android.os.Build.VERSION.SDK_INT >= 30) {
             manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()).top
@@ -175,7 +181,7 @@ class KomparaAccessibilityService : AccessibilityService() {
             val id = resources.getIdentifier("status_bar_height", "dimen", "android")
             if (id != 0) resources.getDimensionPixelSize(id) else 0
         }
-        val display = mx.kompara.parsers.model.HostRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        val display = readDisplayBounds()
         return HostDisplayFrame(display, resources.displayMetrics.density,
             display.copy(bottom = (display.top + top.coerceAtLeast(1)).coerceAtMost(display.bottom)))
     }

@@ -51,6 +51,13 @@ object SettingsSerialization {
     /** String key (ISO Monday) for the last week a share reminder was posted (B-055). */
     const val KEY_SHARE_LAST_REMINDER_WEEK = "share_last_reminder_week"
 
+    /**
+     * Int keys 0.1.x's onboarding funnel wrote in this store at "Aceptar y continuar" and at "No acepto" (`:ui`'s
+     * FunnelCounters names them). Read only as the evidence of a 0.1.x first run's answer.
+     */
+    const val KEY_LEGACY_DISCLOSURE_ACCEPTED = "onboarding_funnel_disclosure_accepted"
+    const val KEY_LEGACY_DISCLOSURE_DECLINED = "onboarding_funnel_disclosure_declined"
+
     /** Int key for the anonymous local share-tap funnel counter (B-055). */
     const val KEY_SHARE_COUNT = "share_count"
 
@@ -106,8 +113,13 @@ object SettingsSerialization {
         lookupString: (String) -> String? = { null },
         lookupInt: (String) -> Int? = { null },
     ): Settings {
+        val onboardingCompleted = lookupBoolean(KEY_ONBOARDING_COMPLETED) ?: Settings.DEFAULT_ONBOARDING_COMPLETED
         return Settings(
-            readerDisclosureAccepted = lookupBoolean("reader_disclosure_v3") ?: false,
+            // Every first run since 0.2.0 stores its answer. One finished before that (0.1.x) left only its funnel
+            // counters: it keeps reading without a new question when it accepted and never refused. A refusal (0.1.x
+            // could finish after "No acepto", even with the permission granted), both, or neither asks again.
+            readerDisclosureAccepted = lookupBoolean("reader_disclosure_v3") ?: (onboardingCompleted &&
+                (lookupInt(KEY_LEGACY_DISCLOSURE_ACCEPTED) ?: 0) > 0 && (lookupInt(KEY_LEGACY_DISCLOSURE_DECLINED) ?: 0) <= 0),
             readerAlertsEnabled = lookupBoolean("reader_alerts_enabled") ?: true,
             dailySummaryEnabled = lookupBoolean("daily_summary_enabled") ?: true,
             importReminderEnabled = lookupBoolean("import_reminder_enabled") ?: true,
@@ -116,8 +128,7 @@ object SettingsSerialization {
             threshold = decodeThreshold(lookupDouble),
             telemetryEnabled = lookupBoolean(KEY_TELEMETRY_ENABLED)
                 ?: Settings.DEFAULT_TELEMETRY_ENABLED,
-            onboardingCompleted = lookupBoolean(KEY_ONBOARDING_COMPLETED)
-                ?: Settings.DEFAULT_ONBOARDING_COMPLETED,
+            onboardingCompleted = onboardingCompleted,
             weeklyNetGoalMxn = lookupDouble(KEY_WEEKLY_NET_GOAL),
             shareAggregates = lookupBoolean(KEY_SHARE_AGGREGATES)
                 ?: Settings.DEFAULT_SHARE_AGGREGATES,

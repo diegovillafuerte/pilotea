@@ -19,6 +19,10 @@ class CardPresenceTracker(
     private var lastParseAtMs = 0L
 
     fun isPresent(): Boolean = tracking
+    /** The last successful parse, monotonic; meaningful only while [isPresent]. */
+    val lastParsedAtMs: Long get() = lastParseAtMs
+    /** The ceiling has passed since the last successful parse, whether or not any frame came in between. */
+    fun expired(nowMs: Long): Boolean = tracking && nowMs - lastParseAtMs >= parseCeilingMs
     fun reset() {
         tracking = false
         missStreak = 0

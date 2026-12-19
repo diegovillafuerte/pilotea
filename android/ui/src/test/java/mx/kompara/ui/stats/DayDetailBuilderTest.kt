@@ -94,6 +94,11 @@ class DayDetailBuilderTest {
         assertEquals("Sin confirmar", row.copy(lifecycle = mx.kompara.data.db.entity.TripLifecycle.UNKNOWN).outcomeLabel)
         assertEquals("Se canceló", row.copy(lifecycle = mx.kompara.data.db.entity.TripLifecycle.CANCELLED).outcomeLabel)
         org.junit.Assert.assertNull(row.copy(lifecycle = mx.kompara.data.db.entity.TripLifecycle.CANCELLED).contributionLabel)
+        // A-04: taken, its end unseen before the next acceptance: taken and counted, never "En curso".
+        val unseenEnd = row.copy(lifecycle = mx.kompara.data.db.entity.TripLifecycle.END_UNOBSERVED)
+        assertEquals("La tomaste", unseenEnd.outcomeLabel)
+        assertEquals("Te dejó", unseenEnd.contributionLabel)
+        org.junit.Assert.assertTrue(unseenEnd.counts)
     }
 
     @Test fun `historical suffix compares only the named limit in its saved unit`() {

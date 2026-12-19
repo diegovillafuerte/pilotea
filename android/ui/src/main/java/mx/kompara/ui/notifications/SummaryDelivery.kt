@@ -7,7 +7,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mx.kompara.data.accounting.PeriodWindow
 import mx.kompara.data.db.dao.OfferDao
+import mx.kompara.data.db.dao.ShiftDao
 import mx.kompara.data.db.dao.TripDao
+import mx.kompara.data.db.entity.ShiftEntity
 import mx.kompara.data.service.DrivingActivity
 import mx.kompara.data.settings.Settings
 import mx.kompara.data.settings.SettingsRepository
@@ -18,18 +20,30 @@ import mx.kompara.ui.share.WeekCloseAction
 import mx.kompara.ui.share.WeekCloseDecision
 import mx.kompara.ui.stats.AppClock
 import mx.kompara.ui.stats.monday
+import mx.kompara.ui.stats.readerMoney
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Raw lifecycle evidence survives switching to navigation and process restart. An observation
- * gap never finishes a trip, and a static foreground host never times out into a safe moment. */
+/** Raw lifecycle evidence survives switching to navigation and process restart, and a static foreground host never
+ * times out into a safe moment. Only evidence live in the current shift defers: a pending offer or an open trip with
+ * no event for the shift's inactivity gap was left by a shift that has ended (DiDi's last offer of a shift stays
+ * pending, TD-065), and holding the summary for it withheld the summary for good. An open trip is live while its
+ * own shift is: the reader's heartbeat moves the shift, not the trip. */
 @Singleton
-class SummarySafety @Inject constructor(private val offers: OfferDao, private val trips: TripDao) {
+class SummarySafety @Inject constructor(
+    private val offers: OfferDao, private val trips: TripDao, private val shifts: ShiftDao, private val clock: AppClock,
+) {
     suspend fun busy(): Boolean = DrivingActivity.mayBeDriving ||
-        offers.latestPending() != null || trips.latestOpen() != null || DrivingActivity.mayBeDriving
+        liveOffer() || liveTrip() || DrivingActivity.mayBeDriving
+
+    private suspend fun liveOffer() = offers.latestPending()?.let { live(it.lastSeenAt) } == true
+    private suspend fun liveTrip() = trips.allOpen().any { trip ->
+        live(maxOf(trip.lastObservedAt, trip.shiftId?.let { shifts.findById(it)?.lastEventAt } ?: trip.lastObservedAt))
+    }
+    private fun live(lastEventAt: Long) = clock.nowMs() - lastEventAt < ShiftEntity.INACTIVITY_GAP_MS
 }
 
 object SummaryCalendar {
@@ -100,20 +114,23 @@ class SummaryDelivery @Inject constructor(
             val end = when (kind) { NoticeKind.MONTH -> YearMonth.parse(period).atEndOfMonth(); NoticeKind.WEEK, NoticeKind.IMPORT -> start.plusDays(6); else -> start }
             val window = PeriodWindow(start, end, now.toInstant(), zone)
             val week = if (kind == NoticeKind.WEEK || kind == NoticeKind.IMPORT) money.weekSnapshot(window) else null
+            val day = if (kind == NoticeKind.DAY) money.daySnapshot(window) else null
             val snapshot = when (kind) {
                 NoticeKind.MONTH -> money.monthSnapshot(window).money
-                NoticeKind.WEEK, NoticeKind.IMPORT -> week!!.money
-                else -> money.snapshot(window)
+                NoticeKind.WEEK, NoticeKind.IMPORT -> week!!.readerMoney
+                else -> day!!.money
             }
             val records = (snapshot.contributions + snapshot.paymentOnly).map { it.record }
-            val hasData = if (kind == NoticeKind.IMPORT) needsImportReminder(week!!) else records.isNotEmpty()
+            // M2: a taken trip whose fare was never read is a trip of its day and week, as Hoy and Semana count it.
+            val unreadFares = week?.unreadFares ?: day?.unreadFares ?: 0
+            val hasData = if (kind == NoticeKind.IMPORT) needsImportReminder(week!!) else records.isNotEmpty() || unreadFares > 0
             val fresh = settings.settings.first()
             if (!hasData && kind == NoticeKind.DAY && start == now.toLocalDate() && enabled(kind, fresh)) return@withLock true
             when (WeekCloseDecision.decide(enabled(kind, fresh), period, handled.firstOrNull { it == period }, hasData,
                 busy = safety.busy(), allowed = poster.allowed(NoticeChannels.SUMMARIES))) {
                 WeekCloseAction.DEFER -> return@withLock true
                 WeekCloseAction.POST -> {
-                    val facts = SummaryFacts(records.sumOf { it.trips }.takeIf { records.all { r -> r.tripsKnown } },
+                    val facts = SummaryFacts(records.sumOf { it.trips }.plus(unreadFares).takeIf { records.all { r -> r.tripsKnown } },
                         snapshot.hoursOnline.multiply(java.math.BigDecimal(60)).setScale(0, java.math.RoundingMode.HALF_UP).toLong())
                     val copy = summaryCopy(context, target, facts, now.toLocalDate())
                     if (!poster.post(target, copy.first, copy.second, clock.nowMs())) return@withLock true
@@ -123,6 +140,14 @@ class SummaryDelivery @Inject constructor(
             handled.add(period); pending.remove(period); save()
         }
         false
+    }
+    /**
+     * S3: "Borrar datos del teléfono" takes the posted summaries away and erases [history] under the delivery lock, so no
+     * summary stays in the shade and none counted from the erased data is posted after it.
+     */
+    suspend fun erase(history: suspend () -> Unit) = mutex.withLock {
+        NoticeKind.entries.filter { it != NoticeKind.READER }.forEach(poster::cancelSummaries)
+        history()
     }
     private fun enabled(kind: NoticeKind, prefs: Settings) = when (kind) {
         NoticeKind.DAY -> prefs.dailySummaryEnabled

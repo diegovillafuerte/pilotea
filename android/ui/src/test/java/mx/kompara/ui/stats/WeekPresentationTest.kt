@@ -61,6 +61,19 @@ class WeekPresentationTest {
         assertEquals("$808 de $1,500", car.amount); assertEquals("Te faltaron", car.restLabel); assertEquals("$692", car.rest)
     }
 
+    /**
+     * M2: a taken trip whose fare was never read is in no day's money, so "Te faltan" would be too high by that fare. With
+     * the car not covered yet, the bar says nothing it cannot know; covered by the fares read, it stays (still true).
+     */
+    @Test fun `a missing fare never makes Te faltan too high`() {
+        val short = fixture.week("L5").let { it.copy(snapshot = it.snapshot.copy(unreadFares = 1)) }
+        assertEquals("$762", short.amount)
+        assertNull(short.car)
+        assertNull(fixture.week("short").let { it.copy(snapshot = it.snapshot.copy(unreadFares = 2)) }.car)
+        val covered = fixture.week("L4").let { it.copy(snapshot = it.snapshot.copy(unreadFares = 1)) }.car!!
+        assertTrue(covered.covered); assertEquals("El coche, cubierto el martes", covered.label)
+    }
+
     @Test fun `no car bill draws no car and a slow day is never a negative bar`() {
         val week = fixture.week("L4")
         assertNull(week.copy(snapshot = week.snapshot.copy(car = CarWeek(null, week.snapshot.car.days))).car)

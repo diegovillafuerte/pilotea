@@ -1,10 +1,13 @@
 package mx.kompara.capture.telemetry
 
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import mx.kompara.capture.HostVersionCodes
 import mx.kompara.capture.OfferEvent
 import mx.kompara.data.db.dao.TelemetryCounterDao
 import mx.kompara.data.db.entity.TelemetryCounterEntity
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.parsers.snapshot.ParserSnapshot
 import mx.kompara.parsers.spec.SpecRegistry
 import java.time.Clock
@@ -36,6 +39,9 @@ import javax.inject.Singleton
  *  - [OfferEvent.NoCard] NO_SPEC          → ignored (no spec targets this screen; not a breakage)
  *  - [OfferEvent.Unreadable]              → attempt + failure (WP-AD: a card on screen that could not be read;
  *                                            the node-path stream collected here never carries it today)
+ *
+ * Every supported host is read by OCR, so its outcomes arrive separately as [OcrReadOutcome]s ([collectOcr]), once
+ * per offer: READ → attempt + success (variant and total), FAILED / UNREAD → attempt + failure (total).
  */
 @Singleton
 class TelemetryCollector @Inject constructor(
@@ -43,11 +49,55 @@ class TelemetryCollector @Inject constructor(
     private val registry: SpecRegistry,
     private val versionCodes: HostVersionCodes,
     private val clock: Clock = Clock.systemUTC(),
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
 
     /** Collect the whole [events] flow forever, recording each outcome. Started from an initializer. */
     suspend fun collect(events: Flow<OfferEvent>) {
-        events.collect { record(it) }
+        events.collect { event -> isolated(event.javaClass.simpleName) { record(event) } }
+    }
+
+    /** A-12/B-12: the OCR reader's per-offer outcomes, the reader every supported host runs on. */
+    suspend fun collectOcr(outcomes: Flow<OcrReadOutcome>) {
+        outcomes.collect { outcome -> isolated(outcome.kind.name) { record(outcome) } }
+    }
+
+    /** A failed counter write (a full disk) costs that one outcome, never the collector. Types only in the log. */
+    private suspend fun isolated(what: String, write: suspend () -> Unit) {
+        try {
+            write()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Log.e("KomparaCapture", "parse-telemetry dropped one $what after ${error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * READ is a success against its variant and the total; FAILED and UNREAD are failed reads on the total. The counts
+     * are phone history: an outcome counted before "Borrar datos del teléfono" is not added after it (Codex final
+     * review, finding 1; [mx.kompara.data.service.ErasedSince]).
+     */
+    suspend fun record(outcome: OcrReadOutcome) {
+        val packageName = outcome.packageName
+        val versionCode = versionCodes.versionCodeOf(packageName) ?: UNKNOWN_VERSION
+        val specVersion = specVersionFor(packageName, versionCode)
+        val day = dayUtc()
+        history.write<Unit>(outcome.erasures) {
+            when (outcome.kind) {
+                OcrReadOutcome.Kind.READ -> {
+                    val variant = outcome.variant ?: TelemetryCounterEntity.TOTAL
+                    dao.increment(hostPackage = packageName, hostVersionCode = versionCode, specVersion = specVersion,
+                        variant = variant, dayUtc = day, attempts = 1, successes = 1)
+                    if (variant != TelemetryCounterEntity.TOTAL) dao.increment(hostPackage = packageName,
+                        hostVersionCode = versionCode, specVersion = specVersion, variant = TelemetryCounterEntity.TOTAL,
+                        dayUtc = day, attempts = 1, successes = 1)
+                }
+                OcrReadOutcome.Kind.FAILED, OcrReadOutcome.Kind.UNREAD -> dao.increment(hostPackage = packageName,
+                    hostVersionCode = versionCode, specVersion = specVersion, variant = TelemetryCounterEntity.TOTAL,
+                    dayUtc = day, attempts = 1, failures = 1)
+            }
+        }
     }
 
     /** Fold a single [event] into the counters. Pure side effect on the DAO; never throws upward. */

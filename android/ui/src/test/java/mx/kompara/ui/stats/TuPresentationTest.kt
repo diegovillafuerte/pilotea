@@ -38,14 +38,19 @@ class TuPresentationTest {
     }
     private val twoApps = mapOf("UBER" to group(20, 2000.0, 200.0, 300.0), "DIDI" to group(20, 2400.0, 200.0, 300.0))
 
+    /**
+     * C-10: Comparar counts the 28 days before today, so the header says "hasta ayer" and the first days' line says today's
+     * trips join tomorrow; the days sentence names its unit per km too, as it already did per hour. These tests used to
+     * pin the copy without the window and the per-km sentence without its unit.
+     */
     @Test fun `K1 the kit's figures in neto per km`() {
         val k1 = ready(kit.k1())
-        assertEquals("Tus viajes · últimas 4 semanas · por km, neto", k1.header)
+        assertEquals("Tus viajes · últimas 4 semanas, hasta ayer · por km, neto", k1.header)
         assertEquals("DiDi te deja \$1.67 más por km.", k1.apps.finding)
         assertEquals(listOf("DiDi" to "\$10.62", "Uber" to "\$8.95"), k1.apps.bars.map { it.label to it.value })
         assertEquals(listOf(1f, .843f), k1.apps.bars.map { it.fraction!! }.map { Math.round(it * 1000) / 1000f })
         assertTrue(k1.apps.bars.first().best)
-        assertEquals("El sábado te deja \$5.05 más que el viernes.", k1.days.finding)
+        assertEquals("El sábado te deja \$5.05 más por km que el viernes.", k1.days.finding)
         assertEquals(listOf("L", "M", "M", "J", "V", "S", "D"), k1.days.bars.map { it.label })
         assertEquals(listOf(null, null, null, null, "\$7.61", "\$12.66", null), k1.days.bars.map { it.value })
         assertTrue(k1.days.bars[5].best); assertTrue(k1.days.bars[4].low)
@@ -59,7 +64,7 @@ class TuPresentationTest {
 
     @Test fun `K2 under thirty taken trips the screen gathers and counts`() {
         val k2 = TuPresentation.of(kit.k2(), IPK, NET) as TuPresentation.Gathering
-        assertEquals("Con 30 viajes empezamos a comparar tus apps, tus días y tus horas. Llevas 6.", k2.line.text)
+        assertEquals("Con 30 viajes empezamos a comparar tus apps, tus días y tus horas. Llevas 6 hasta ayer. Los de hoy se suman mañana.", k2.line.text)
         assertEquals("6", k2.line.strong); assertEquals(.2f, k2.progress)
         assertTrue(TuPresentation.of(slices(twoApps, total = 29), IPK, NET) is TuPresentation.Gathering)
         assertTrue(TuPresentation.of(slices(twoApps, total = 30), IPK, NET) is TuPresentation.Ready)
@@ -67,11 +72,11 @@ class TuPresentationTest {
 
     @Test fun `bruto says te paga and rates are the fare over the km`() {
         val k1 = ready(kit.k1(), basis = GROSS)
-        assertEquals("Tus viajes · últimas 4 semanas · por km, bruto", k1.header)
+        assertEquals("Tus viajes · últimas 4 semanas, hasta ayer · por km, bruto", k1.header)
         // DiDi 7,942 / 590.1 km = 13.46; Uber 11,508 / 975.6 km = 11.80
         assertEquals("DiDi te paga \$1.66 más por km.", k1.apps.finding)
         assertEquals(listOf("\$13.46", "\$11.80"), k1.apps.bars.map { it.value })
-        assertEquals("El sábado te paga \$5.05 más que el viernes.", k1.days.finding)
+        assertEquals("El sábado te paga \$5.05 más por km que el viernes.", k1.days.finding)
         assertEquals("De 18 a 22 h es cuando más te paga.", k1.hours.finding)
         val tie = ready(slices(mapOf("UBER" to group(20, 2000.0, 200.0), "DIDI" to group(20, 2000.0, 200.0))), basis = GROSS)
         assertEquals("Uber y DiDi te pagan lo mismo por km.", tie.apps.finding)
@@ -79,11 +84,11 @@ class TuPresentationTest {
 
     @Test fun `per hour uses whole pesos and says por hora`() {
         val hour = ready(slices(twoApps), unit = IPH)
-        assertEquals("Tus viajes · últimas 4 semanas · por hora, neto", hour.header)
+        assertEquals("Tus viajes · últimas 4 semanas, hasta ayer · por hora, neto", hour.header)
         // Uber (2,000 − 568) × 60 / 300 = 286.40; DiDi (2,400 − 568) × 60 / 300 = 366.40
         assertEquals(listOf("\$366", "\$286"), hour.apps.bars.map { it.value })
         assertEquals("DiDi te deja \$80 más por hora.", hour.apps.finding)
-        assertEquals("Tus viajes · últimas 4 semanas · por hora, bruto", ready(slices(twoApps), IPH, GROSS).header)
+        assertEquals("Tus viajes · últimas 4 semanas, hasta ayer · por hora, bruto", ready(slices(twoApps), IPH, GROSS).header)
     }
 
     @Test fun `one app only says so and draws that app`() {
@@ -100,7 +105,7 @@ class TuPresentationTest {
         assertEquals(listOf(true, false, false, false, false, false, false), p.days.bars.map { it.best })
         assertNull(p.days.bars[6].fraction); assertNull(p.days.bars[6].value)
         assertNull(p.days.bars[2].fraction) // no trips at all on Wednesday
-        assertEquals("El lunes te deja \$1.00 más que el martes.", p.days.finding)
+        assertEquals("El lunes te deja \$1.00 más por km que el martes.", p.days.finding)
         assertEquals("Aún no podemos comparar tus apps.", p.apps.finding)
         assertEquals(listOf("Uber" to "\$7.16", "DiDi" to null), p.apps.bars.map { it.label to it.value })
         assertNull(p.apps.bars[1].fraction)
@@ -124,9 +129,9 @@ class TuPresentationTest {
         assertEquals("\$7.16", p.hours.bars.last().value)
         val even = mapOf(DayOfWeek.MONDAY to group(20, 2000.0, 200.0), DayOfWeek.FRIDAY to group(20, 2000.0, 200.0))
         // two days drawn: name them; "todos tus días" only from three
-        assertEquals("El lunes y el viernes te dejan lo mismo.", ready(slices(twoApps, even)).days.finding)
+        assertEquals("El lunes y el viernes te dejan lo mismo por km.", ready(slices(twoApps, even)).days.finding)
         val three = even + (DayOfWeek.SATURDAY to group(20, 2000.0, 200.0))
-        assertEquals("Todos tus días te dejan lo mismo.", ready(slices(twoApps, three)).days.finding)
+        assertEquals("Todos tus días te dejan lo mismo por km.", ready(slices(twoApps, three)).days.finding)
     }
 
     @Test fun `the two best hour blocks at the same figure are both named`() {

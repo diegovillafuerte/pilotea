@@ -25,7 +25,8 @@ enum class ReglaUnavailable(val headline: String, val spoken: String = headline)
 /** An unread pill cannot carry a trip rate, a shape or counter-offers. */
 @Immutable
 sealed interface ReglaBand {
-    data class Rated(val position: ReglaPosition, val rate: BigDecimal) : ReglaBand
+    /** [under]: the limit the verdict puts [rate] under (B-11); [over]: the one it reached (M1). The printed figure stays between. */
+    data class Rated(val position: ReglaPosition, val rate: BigDecimal, val under: BigDecimal? = null, val over: BigDecimal? = null) : ReglaBand
     data class Unavailable(val input: ReglaUnavailable) : ReglaBand
 }
 
@@ -42,7 +43,7 @@ data class ReglaModel(
 ) {
     private val position: ReglaPosition? get() = (band as? ReglaBand.Rated)?.position
     val rateText: String? get() = (band as? ReglaBand.Rated)?.let {
-        if (unit == ReglaUnit.KM) Formatters.formatMxn(it.rate) else Formatters.formatMxnWhole(it.rate)
+        Formatters.formatJudgedRate(it.rate, if (unit == ReglaUnit.KM) 2 else 0, it.over, it.under)
     }
     val basisWord: String get() = if (basis == RateBasis.GROSS) "bruto" else "neto"
 
@@ -70,9 +71,9 @@ data class ReglaModel(
     }
 
     companion object {
-        /** The in-app examples: a rated pill, without counter-offers. */
-        fun rated(position: ReglaPosition, rate: BigDecimal, unit: ReglaUnit, basis: RateBasis): ReglaModel =
-            ReglaModel(ReglaBand.Rated(position, rate), unit, basis)
+        /** The in-app examples: a rated pill, without counter-offers. [under], [over]: see [ReglaBand.Rated]. */
+        fun rated(position: ReglaPosition, rate: BigDecimal, unit: ReglaUnit, basis: RateBasis, under: BigDecimal? = null,
+            over: BigDecimal? = null): ReglaModel = ReglaModel(ReglaBand.Rated(position, rate, under, over), unit, basis)
     }
 }
 

@@ -76,6 +76,14 @@ class CostEditorsViewModelTest {
             assertTrue(direct.state.value.saved!!.direct)
             assertEquals(BigDecimal.ZERO, CostPreview.compute(direct.state.value.saved!!)!!.perKm)
             assertEquals("17.32", direct.state.value.saved!!.kwhPer100Km)
+            // F7: over a typed cost the fuel sheet edits the fuel figures it shows; its headline and Guardar use them.
+            direct.open(CostField.FUEL)
+            val sheet = direct.state.value.draft!!
+            assertFalse(sheet.direct)
+            assertEquals(CostPreview.compute(direct.state.value.saved!!.copy(direct = false))!!.perKm, CostPreview.compute(sheet)!!.perKm)
+            assertTrue("not the typed $0", CostPreview.compute(sheet)!!.perKm.signum() > 0)
+            direct.dismiss()
+            assertTrue("dismissed, the typed cost stays", direct.state.value.saved!!.direct)
         }
     }
     @Test fun `efficiency asks before any write and price change never corrects history`() = runBlocking {
@@ -122,6 +130,7 @@ class CostEditorsViewModelTest {
         Harness().use { h ->
             h.seed(); val handle = SavedStateHandle(); val vm = h.carVm(handle); vm.open()
             withTimeout(10000) { vm.state.first { it.open } }
+            assertEquals(true, handle.get<Boolean>("carOpen"))
             assertFalse(vm.state.value.canRemove); assertEquals("", vm.state.value.amount)
             vm.amount("1500"); vm.date(LocalDate.parse("2026-09-28"))
             val restored = h.carVm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
@@ -208,6 +217,7 @@ class CostEditorsViewModelTest {
         val zone = ZoneId.of("America/Mexico_City")
         val off = mx.kompara.data.service.ReaderReadinessReducer.reduce(mx.kompara.data.service.ReaderMemory(), mx.kompara.data.service.ReaderSignals(permission = false), 0, zone)
         assertEquals("Apagado · falta el permiso", settingsReaderText(off))
+        assertEquals("F8", "Apagado · falta aceptar lo que hace Kompara", settingsReaderText(off.copy(disclosureAccepted = false)))
         assertEquals("Preparado · permiso listo", settingsReaderText(off.copy(phase = mx.kompara.data.service.ReaderPhase.PREPARED, permission = true)))
     }
 }

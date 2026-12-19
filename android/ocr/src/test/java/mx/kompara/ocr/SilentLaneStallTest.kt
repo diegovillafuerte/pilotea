@@ -46,21 +46,24 @@ class SilentLaneStallTest {
         override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
         override fun onInterrupt() = Unit
         override fun getRootInActiveWindow(): AccessibilityNodeInfo =
-            AccessibilityNodeInfo().apply { packageName = ReaderReadinessReducer.UBER }
+            AccessibilityNodeInfo().apply { packageName = foreground }
         override fun takeScreenshot(displayId: Int, executor: Executor, callback: TakeScreenshotCallback) = Unit
+        companion object { var foreground = ReaderReadinessReducer.UBER }
     }
 
     private val clock = Clock.fixed(Instant.parse("2026-11-09T18:50:45Z"), ZoneId.of("America/Mexico_City"))
     private val readiness = ReaderReadinessRepository(Store(), clock).apply {
+        disclosure(true)
         bound()
         supportedApps(ReaderReadinessReducer.apps)
     }
     private val coordinator = CaptureCoordinator(readiness)
     private val service = Robolectric.buildService(Host::class.java).create().get()
     private val frames = mutableListOf<Bitmap>()
-    private fun frame(): Bitmap = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888).also(frames::add)
+    private fun frame(width: Int = 1080, height: Int = 2340): Bitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also(frames::add)
 
-    @Before fun reset() { ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false); ScreenReaderState.setSilentLaneFailed(false) }
+    @Before fun reset() { ScreenReaderState.setRunning(false); ScreenReaderState.setSilentLaneActive(false); ScreenReaderState.setSilentLaneFailed(false); Host.foreground = ReaderReadinessReducer.UBER }
     @After fun clear() = reset()
 
     private fun TestScope.run(recognize: suspend (Bitmap) -> List<OcrBlock>?,
@@ -158,6 +161,42 @@ class SilentLaneStallTest {
         advanceTimeBy(3_500); runCurrent()
         assertDown()
         assertEquals(5, frames.size)
+        assertTrue(frames.all { it.isRecycled })
+    }
+
+    // A-06: the system refuses every screenshot as too soon. Each refusal still waits its 1 s backoff, so the rate
+    // limit is respected, but 15 attempts in a row with the ride app in front and no frame answered stand the lane down.
+    @Test fun `screenshots refused as too soon for fifteen seconds reach reader-down`() = runTest {
+        var attempt = 0
+        val loop = run(recognize = { throw AssertionError("no frame exists") }, shoot = {
+            attempt++; SilentScreenshotLane.ShotResult.RateLimited })
+        advanceTimeBy(14_999); runCurrent()
+        assertRunning()
+        assertEquals("One request per backoff, never faster", 15, attempt)
+        advanceTimeBy(1); runCurrent()
+        assertDown()
+        assertTrue(loop.isCompleted)
+        assertEquals(15, attempt)
+    }
+
+    @Test fun `another app in front restarts the run so no alarm is raised`() = runTest {
+        val loop = run(recognize = { throw AssertionError("no frame exists") },
+            shoot = { SilentScreenshotLane.ShotResult.RateLimited })
+        for (second in 1..60) {
+            // Every tenth second the driver is in another app.
+            Host.foreground = if (second % 10 == 0) "com.whatsapp" else ReaderReadinessReducer.UBER
+            advanceTimeBy(1_000); runCurrent()
+        }
+        assertRunning()
+        assertTrue(loop.isActive)
+    }
+
+    @Test fun `a secure window's black frames are answered frames and never raise the alarm`() = runTest {
+        // A small frame: a minute of full-size ones would exhaust the test JVM's heap, not the lane.
+        val loop = run(recognize = { emptyList() }, shoot = { SilentScreenshotLane.ShotResult.Ok(frame(108, 234)) })
+        advanceTimeBy(60_000); runCurrent()
+        assertRunning()
+        assertTrue(loop.isActive)
         assertTrue(frames.all { it.isRecycled })
     }
 }
