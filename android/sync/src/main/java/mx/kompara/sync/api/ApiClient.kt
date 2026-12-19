@@ -50,10 +50,11 @@ fun interface DeviceIdProvider {
  * revoked server-side (B-069). The implementation clears the persisted token + driver so the root
  * gate flips to the signup flow instead of every authed call silently failing. Only fires for
  * requests that actually carried a bearer token, so anonymous endpoints that legitimately 401 when
- * signed out (benchmarks, imports, …) never trip it.
+ * signed out (benchmarks, imports, …) never trip it. [onSessionExpired] receives the token the server
+ * [rejected]; the implementation clears the session only while that is still the stored token.
  */
 fun interface SessionInvalidator {
-    suspend fun onSessionExpired()
+    suspend fun onSessionExpired(rejected: String)
 }
 
 @Singleton
@@ -388,7 +389,7 @@ class ApiClient @Inject constructor(
         if (res.status.value == HttpStatusCode.Unauthorized.value &&
             sentToken != null && sentToken == tokenProvider.currentToken()
         ) {
-            runCatching { sessionInvalidator.onSessionExpired() }
+            runCatching { sessionInvalidator.onSessionExpired(sentToken) }
         }
         ensureOk(res)
     }
