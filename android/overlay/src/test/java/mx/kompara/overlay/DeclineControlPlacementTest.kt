@@ -648,4 +648,33 @@ class DeclineControlPlacementTest {
         }
         assertTrue(hits.joinToString("\n"), hits.isEmpty())
     }
+
+    /**
+     * Live S25 DiDi Pon Tu Precio, \$49.88, 2026-12-19 13:27:22 (TEMP DIAG show): the card ceiling 568
+     * (held from the offer's first frame; this frame's heading alone gives 613 - 48 = 565) left
+     * room above the card for the plain pill (168 px, foot y 352) but not for the chip with its tray
+     * (270 px, foot y 250, on the pill's keep-out). The tray chip fits the dock below "Rechazo permitido".
+     */
+    private fun livePtp() = geometry(top = 568, fare = null, upper = listOf(HostRect(104, 613, 423, 660)),
+        routes = listOf(HostRect(176, 1299, 473, 1351), HostRect(150, 1527, 516, 1580)),
+        controls = listOf(HostRect(349, 1811, 720, 1869), HostRect(99, 1996, 793, 2045)),
+        decline = listOf(HostRect(478, 186, 993, 240), HostRect(478, 186, 993, 245), reservation), mask = HostRect(28, 344, 656, 528))
+
+    @Test fun `the live Pon Tu Precio card at ceiling 568 docks the chip with its tray below the pill instead of dropping the tray`() {
+        // 0.3.1 placed COMPACT at the foot, (36,352)-(648,520), and COMPACT draws no tray.
+        val p = shown(livePtp())
+        // The pill's OCR reaches y 245 here (taller than the November pills, which ended at 212-213 and docked at
+        // 262), so the dock below it starts at 245 + 16 dp = 293.
+        assertEquals(OverlayPlacement.Displayed(OverlayPosition(36, 293), full, PlateFormat.FULL, rule = PlacementRule.DOCK), p)
+        assertEquals(HostRect(36, 293, 657, 563), rect(p))
+        assertFalse(rect(p).overlaps(pillBody))
+        assertTrue("Ends above the heading's 16 dp line", rect(p).bottom <= 613 - 48)
+        // The next frame keeps the compact foot it saved: the tray still comes back to the dock.
+        val next = place(livePtp(), saved = OverlayPosition(36, 352)) as OverlayPlacement.Displayed
+        assertEquals(p, next)
+        // The same card without a tray (plain pill measured twice) keeps its plain foot.
+        assertEquals(OverlayPlacement.Displayed(OverlayPosition(36, 352), plain, PlateFormat.FULL, rule = PlacementRule.FOOT),
+            shown(livePtp(), bid = false))
+    }
+
 }
