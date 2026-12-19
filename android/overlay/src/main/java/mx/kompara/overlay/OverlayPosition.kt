@@ -104,7 +104,15 @@ object OverlayPositioning {
             .filter { (_, size) -> limit == null || size.width <= limit.width && size.height <= limit.height }
         if (sizes.isEmpty()) return OverlayPlacement.Unsupported(WINDOW_TOO_SMALL)
         val compactFits = sizes.any { it.first == PlateFormat.COMPACT }
+        // A Pon Tu Precio tray makes FULL taller than COMPACT. COMPACT drops the tray, so when FULL finds no
+        // strict slot the tray chip takes the top dock below the decline control before COMPACT is tried
+        // (live S25 DiDi card at ceiling 568: FULL's foot sat on the pill, COMPACT fit the foot and hid the tray).
+        val tray = full != compact && sizes.first().first == PlateFormat.FULL && g.declineControls.isNotEmpty()
         for ((format, size) in sizes) {
+            if (tray && !dock && dockFallback && format == PlateFormat.COMPACT)
+                dockSlots(full, g, viewport).firstOrNull { clear(it, full) }?.let {
+                    return OverlayPlacement.Displayed(it, full, PlateFormat.FULL, rule = PlacementRule.DOCK)
+                }
             if (saved != null && valid(saved, size, g, viewport, docked = savedDocked, kept = savedDocked) && clear(saved, size))
                 return OverlayPlacement.Displayed(saved, size, format,
                     rule = if (savedDocked) PlacementRule.DOCK else PlacementRule.FOOT)
