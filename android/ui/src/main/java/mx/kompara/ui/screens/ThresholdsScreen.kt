@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -110,9 +111,13 @@ fun ThresholdsContent(state: ThresholdsUiState, edit: (LimitField, String) -> Un
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (draft.metric == PreferredMetric.IPK) "Ejemplo · $148 · 12 km" else "Ejemplo · $148 · 12 km · 24 min",
                 Modifier.align(Alignment.Start).padding(start = 12.dp, top = 9.dp), style = KomparaType.small, color = KomparaTheme.colors.inkSecondary)
-            // At the largest font the real chip is wider than the phone; it scrolls inside the example rather than shrink.
-            Box(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 18.dp)) {
-                state.preview?.let { Regla(it) }
+            // C-01: as on the first day's example, the chip grows no further than the kit's 1.3× pill, which is also what the
+            // live chip draws at large text on a narrow phone; it stays whole there. An absurd figure still scrolls.
+            val density = LocalDensity.current
+            Box(Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 18.dp)) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
+                    state.preview?.let { Regla(it) }
+                }
             }
         }
         state.shown?.let { shown -> LimitsBand(ThresholdEditor.parse(shown.goal)!!, ThresholdEditor.parse(shown.minimum)!!, draft.unit, Modifier.padding(top = 20.dp)) }
@@ -187,7 +192,8 @@ private fun LimitsBand(goal: BigDecimal, minimum: BigDecimal, unit: ReglaUnit, m
         val high = measurables[2].measure(Constraints())
         var lowX = (width * red - low.width / 2f).roundToInt()
         var highX = (width * yellow - high.width / 2f).roundToInt()
-        val overlap = lowX + low.width + 6.dp.roundToPx() - highX
+        // F10: half an em apart at least, so large text never reads "$6.00 $8.00" as one figure.
+        val overlap = lowX + low.width + max(6.dp.roundToPx(), (tick.fontSize.toPx() / 2).roundToInt()) - highX
         if (overlap > 0) { lowX -= overlap / 2; highX += overlap - overlap / 2 }
         lowX = lowX.coerceIn(0, max(0, width - low.width)); highX = highX.coerceIn(0, max(0, width - high.width))
         val labelTop = 18.dp.roundToPx()
@@ -254,7 +260,8 @@ private fun LimitRow(label: String, value: String, unit: String, onValueChange: 
             }
         }
         if (error != null) InkNotice(error)
-        else if (focused) Text(helper, Modifier.padding(bottom = 8.dp), style = KomparaType.small, color = c.inkSecondary)
+        // F11: clear of the selection handle that hangs under the selected figure.
+        else if (focused) Text(helper, Modifier.padding(top = 12.dp, bottom = 8.dp), style = KomparaType.small, color = c.inkSecondary)
         Rule()
     }
 }

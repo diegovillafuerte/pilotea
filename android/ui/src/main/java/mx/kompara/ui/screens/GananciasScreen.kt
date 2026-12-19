@@ -1,5 +1,6 @@
 package mx.kompara.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,9 +38,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import mx.kompara.data.service.ScreenReaderState
 import mx.kompara.ui.R
 import mx.kompara.ui.components.*
-import mx.kompara.ui.notifications.NotificationPermissionRequest
+import mx.kompara.ui.notifications.NotificationAsk
+import mx.kompara.ui.notifications.rememberNotificationAsk
 import mx.kompara.ui.stats.*
 import mx.kompara.ui.theme.KomparaTheme
 import mx.kompara.ui.theme.KomparaType
@@ -60,6 +64,8 @@ data class GananciasActions(
     val recovery: () -> Unit = {},
     val battery: () -> Unit = {},
     val retry: () -> Unit = {},
+    /** C-09: L3's "Ver mis ganancias". */
+    val earnings: () -> Unit = {},
 )
 
 /** The Ganancias tab (v4 L1–L5): how much the driver has kept, and whether the semáforo is on. */
@@ -79,19 +85,33 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
     // Looked up when shown and on every return: the driver may install the app and come back.
     var rideApp by remember { mutableStateOf(HoyHostLinks.rideApp(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { rideApp = HoyHostLinks.rideApp(context) }
+    WeekChoiceReturns(viewModel::left, viewModel::returned)
     val askNotifications by viewModel.askNotifications.collectAsStateWithLifecycle()
-    NotificationPermissionRequest(askNotifications, viewModel::notificationsAnswered)
+    val notifications = rememberNotificationAsk(askNotifications, viewModel::notificationsAnswered)
+    // C-09: "Ver mis ganancias" while the reader is off, kept until the cause changes.
+    var earnings by rememberSaveable(state.off?.headline) { mutableStateOf(false) }
+    val showEarnings = earnings && state.mode == HoyMode.OFF && state.earnings
     GananciasContent(state, period, day, week, GananciasActions(viewModel::selectPeriod, onSemaforo, today::openOffer,
         { today.showLedger(true) }, onDay, { viewModel.step(-1) }, { viewModel.step(1) }, { viewModel.showWeekCalculation(true) },
         onLimits, onCosts, { HoyHostLinks.openRideApp(context, it) }, { when (state.off?.action) {
             OffAction.SEMAFORO -> onSemaforo()
             OffAction.RESUME -> viewModel.resume()
+            // S7: Android's screen-sharing question, as onboarding's "Continuar" asks it.
+            OffAction.CAPTURE -> runCatching { context.startActivity(Intent(ScreenReaderState.ACTION_START).setPackage(context.packageName)) }
             else -> onRecovery()
         } },
-        onBattery, { viewModel.retry(); today.retry() }), modifier, message.takeIf { selected == null }, rideApp)
-    if (state.mode == HoyMode.DAY) DaySheets(today, loaded, message)
+        onBattery, { viewModel.retry(); today.retry() }, { earnings = true }), modifier, message.takeIf { selected == null }, rideApp, showEarnings,
+        notifications)
+    if (state.mode == HoyMode.DAY || showEarnings) DaySheets(today, loaded, message)
     val drawn = week.week
     if (weekSheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
+}
+
+/** TD-V4-36: Semana's chosen week is weighed against how long its screen was away ([GananciasViewModel.returned]). */
+@Composable
+internal fun WeekChoiceReturns(left: () -> Unit, returned: () -> Unit) {
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP, onEvent = left)
+    LifecycleEventEffect(Lifecycle.Event.ON_START, onEvent = returned)
 }
 
 /** A week opened from its notice: Semana alone, under the shell's back arrow. */
@@ -99,6 +119,7 @@ fun GananciasScreen(onSemaforo: () -> Unit, onDay: (LocalDate) -> Unit, onLimits
 fun WeekScreen(onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier, viewModel: GananciasViewModel = hiltViewModel()) {
     val week by viewModel.week.collectAsStateWithLifecycle()
     val sheet by viewModel.weekSheet.collectAsStateWithLifecycle()
+    WeekChoiceReturns(viewModel::left, viewModel::returned)
     Column(modifier.fillMaxSize()) {
         WeekBody(week, GananciasActions(day = onDay, previousWeek = { viewModel.step(-1) }, nextWeek = { viewModel.step(1) },
             weekCalculation = { viewModel.showWeekCalculation(true) }, retry = viewModel::retry))
@@ -107,13 +128,21 @@ fun WeekScreen(onDay: (LocalDate) -> Unit, modifier: Modifier = Modifier, viewMo
     if (sheet && drawn != null) PeriodCalculationSheet(drawn.calculation) { viewModel.showWeekCalculation(false) }
 }
 
-/** [rideApp] is the installed app the first day's button opens; null draws no button. */
+/**
+ * [rideApp] is the installed app the first day's button opens; null draws no button. [earnings]: with the reader off, the
+ * driver chose "Ver mis ganancias" (C-09). [notifications]: the notices' ask is due, and this tap shows Android's dialog.
+ */
 @Composable
 fun GananciasContent(state: GananciasUiState, period: Int, today: DayDetailUiState, week: WeekUiState, actions: GananciasActions,
-    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER) {
+    modifier: Modifier = Modifier, message: (@Composable () -> Unit)? = null, rideApp: RideApp? = RideApp.UBER, earnings: Boolean = false,
+    notifications: (() -> Unit)? = null) {
+    // C-09: the days and weeks under the off status line, which then opens the Semáforo screen (the cause and its button).
+    val shown = earnings && state.mode == HoyMode.OFF && state.earnings
     Column(modifier.fillMaxSize()) {
-        state.status?.let { StatusRow(it, actions.semaforo) }
-        when (state.mode) {
+        state.status?.let { StatusRow(if (shown) it.copy(opens = true) else it, actions.semaforo) }
+        // C-07: the notices' permission is asked from a row that says what they are for.
+        notifications?.let { Column(Modifier.padding(horizontal = 20.dp)) { FirstDayRow(NotificationAsk.LABEL, NotificationAsk.WHY, null, it) } }
+        when (if (shown) HoyMode.DAY else state.mode) {
             HoyMode.LOADING -> Column(Modifier.padding(20.dp)) { StaticSkeleton(Modifier.fillMaxWidth().height(160.dp)) }
             HoyMode.ERROR -> Column(Modifier.padding(20.dp)) {
                 Text("No pudimos cargar tus viajes.", style = KomparaType.body)
@@ -176,13 +205,15 @@ private fun PeriodTabs(selected: Int, onSelect: (Int) -> Unit) {
 private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions, rideApp: RideApp?) {
     val c = KomparaTheme.colors
     val snackbar = LocalLimitsSnackbar.current?.takeIf { it.message != null }
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
-        Text("Listo. Abre tu app de viajes.", Modifier.padding(top = 20.dp), style = KomparaType.headline)
-        Text("En tu primera oferta verás el semáforo.", Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
-        // The example pill sits centred in its 108 dp box (`.mini`). With large text it moves under its label and grows
-        // no further than the kit's 1.3× pill (`.pill.xl`), so it stays whole on a narrow phone.
+    val scroll = rememberScrollState()
+    Column(Modifier.weight(1f).scrollEndFade(scroll, c.paper, 16.dp).verticalScroll(scroll).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+        Text(first.headline, Modifier.padding(top = 20.dp), style = KomparaType.headline)
+        Text(first.line, Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
+        // The example pill sits centred in its 108 dp box (`.mini`). With larger text it moves under its label (centred,
+        // it reaches the label from about 1.2×) and grows no further than the kit's 1.3× pill (`.pill.xl`), so it stays
+        // whole on a narrow phone.
         val density = LocalDensity.current
-        val stacked = density.fontScale > 1.3f
+        val stacked = density.fontScale > 1f
         Box(Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 108.dp).clip(RoundedCornerShape(12.dp)).background(c.paperSecondary)) {
             Text("Ejemplo", Modifier.padding(start = 12.dp, top = 9.dp), style = KomparaType.small, color = c.inkSecondary)
             Box(Modifier.align(Alignment.Center).padding(top = if (stacked) 28.dp else 0.dp).horizontalScroll(rememberScrollState())
@@ -197,6 +228,9 @@ private fun ColumnScope.FirstDayBody(first: FirstDay, actions: GananciasActions,
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp)) {
         if (snackbar != null) { SaveSnackbar(snackbar); Spacer(Modifier.height(8.dp)) }
         rideApp?.let { app -> PrimaryButton("Abrir ${app.label} para probar", { actions.openRideApp(app) }) }
+        // TD-V4-17: L3's secondary, under the main button, while a restricted battery can stop the first read.
+        if (first.battery) KomparaButton(GananciasStats.SECONDARY, actions.battery, Modifier.padding(top = 4.dp),
+            variant = ButtonVariant.TEXT, fullWidth = true, contentColor = c.ink)
     }
 }
 
@@ -219,7 +253,8 @@ private fun FirstDayRow(label: String, detail: String?, action: String?, onClick
 private fun ColumnScope.ReaderOffBody(state: GananciasUiState, actions: GananciasActions, message: (@Composable () -> Unit)?) {
     val off = requireNotNull(state.off)
     val c = KomparaTheme.colors
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+    val scroll = rememberScrollState()
+    Column(Modifier.weight(1f).scrollEndFade(scroll, c.paper, 16.dp).verticalScroll(scroll).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
         message?.invoke()
         Text(off.headline, Modifier.padding(top = 20.dp), style = KomparaType.headline)
         Text(off.body, Modifier.padding(top = 8.dp), style = KomparaType.body, color = c.inkSecondary)
@@ -230,6 +265,9 @@ private fun ColumnScope.ReaderOffBody(state: GananciasUiState, actions: Ganancia
         if (state.todayUnread) Text("Hoy no hemos leído ofertas.", Modifier.padding(top = 4.dp), style = GananciasType.rowDetail, color = c.inkSecondary)
     }
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // C-09: what the driver kept stays one tap away; the cause stays on the status line above. It sits with the
+        // buttons, so a long cause at large text never pushes it out of sight.
+        if (state.earnings) Column(Modifier.padding(bottom = 8.dp)) { Rule(); FirstDayRow("Ver mis ganancias", null, null, actions.earnings) }
         PrimaryButton(off.primary, actions.recovery)
         if (off.secondary) KomparaButton(GananciasStats.SECONDARY, actions.battery, variant = ButtonVariant.TEXT, fullWidth = true, contentColor = c.ink)
     }
@@ -272,7 +310,10 @@ private fun WeekNavigation(title: String, canNext: Boolean, actions: GananciasAc
     }
 }
 
-/** Heights relative to the best day; the best is ink and carries its amount. Tap a day to open it. */
+/**
+ * Heights relative to the best day; the best is ink and carries its amount, the other days are a lighter ink (at least
+ * 3:1 on the page, C-11), and a day still to come is a hairline. Tap a day to open it.
+ */
 @Composable
 private fun WeekBars(bars: List<WeekBar>, onDay: (LocalDate) -> Unit) {
     val c = KomparaTheme.colors
@@ -283,10 +324,10 @@ private fun WeekBars(bars: List<WeekBar>, onDay: (LocalDate) -> Unit) {
             bars.forEach { bar ->
                 val height = (120 * bar.fraction).dp.coerceAtLeast(2.dp)
                 Box(Modifier.weight(1f).fillMaxHeight().then(if (bar.elapsed) Modifier.clickable { onDay(bar.date) } else Modifier)
-                    .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(bar.date.dayTitle(bar.date), bar.value).joinToString(": ") }
+                    .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(bar.date.dayTitle(bar.date), bar.unread ?: bar.value).joinToString(": ") }
                     .padding(horizontal = 4.5.dp)) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
-                        .background(if (bar.best) c.ink else c.rule, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+                        .background(when { bar.best -> c.ink; bar.value == null -> c.rule; else -> c.inkTertiary }, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
                     bar.label?.let { Text(it, Modifier.align(Alignment.BottomCenter).padding(bottom = height + 5.dp).wrapContentWidth(unbounded = true)
                         .clearAndSetSemantics {}, style = GananciasType.barLabel, softWrap = false) }
                 }

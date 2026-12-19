@@ -10,17 +10,20 @@
  *
  * Covers: uber-pdf happy path with exact field mapping, didi 2-image path,
  * oversize + MIME rejections with Spanish messages, parse-failure → 422 with
- * imports.status='failed', the captured-beats-imported upsert rule, and
- * idempotent re-import of the same week.
+ * imports.status='failed', the captured-beats-imported upsert rule,
+ * idempotent re-import of the same week, and that stored originals never
+ * outlive their imports row (DELETE /v1/me reach + upload- and insert-failure
+ * cleanup).
  */
 
-import { describe, it, expect, beforeEach, beforeAll } from "vitest";
+import { describe, it, expect, beforeEach, beforeAll, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { drivers, imports, weeklyAggregates } from "../db/schema.js";
 import { createSession } from "../auth/sessions.js";
 import { importsRoutes } from "./imports.js";
+import { meRoutes } from "./me.js";
 import { MemoryStorage } from "../imports/storage.js";
 import type { VisionClient, VisionRequest, VisionResponse } from "../imports/claude.js";
 import { makeTestDb, type TestDb } from "../test/db.js";
@@ -343,6 +346,19 @@ describe("validation", () => {
     expect(await errorOf(res)).toBe('El archivo "huge.pdf" excede el limite de 10 MB.');
   });
 
+  it("rejects more than two files before storing any", async () => {
+    const res = await postImport({
+      platform: "didi",
+      uploadType: "screenshot",
+      files: [1, 2, 3].map((i) => ({ name: `s${i}.png`, type: "image/png", bytes: pngBytes })),
+      auth: token,
+    });
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe("Envia como maximo 2 archivos.");
+    expect(storage.keys()).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0);
+  });
+
   it("rejects a request with no files", async () => {
     const res = await postImport({ platform: "uber", uploadType: "pdf", files: [], auth: token });
     expect(res.status).toBe(400);
@@ -496,6 +512,7 @@ describe("fresh import with no core earnings", () => {
 describe("dry_run preview", () => {
   it("returns parsed metrics + dry_run:true without persisting anything", async () => {
     vision.setJson(UBER_PDF_EXTRACTION);
+    const upload = vi.spyOn(storage, "uploadFile");
 
     const res = await postImport({
       platform: "uber",
@@ -536,6 +553,7 @@ describe("dry_run preview", () => {
     // PR-A privacy fix (TD-018): a dry-run preview must NOT store the original
     // file — the upload carries PII, so a preview leaves nothing in storage.
     expect(storage.keys()).toHaveLength(0);
+    expect(upload).not.toHaveBeenCalled(); // not even an upload that gets cleaned up
   });
 
   it("returns 422 with the Spanish error on a parse failure and still persists nothing", async () => {
@@ -628,5 +646,176 @@ describe("idempotent re-import", () => {
     const allImports = await db.select().from(imports).where(eq(imports.driverId, driverId));
     expect(allImports).toHaveLength(2);
     expect(allImports.every((r) => r.status === "parsed")).toBe(true);
+  });
+});
+
+// ─── Stored originals vs account deletion ─────────────────────
+describe("stored originals vs account deletion", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("DELETE /v1/me removes every original a real import stored (single + DiDi multi-file)", async () => {
+    // Same storage instance on both routers, as createApp wires them.
+    app = new Hono();
+    app.route("/v1", importsRoutes(asDb(db), vision, storage));
+    app.route("/v1", meRoutes(asDb(db), storage));
+
+    vision.setJson(UBER_PDF_EXTRACTION);
+    const uber = await postImport({
+      platform: "uber",
+      uploadType: "pdf",
+      files: [{ name: "report.pdf", type: "application/pdf" }],
+      auth: token,
+    });
+    expect(uber.status).toBe(200);
+    vision.setJson(DIDI_EXTRACTION);
+    const didi = await postImport({
+      platform: "didi",
+      uploadType: "screenshot",
+      files: [
+        { name: "earnings.png", type: "image/png", bytes: pngBytes },
+        { name: "tablero.png", type: "image/png", bytes: pngBytes },
+      ],
+      auth: token,
+    });
+    expect(didi.status).toBe(200);
+    expect(storage.keys()).toHaveLength(3);
+
+    const res = await app.request("/v1/me", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    expect(storage.keys()).toHaveLength(0);
+  });
+
+  it("removes its stored originals when the row insert fails (account deleted mid-upload)", async () => {
+    // DELETE /v1/me commits between this import's upload (step 5) and its row insert (step 6): the
+    // insert then fails its FK check, so no imports row will ever point at the uploaded originals.
+    class AccountDeletedMidUpload extends MemoryStorage {
+      override async uploadFile(key: string, body: Buffer): Promise<void> {
+        await super.uploadFile(key, body);
+        await db.delete(drivers).where(eq(drivers.id, driverId));
+      }
+    }
+    const racing = new AccountDeletedMidUpload();
+    app = new Hono();
+    app.route("/v1", importsRoutes(asDb(db), vision, racing));
+    vi.spyOn(console, "error").mockImplementation(() => {}); // Hono logs the unhandled FK error
+
+    vision.setJson(DIDI_EXTRACTION);
+    const res = await postImport({
+      platform: "didi",
+      uploadType: "screenshot",
+      files: [
+        { name: "earnings.png", type: "image/png", bytes: pngBytes },
+        { name: "tablero.png", type: "image/png", bytes: pngBytes },
+      ],
+      auth: token,
+    });
+
+    expect(res.status).toBe(500);
+    expect(racing.keys()).toHaveLength(0);
+    expect(await db.select().from(imports)).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0); // never got as far as parsing
+  });
+
+  it("removes every original when one upload of a multi-file import fails (sibling still in flight)", async () => {
+    // One DiDi upload fails while its sibling is still in flight; the sibling lands afterwards. The
+    // request 500s before the row insert (step 6), so no imports row will ever point at the sibling.
+    let siblingLanded!: () => void;
+    const landed = new Promise<void>((resolve) => (siblingLanded = resolve));
+    class OneUploadFails extends MemoryStorage {
+      override async uploadFile(key: string, body: Buffer): Promise<void> {
+        if (key.endsWith("_1.png")) throw new Error("PutObject failed");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await super.uploadFile(key, body);
+        siblingLanded();
+      }
+    }
+    const partial = new OneUploadFails();
+    app = new Hono();
+    app.route("/v1", importsRoutes(asDb(db), vision, partial));
+    vi.spyOn(console, "error").mockImplementation(() => {}); // "Storage upload error: …"
+
+    vision.setJson(DIDI_EXTRACTION);
+    const res = await postImport({
+      platform: "didi",
+      uploadType: "screenshot",
+      files: [
+        { name: "earnings.png", type: "image/png", bytes: pngBytes },
+        { name: "tablero.png", type: "image/png", bytes: pngBytes },
+      ],
+      auth: token,
+    });
+
+    expect(res.status).toBe(500);
+    expect(await errorOf(res)).toBe("Error al subir el archivo. Intentalo de nuevo.");
+    await landed; // the sibling is stored by now, so only a later delete can empty storage
+    expect(partial.keys()).toHaveLength(0);
+    expect(await db.select().from(imports)).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0);
+  });
+
+  it("removes the original when an upload fails after storage already stored it (lost response)", async () => {
+    // R2 can store the object and still fail the PutObject call, so a failed upload doesn't prove
+    // that nothing was stored.
+    class ResponseLost extends MemoryStorage {
+      override async uploadFile(key: string, body: Buffer): Promise<void> {
+        await super.uploadFile(key, body);
+        throw new Error("socket hang up");
+      }
+    }
+    const lossy = new ResponseLost();
+    app = new Hono();
+    app.route("/v1", importsRoutes(asDb(db), vision, lossy));
+    vi.spyOn(console, "error").mockImplementation(() => {}); // "Storage upload error: …"
+
+    vision.setJson(UBER_PDF_EXTRACTION);
+    const res = await postImport({
+      platform: "uber",
+      uploadType: "pdf",
+      files: [{ name: "report.pdf", type: "application/pdf" }],
+      auth: token,
+    });
+
+    expect(res.status).toBe(500);
+    expect(await errorOf(res)).toBe("Error al subir el archivo. Intentalo de nuevo.");
+    expect(lossy.keys()).toHaveLength(0);
+    expect(await db.select().from(imports)).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0);
+  });
+
+  it("answers the same 500 when the cleanup fails too, and logs the orphan", async () => {
+    class StorageDown extends MemoryStorage {
+      override async uploadFile(key: string, body: Buffer): Promise<void> {
+        await super.uploadFile(key, body);
+        throw new Error("socket hang up");
+      }
+      override async deleteFile(): Promise<void> {
+        throw new Error("R2 unavailable");
+      }
+    }
+    app = new Hono();
+    app.route("/v1", importsRoutes(asDb(db), vision, new StorageDown()));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    vision.setJson(UBER_PDF_EXTRACTION);
+    const res = await postImport({
+      platform: "uber",
+      uploadType: "pdf",
+      files: [{ name: "report.pdf", type: "application/pdf" }],
+      auth: token,
+    });
+
+    expect(res.status).toBe(500);
+    expect(await errorOf(res)).toBe("Error al subir el archivo. Intentalo de nuevo.");
+    expect(errors).toHaveBeenCalledWith(
+      "Storage cleanup error: orphaned original(s) for import",
+      expect.any(String),
+    );
+    expect(await db.select().from(imports)).toHaveLength(0);
+    expect(vision.calls).toHaveLength(0);
   });
 });

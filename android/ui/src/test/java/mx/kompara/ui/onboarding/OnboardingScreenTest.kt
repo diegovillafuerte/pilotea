@@ -104,9 +104,33 @@ class OnboardingScreenTest {
         } }
         compose.onNodeWithText("Uber y DiDi no son parte de Kompara y podrían no permitir apps como esta. Kompara nunca toca su app.")
             .performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Acepto").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText("No acepto").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        // C-06: the choices follow the disclosure in the same scroll, so they are reached by scrolling past it.
+        compose.onNodeWithText("Acepto").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("No acepto").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     }
+    /**
+     * C-06: at 320 dp and 2× text the driver passes the whole disclosure, what the app sends and the Uber and DiDi warning
+     * included, before reaching "Acepto"; on the permission page the reassurance comes before the steps. Positions are
+     * unclipped, so a line below the scroll's fold still counts where it is.
+     */
+    @Test fun `large text reaches Acepto only after the whole disclosure and reads the reassurance before the steps`() {
+        var page by mutableStateOf("P2")
+        compose.setContent { CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+            KomparaTheme(darkTheme = true) { Box(Modifier.width(320.dp).height(852.dp)) { key(page) {
+                if (page == "P2") DisclosureScreen({}, {}) else AccessibilityGrantScreen(PermissionReturnState(), {}, {})
+            } } }
+        } }
+        fun top(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        fun bottom(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNode()
+            .let { it.positionInRoot.y + it.size.height }
+        for (line in listOf("Manda conteos", "Uber y DiDi no son parte")) assertTrue("$line before Acepto", bottom(line) <= top("Acepto"))
+        compose.onNodeWithText("Acepto").assertIsNotDisplayed()
+        compose.runOnIdle { page = "P3" }
+        compose.waitForIdle()
+        assertTrue("the reassurance before the steps", bottom("toca botones ni acepta viajes por ti") <= top("Busca"))
+        compose.onNodeWithText("toca botones ni acepta viajes por ti", substring = true).assertIsDisplayed()
+    }
+
     @Test fun `auth keyboard sized viewport preserves retry cancel and editable code`() {
         var input = ""; var cancelled = 0; var retry = 0
         compose.setContent { KomparaTheme { Box(Modifier.height(420.dp)) {

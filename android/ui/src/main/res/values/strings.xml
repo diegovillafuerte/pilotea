@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lector_ocr_disclosure_title">Kompara leerá tu pantalla</string>
-    <string name="lector_ocr_disclosure_body">Para mostrarte el semáforo sobre las ofertas de DiDi, Kompara captura tu pantalla y la analiza únicamente en tu teléfono. Nada de lo que aparece en tu pantalla se guarda en servidores ni sale de tu dispositivo. Puedes detener la captura cuando quieras desde la notificación o el ícono de transmisión del sistema.</string>
+    <string name="lector_ocr_disclosure_body">Para mostrarte el semáforo sobre tus ofertas, Kompara captura tu pantalla y la analiza únicamente en tu teléfono. Nada de lo que aparece en tu pantalla se guarda en servidores ni sale de tu dispositivo. %1$sPuedes detener la captura cuando quieras desde la notificación o el ícono de transmisión del sistema.</string>
     <string name="onb_oem_xiaomi_1">Activa el inicio automático: Ajustes → Apps → Kompara → Inicio automático.</string>
     <string name="onb_oem_xiaomi_2">Sin restricciones de batería: Ajustes → Batería → Kompara → Sin restricciones.</string>
     <string name="onb_oem_xiaomi_3">En Recientes, fija Kompara con el candado para que MIUI/HyperOS no la cierre.</string>

@@ -22,6 +22,20 @@ class OcrOfferSessionTrackerTest {
     }
 
     // 0.2.14: the replacement key is main's trip leg; pickup (live ETA) only corroborates.
+    // A-09: a complete card read past the parse ceiling since the session's last complete parse, with
+    // nothing observed in between, is a first frame: a fresh session with its own start, never a return.
+    @Test fun `a complete card after the parse ceiling starts a fresh session`() {
+        val sessions = OcrOfferSessionTracker()
+        val first = sessions.parsed(card, 100)
+        assertEquals(first.sessionId, sessions.parsed(card, 100 + CardPresenceTracker.DEFAULT_PARSE_CEILING_MS - 1).sessionId)
+        val later = 100 + 2 * CardPresenceTracker.DEFAULT_PARSE_CEILING_MS
+        val back = sessions.update(card.copy(fare = 99.45), later)
+        assertEquals(OcrOfferSessionTracker.Confidence.CONFIDENT, back.confidence)
+        assertNotEquals(first.sessionId, back.card!!.sessionId)
+        assertEquals(later, back.card!!.sessionStartedAt)
+        assertEquals(99.45, back.card!!.fare!!, 0.0)
+    }
+
     @Test fun `a sustained trip leg change starts a session but one frame or a pickup change does not`() {
         for (other in listOf(card.copy(tripDistanceKm = 6.4), card.copy(tripDurationMin = 50.0))) {
             val sessions = OcrOfferSessionTracker()
@@ -38,6 +52,23 @@ class OcrOfferSessionTrackerTest {
             val first = sessions.parsed(card, 100)
             repeat(3) { assertEquals(first.sessionId, sessions.parsed(other.copy(fare = null), 200L + it * 100).sessionId) }
         }
+    }
+
+    // Codex 3, finding 3: one readable trip part that contradicts the held trip vetoes the acceptance at once, while the
+    // payment waits for a second frame (not unresolved: the chip keeps the confirmed payment). The veto outlasts a frame
+    // that reads no trip part and clears when a frame re-establishes the held trip.
+    @Test fun `one contradicting trip part vetoes the acceptance at once while the payment waits a frame`() {
+        val sessions = OcrOfferSessionTracker()
+        sessions.update(card, 100)
+        val partial = sessions.update(card.copy(fare = null, pickupEtaMin = null, tripDurationMin = null, tripDistanceKm = 12.7), 200)
+        assertFalse("The payment waits for a second frame", partial.identityUnresolved)
+        assertTrue("The acceptance is vetoed at once", partial.acceptanceVetoed)
+        val unread = sessions.update(card.copy(fare = null, pickupEtaMin = null, tripDurationMin = null, tripDistanceKm = null), 300)
+        assertFalse(unread.identityUnresolved)
+        assertTrue("Nothing re-established the held card", unread.acceptanceVetoed)
+        val clean = sessions.update(card, 400)
+        assertEquals(OcrOfferSessionTracker.Confidence.CONFIDENT, clean.confidence)
+        assertFalse("Re-established", clean.acceptanceVetoed)
     }
 
     @Test fun `a masked pending frame publishes its own legs without payment and votes from visible legs`() {

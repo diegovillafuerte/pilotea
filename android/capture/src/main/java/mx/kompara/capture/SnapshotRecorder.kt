@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.json.Json
+import mx.kompara.data.service.DebugRecordings
 import mx.kompara.parsers.snapshot.ParserSnapshot
 import java.io.File
 import javax.inject.Inject
@@ -45,7 +46,7 @@ class FileSnapshotRecorder @Inject constructor(
     override fun record(snapshot: ParserSnapshot, outcome: String) {
         if (!enabled || !looksLikeOffer(snapshot)) return
         runCatching {
-            val dir = File(context.getExternalFilesDir(null), "fixtures").apply { mkdirs() }
+            val dir = File(context.getExternalFilesDir(null), DebugRecordings.SNAPSHOTS).apply { mkdirs() }
             val safePkg = snapshot.packageName.replace('.', '_')
             File(dir, "${safePkg}_${snapshot.timestampMs}_$outcome.json")
                 .writeText(json.encodeToString(ParserSnapshot.serializer(), snapshot))

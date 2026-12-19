@@ -45,11 +45,15 @@
       the session token (stored in DataStore, plaintext — TD-009) off-device to Google's backup,
       both contradicting that promise and creating a token-in-backup account-takeover vector. The
       cost is that a device migration re-onboards (WhatsApp OTP re-auth + re-enter cost profile),
-      acceptable for a privacy-first tool. Revisit with a scoped dataExtractionRules Xml only if a
-      selective backup that excludes the token + ledger is ever wanted. -->
+      acceptable for a privacy-first tool. Android 12+ still moves app data to a new phone with
+      allowBackup="false": dataExtractionRules excludes every domain from that transfer and from
+      cloud backup (D-05). Android 11 and older need no rules: allowBackup="false" covers both there
+      (hence tools:ignore DataExtractionRules, which asks for fullBackupContent rules too). -->
     <application
         android:name=".KomparaApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:ignore="DataExtractionRules"
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"
         android:supportsRtl="true"

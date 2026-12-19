@@ -115,10 +115,12 @@ internal fun CostNumberField(label: String, value: String, change: (String) -> U
     Column(modifier.fillMaxWidth().background(KomparaTheme.colors.paperSecondary, RoundedCornerShape(8.dp))
         .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 5.dp)) {
         Text(label, style = KomparaType.small, color = KomparaTheme.colors.inkSecondary)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (prefix.isNotEmpty()) Text(prefix, style = KomparaType.title)
-            BasicTextField(value, change, Modifier.weight(1f).heightIn(min = 32.dp).semantics { contentDescription = label },
-                textStyle = KomparaType.number.copy(fontSize = 20.sp, lineHeight = 26.sp, color = KomparaTheme.colors.ink), singleLine = true,
+        val digits = KomparaType.number.copy(fontSize = 20.sp, lineHeight = 26.sp, color = KomparaTheme.colors.ink)
+        // F11: the "$" in the digits' own type, on their baseline (centred in another font it sat low).
+        Row {
+            if (prefix.isNotEmpty()) Text(prefix, Modifier.alignByBaseline(), style = digits)
+            BasicTextField(value, change, Modifier.weight(1f).alignByBaseline().heightIn(min = 32.dp).semantics { contentDescription = label },
+                textStyle = digits, singleLine = true,
                 visualTransformation = if (grouped) mx.kompara.ui.format.DecimalGrouping else androidx.compose.ui.text.input.VisualTransformation.None,
                 cursorBrush = SolidColor(KomparaTheme.colors.brand), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         }

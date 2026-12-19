@@ -6,6 +6,8 @@ import mx.kompara.capture.HostVersionCodes
 import mx.kompara.capture.OfferEvent
 import mx.kompara.data.db.dao.TelemetryCounterDao
 import mx.kompara.data.db.entity.TelemetryCounterEntity
+import mx.kompara.data.service.ErasedSince
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.parsers.model.OfferCard
 import mx.kompara.parsers.spec.CardDetector
 import mx.kompara.parsers.spec.ParserSpec
@@ -47,11 +49,13 @@ class TelemetryCollectorTest {
     private fun collector(
         dao: TelemetryCounterDao,
         versionCode: Long? = 500L,
+        history: HistoryErasures = HistoryErasures(),
     ): TelemetryCollector = TelemetryCollector(
         dao = dao,
         registry = registry(),
         versionCodes = HostVersionCodes { if (it == uber) versionCode else null },
         clock = fixedClock,
+        history = history,
     )
 
     @Test
@@ -104,6 +108,44 @@ class TelemetryCollectorTest {
         assertEquals(0L, total.successes)
         assertEquals(2L, total.failures)
         assertNull("A notice carries no variant to succeed or fail on", dao.get(uber, 500L, 7, "surge", day))
+    }
+
+    // A-12/B-12: the OCR reader's outcomes, the reader every supported host runs on, reach the same counters.
+    @Test
+    fun `OCR read outcomes count a success per read offer and a failure per unread one`() = runTest {
+        val dao = FakeCounterDao()
+        val collector = collector(dao)
+
+        collector.collectOcr(kotlinx.coroutines.flow.flowOf(
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.READ, "surge"),
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.READ),
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.FAILED),
+            OcrReadOutcome(uber, OcrReadOutcome.Kind.UNREAD),
+        ))
+
+        val total = dao.get(uber, 500L, 7, TelemetryCounterEntity.TOTAL, day)!!
+        assertEquals(4L, total.attempts)
+        assertEquals(2L, total.successes)
+        assertEquals(2L, total.failures)
+        val surge = dao.get(uber, 500L, 7, "surge", day)!!
+        assertEquals(1L, surge.attempts)
+        assertEquals(1L, surge.successes)
+    }
+
+    // Codex final review, finding 1: the counts are phone history. An outcome counted before "Borrar datos del teléfono"
+    // and still on its way to the counters is not added after the erase emptied them.
+    @Test
+    fun `an OCR outcome counted before the erase is not added after it`() = runTest {
+        val dao = FakeCounterDao()
+        val history = HistoryErasures()
+        val collector = collector(dao, history = history)
+        val before = OcrReadOutcome(uber, OcrReadOutcome.Kind.FAILED, erasures = history.count())
+        history.erase { dao.rows.clear() }
+
+        assertTrue(runCatching { collector.record(before) }.exceptionOrNull() is ErasedSince)
+        assertTrue(dao.rows.isEmpty())
+        collector.record(OcrReadOutcome(uber, OcrReadOutcome.Kind.READ, erasures = history.count()))
+        assertEquals(1L, dao.get(uber, 500L, 7, TelemetryCounterEntity.TOTAL, day)!!.successes)
     }
 
     @Test
@@ -222,22 +264,11 @@ private class FakeCounterDao : TelemetryCounterDao {
     override suspend fun all(): List<TelemetryCounterEntity> = rows.values.toList()
     override suspend fun count(): Int = rows.size
 
-    override suspend fun deleteIfUnchanged(
-        hostPackage: String,
-        hostVersionCode: Long,
-        specVersion: Int,
-        variant: String,
-        dayUtc: String,
-        attempts: Long,
-        successes: Long,
-        failures: Long,
-    ): Int {
-        val key = Key(hostPackage, hostVersionCode, specVersion, variant, dayUtc)
-        val row = rows[key] ?: return 0
-        if (row.attempts == attempts && row.successes == successes && row.failures == failures) {
-            rows.remove(key)
-            return 1
-        }
-        return 0
-    }
+    override suspend fun subtractAcked(
+        hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String,
+        dayUtc: String, attempts: Long, successes: Long, failures: Long,
+    ) = error("unused")
+
+    override suspend fun deleteIfEmpty(hostPackage: String, hostVersionCode: Long, specVersion: Int, variant: String, dayUtc: String) =
+        error("unused")
 }

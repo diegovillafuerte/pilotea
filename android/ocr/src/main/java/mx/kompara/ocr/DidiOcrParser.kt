@@ -12,8 +12,8 @@ import kotlin.math.abs
  *
  * Strategy (geometry + pattern, never absolute coordinates):
  * - **Fare**: the `$NNN.NN` rendered far larger than anything else — pick the currency match in the
- *   tallest block. This separates the real fare ("$132.59") from the small dynamic-fare line
- *   ("$13.87 de tarifa base dinámica").
+ *   tallest block above the legs. This separates the real fare ("$132.59") from the small dynamic-fare
+ *   line ("$13.87 de tarifa base dinámica"). An "Aceptar $X" button must agree with it ([extractFare]).
  * - **Pickup / trip**: the two `Nmin (X.Ykm)` lines, top-to-bottom: first is pickup, second is trip.
  * - **Payment / surge**: keyword presence.
  *
@@ -33,8 +33,8 @@ class DidiOcrParser {
 
     fun parse(blocks: List<OcrBlock>): OfferCard? {
         if (!hasCardSignature(blocks)) return null
-        val fareHit = extractFare(blocks)
         val legs = extractLegs(blocks)
+        val fareHit = extractFare(blocks, legs.firstOrNull()?.bounds)
         val pickup = legs.getOrNull(0)
         val trip = legs.getOrNull(1)
 
@@ -62,7 +62,7 @@ class DidiOcrParser {
             tripDurationMin = trip?.min,
             surge = surge,
             paymentType = payment,
-            raw = fareHit?.let { mapOf("fare" to String.format(Locale.US, "%.2f", it.value)) } ?: emptyMap(),
+            raw = fareHit?.value?.let { mapOf("fare" to String.format(Locale.US, "%.2f", it)) } ?: emptyMap(),
             contentBounds = unionBounds(fareHit?.bounds, pickup?.bounds, trip?.bounds),
             fareBounds = visibleFareBounds(blocks, legs.firstOrNull()?.bounds?.top),
             instanceEvidence = instanceEvidence(blocks, blocks),
@@ -74,107 +74,143 @@ class DidiOcrParser {
         val text = blocks.joinToString(" ") { it.text }
         if (Regex("""MX[N$]|\bUber\w*""", RegexOption.IGNORE_CASE)
                 .containsMatchIn(text)) return false
-        val fare = extractFare(blocks)
+        // Any amount where a fare stands, agreed or withheld and above the legs or not: presence never
+        // depends on which reading of the price wins. A fare supplement's amount is a card's, never its fare.
+        val amount = extractFare(blocks, firstLeg = null) != null || blocks.any { b ->
+            isFareSupplement(b, blocks) && fareRegex.findAll(b.text).any {
+                (it.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) > 0.0
+            }
+        }
         val legs = extractLegs(blocks)
         val action = Regex("""\bAceptar\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
         // The wallet is independent of an offer's price; retain C4 when the action/route identify it.
-        if (fare == null && !(action && (legs.size >= 2 || text.contains("DiDi", ignoreCase = true))) &&
+        if (!amount && !(action && (legs.size >= 2 || text.contains("DiDi", ignoreCase = true))) &&
             blocks.any { b -> fareRegex.findAll(b.text).any {
                 it.groupValues[1].replace(",", "").toDoubleOrNull() == 0.0
             } }) return false
-        return (fare != null && legs.isNotEmpty()) || (action && legs.size >= 2) ||
+        return (amount && legs.isNotEmpty()) || (action && legs.size >= 2) ||
             (action && text.contains("DiDi", ignoreCase = true))
     }
 
-    private data class FareHit(val value: Double, val bounds: OcrBounds)
+    /** [value] null: the button and the headline disagree, so this frame's fare is withheld. */
+    private data class FareHit(val value: Double?, val bounds: OcrBounds)
 
     private val rateContext = Regex("""/\s*km\b|\bkm\s+est\b|\best\.""", RegexOption.IGNORE_CASE)
 
+    /**
+     * A line under the headline naming an amount of its own (S25 captures): "$13.87 de tarifa base dinámica",
+     * "$30.46 de tarifa Más Rápido", "$21.00 adicionales".
+     */
+    private val fareSupplement = Regex("""tarifa base|de\s+tarifa|adicional""", RegexOption.IGNORE_CASE)
+
+    /**
+     * An amount on a fare supplement's row: never the fare or where it is drawn, yet card evidence. The row decides, not
+     * the box: OCR can cut the line between its amount and its words (Codex reader 2, blocker 3).
+     */
+    private fun isFareSupplement(block: OcrBlock, blocks: List<OcrBlock>) = fareSupplement.containsMatchIn(row(block, blocks))
+
+    /** Never the fare or where it is drawn ([extractFare], [visibleFareBounds]): a fare supplement, a bonus, a "+" amount. */
+    private fun isSupplement(block: OcrBlock, blocks: List<OcrBlock>) = isFareSupplement(block, blocks) ||
+        block.text.contains("bono", ignoreCase = true) || block.text.trimStart().startsWith("+")
+
     /** Currency and rate suffixes can be separate OCR boxes; inspect the visual row as Uber does. */
-    private fun isRate(block: OcrBlock, blocks: List<OcrBlock>): Boolean {
+    private fun isRate(block: OcrBlock, blocks: List<OcrBlock>) = rateContext.containsMatchIn(row(block, blocks))
+
+    /** The text of [block]'s visual row: the boxes overlapping it by at least half the shorter one's height. */
+    private fun row(block: OcrBlock, blocks: List<OcrBlock>): String {
         val a = block.bounds
-        val context = blocks.filter { other ->
+        return blocks.filter { other ->
             val b = other.bounds
             val overlap = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
             other == block || overlap >= minOf(a.bottom - a.top, b.bottom - b.top) * 0.5
         }.sortedBy { it.bounds.left }.joinToString(" ") { it.text }
-        return rateContext.containsMatchIn(context)
     }
 
-    private fun extractFare(blocks: List<OcrBlock>): FareHit? {
+    /**
+     * The amount on the "Aceptar $X" button and the headline, the fare rendered far taller than any other
+     * currency text, are two readings of one price. Both read: they agree, or this frame's fare is withheld
+     * (review A-03: one dropped digit on either would otherwise paint at once, and a first reveal is one
+     * frame). One read: that one. The headline stands above the first leg ([firstLeg]) or, with no leg
+     * read, above the button: below them sit the higher counter-offer prices of "Pon Tu Precio". It also
+     * stands in the card's own column, over the first leg or the button: a sliding "Pon Tu Precio" carousel
+     * shows the next card's headline beside this one. Neither anchor: the tallest amount anywhere.
+     * A non-positive fare is never a real offer — it's the "$0.00" wallet/earnings pill (or Kompara's own
+     * "$0.00/km" chip text self-captured). Reject ≤0 in BOTH readings so the frame reads as "no card"
+     * instead of emitting a $0 verdict (the cross-app $0.00 chip bug).
+     */
+    private fun extractFare(blocks: List<OcrBlock>, firstLeg: OcrBounds?): FareHit? {
         val paymentBlocks = blocks.filterNot { isRate(it, blocks) }
-        // A non-positive fare is never a real offer — it's the "$0.00" wallet/earnings pill (or
-        // Kompara's own "$0.00/km" chip text self-captured). Reject ≤0 in BOTH paths so the frame
-        // reads as "no card" instead of emitting a $0 verdict (the cross-app $0.00 chip bug).
-        // Most reliable: the amount on the "Aceptar $X" button echoes the current price — and on the
-        // "Pon Tu Precio" bid card it disambiguates the real fare from the higher bid options.
-        for (b in paymentBlocks) {
-            acceptRegex.find(b.text)?.let { m ->
-                m.groupValues[1].replace(",", "").toDoubleOrNull()
-                    ?.takeIf { it > 0.0 }
-                    ?.let { return FareHit(it, b.bounds) }
-            }
+        fun amount(m: MatchResult) = m.groupValues[1].replace(",", "").toDoubleOrNull()?.takeIf { it > 0.0 }
+        val button = paymentBlocks.firstNotNullOfOrNull { b ->
+            acceptRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) }
         }
-        // Fallback: the fare is rendered far taller than any other currency text; tallest wins.
-        return paymentBlocks
-            .filterNot { it.text.contains("tarifa base", ignoreCase = true) ||
-                it.text.contains("bono", ignoreCase = true) || it.text.trimStart().startsWith("+") }
-            .mapNotNull { b ->
-                fareRegex.find(b.text)?.let { m ->
-                    m.groupValues[1].replace(",", "").toDoubleOrNull()
-                        ?.takeIf { it > 0.0 }
-                        ?.let { FareHit(it, b.bounds) to (b.bounds.bottom - b.bounds.top) }
-                }
-            }
-            .maxByOrNull { it.second }
-            ?.first
+        val above = firstLeg?.top ?: button?.bounds?.top
+        val column = listOfNotNull(firstLeg, button?.bounds)
+        val headline = paymentBlocks
+            .filterNot { acceptRegex.containsMatchIn(it.text) || isSupplement(it, blocks) }
+            .filter { above == null || it.bounds.bottom <= above }
+            .filter { b -> column.isEmpty() || column.any { it.left < b.bounds.right && b.bounds.left < it.right } }
+            .mapNotNull { b -> fareRegex.find(b.text)?.let(::amount)?.let { FareHit(it, b.bounds) } }
+            .maxByOrNull { it.bounds.bottom - it.bounds.top }
+        return when {
+            button == null -> headline
+            headline == null || headline.value == button.value -> button
+            else -> button.copy(value = null)
+        }
     }
 
     /**
      * Where the fare is DRAWN, for placement only: the tallest standalone amount above the first
-     * leg. Never the "Aceptar $X" button below the legs, which [extractFare] prefers for the value
-     * (techdebt 2026-06-15, DiDi Aceptar bounds). This never changes the parsed payment.
+     * leg. Never the "Aceptar $X" button below the legs, whose amount [extractFare] cross-checks
+     * against the headline (techdebt 2026-06-15, DiDi Aceptar bounds). This never changes the parsed payment.
      */
     private fun visibleFareBounds(blocks: List<OcrBlock>, firstLegTop: Int?): OfferContentBounds? {
         if (firstLegTop == null) return null
-        return blocks.filterNot { isRate(it, blocks) || acceptRegex.containsMatchIn(it.text) ||
-                it.text.contains("tarifa base", ignoreCase = true) || it.text.contains("bono", ignoreCase = true) ||
-                it.text.trimStart().startsWith("+") }
+        return blocks.filterNot { isRate(it, blocks) || acceptRegex.containsMatchIn(it.text) || isSupplement(it, blocks) }
             .filter { it.bounds.bottom <= firstLegTop && fareRegex.containsMatchIn(it.text) }
             .maxByOrNull { it.bounds.bottom - it.bounds.top }
             ?.bounds?.let { OfferContentBounds(it.left, it.top, it.right, it.bottom) }
     }
 
-    /** [minToken], [startsBlock] and [printedKm] (before decimal recovery) are the row as read, for [plausibleMinutes] and [extractLegs]. */
-    private data class Leg(val min: Double?, val km: Double, val bounds: OcrBounds, val minToken: String,
-        val startsBlock: Boolean, val printedKm: Double)
+    /**
+     * [minToken], [startsBlock] and [printedKm] are the row as read, for [plausibleMinutes] and [extractLegs].
+     * [restoredKm] is the km token with the point OCR may have dropped put back; null when it cannot have
+     * lost one (a separator, a single digit, metres). [km] is null when the distance is withheld.
+     */
+    private data class Leg(val min: Double?, val km: Double?, val bounds: OcrBounds, val minToken: String,
+        val startsBlock: Boolean, val printedKm: Double, val restoredKm: Double?)
 
     private fun extractLegs(blocks: List<OcrBlock>): List<Leg> {
         val legs = blocks
             .mapNotNull { b ->
                 legRegex.find(b.text)?.let { m ->
-                    val min = m.groupValues[1].toDoubleOrNull()
                     val normalized = m.groupValues[2].replace(",", ".")
+                    // Meters are a genuine integer ("862m" → 0.862 km) — never a dropped decimal.
                     val meters = m.groupValues[3].equals("m", ignoreCase = true)
-                    val km = if (meters) {
-                        // Meters are a genuine integer ("862m" → 0.862 km) — never a dropped decimal.
-                        normalized.toDoubleOrNull()?.let { it / 1000.0 }
-                    } else {
-                        // Only a candidate: DiDi prints some km whole ("30 km") and OCR can drop a point
-                        // ("50" for 5.0). extractLegs keeps this value or printedKm once it knows the minutes.
-                        recoverDroppedDistanceDecimal(normalized).toDoubleOrNull()
-                    }
-                    if (km == null) null else
-                        Leg(min, km, b.bounds, m.groupValues[1], b.text.take(m.range.first).isBlank(),
-                            normalized.toDouble() / if (meters) 1000.0 else 1.0)
+                    val printed = normalized.toDouble() / if (meters) 1000.0 else 1.0
+                    val restored = recoverDroppedDistanceDecimal(normalized).takeIf { !meters && it != normalized }
+                    Leg(m.groupValues[1].toDoubleOrNull(), printed, b.bounds, m.groupValues[1],
+                        b.text.take(m.range.first).isBlank(), printed, restored?.toDouble())
                 }
             }
             .sortedBy { it.bounds.top }
-        // More km than minutes is over 60 km/h: OCR dropped the point. Unread minutes prove nothing.
         return legs.map { leg ->
             val min = plausibleMinutes(leg, legs, blocks)
-            leg.copy(min = min, km = if (min != null && leg.printedKm > min) leg.km else leg.printedKm)
+            leg.copy(min = min,
+                km = if (leg.restoredKm == null) leg.printedKm else wholeOrRestoredKm(leg.printedKm, leg.restoredKm, min))
         }
+    }
+
+    /**
+     * A km token of two or more digits with no separator is either whole kilometres, as DiDi prints some
+     * cards ("59 min (30 km)"), or a decimal OCR dropped ("50" for 5.0). DiDi prints no total to check it
+     * against, so the row's own minutes decide: the one reading at a plausible speed wins. When both are
+     * plausible ("29 min (30 km)": 62 or 6.2 km/h), neither is, or the minutes are unread, the distance is
+     * withheld: no verdict is painted from a guess (review A-01).
+     */
+    private fun wholeOrRestoredKm(printed: Double, restored: Double, min: Double?): Double? {
+        if (min == null) return null
+        return listOf(printed, restored).singleOrNull { kmPerHour(it, min) in MIN_READING_KMH..MAX_LEG_KMH }
     }
 
     /**
@@ -183,7 +219,8 @@ class DidiOcrParser {
      * not corruption (a real "2 min (50 m)" is 1.5 km/h): only a leg of at least [QUESTIONED_MIN]
      * minutes implying under [MIN_LEG_KMH] is questioned. An icon-glued row whose minutes begin its
      * block drops that digit when the rest is plausible; any other questioned row's minutes stay
-     * unread and its distance stands. An icon already read apart ("9 94 min") is not in the token.
+     * unread and its distance stands (unless [wholeOrRestoredKm] must choose it: then it is withheld).
+     * An icon already read apart ("9 94 min") is not in the token.
      * Speed uses the distance as printed: a row with no separator ("243min (14km)") is ambiguous
      * and cannot prove its minutes wrong.
      */
@@ -231,5 +268,11 @@ class DidiOcrParser {
         private const val QUESTIONED_MIN = 60.0
         private const val MIN_LEG_KMH = 2.0
         private const val MAX_LEG_KMH = 110.0
+        /**
+         * The slowest plausible reading of a km token without a separator. Real DiDi legs with a separator
+         * (June and November S25 captures) run from 6.6 km/h; the restored readings of the three real
+         * whole-km offers would run at 1.4 to 3.8 km/h.
+         */
+        private const val MIN_READING_KMH = 5.0
     }
 }

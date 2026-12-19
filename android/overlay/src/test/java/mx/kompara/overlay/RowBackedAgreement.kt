@@ -11,7 +11,6 @@ import mx.kompara.data.settings.RateBasis
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.metrics.NetProfitEngine
 import mx.kompara.metrics.OfferRecorder
-import mx.kompara.metrics.counterOffers
 import mx.kompara.ui.components.ReglaBand
 import mx.kompara.ui.components.ReglaUnavailable
 import org.junit.Assert.assertEquals
@@ -55,7 +54,7 @@ internal class RowBackedAgreement {
             // v4: the chip says the basis the row was judged in; only a Pon Tu Precio card carries counter-offers.
             assertEquals("The chip's basis is the row's", RateBasis.fromName(row.evaluation?.rateBasis), shown.state.regla.basis)
             assertEquals("Counter-offers come from the row's frozen limits, on a bid card only",
-                if (card.variant == "bid") row.counterOffers() else null, shown.state.regla.counterOffers)
+                if (card.variant == "bid") recorder.counterOffers(row) else null, shown.state.regla.counterOffers)
         }
     }
 }

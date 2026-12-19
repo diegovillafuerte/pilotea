@@ -1,5 +1,7 @@
 package mx.kompara.ocr
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import mx.kompara.parsers.model.ConsistencyGrade
 import mx.kompara.parsers.model.FieldProvenance
 import mx.kompara.parsers.model.OfferCard
@@ -96,6 +98,39 @@ class UberWholePesoFareTest {
             assertEquals(heading, ConsistencyGrade.CONSISTENT, card.v().grade)
             assertEquals(heading, if (heading.contains("Exclusivo")) "exclusive" else null, card.variant)
         }
+    }
+
+    private fun pipeline(frames: List<List<OcrBlock>>): List<mx.kompara.capture.OfferEvent.Parsed?> = kotlinx.coroutines.runBlocking {
+        val events = mutableListOf<mx.kompara.capture.OfferEvent>()
+        val collector = launch(kotlinx.coroutines.Dispatchers.Unconfined) { mx.kompara.capture.OfferEventBus.events.collect { events += it } }
+        val pipeline = OfferFramePipeline()
+        try {
+            frames.map { blocks ->
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(850))
+                val before = events.size
+                pipeline.processOwnedFrame(blocks, null, null, displayBounds = mx.kompara.parsers.model.HostRect(0, 0, 1080, 2340),
+                    density = 3f, foregroundPackage = UberOcrParser.UBER_PACKAGE)
+                kotlinx.coroutines.yield()
+                events.drop(before).filterIsInstance<mx.kompara.capture.OfferEvent.Parsed>().singleOrNull()
+            }
+        } finally { collector.cancelAndJoin() }
+    }
+
+    // Codex 3, finding 4: one capture reads the pickup "h4 min" and the trip "7 min (7.8 km)", which contradicts the held
+    // card. The captures after it read every number right and pass the card's arithmetic, their heading "UberX" without
+    // "Exclusivo": a lost optional label is then the only doubt, so the payment comes back and the acceptance is open.
+    // A heading lost whole (its product too) is more than a label: the held card stays contradicted.
+    @Test fun `a recovered frame whose only doubt is a lost optional label clears the contradiction`() {
+        val damaged = frame.retext("4 min (0.8 km)", "h4 min (0.8 km)").retext("47 min (7.8 km)", "7 min (7.8 km)")
+        for (heading in listOf("UberX", "2 UberX")) {
+            val events = pipeline(listOf(frame, frame, damaged) + List(2) { frame.retext(UberWholePesoFrame.HEADING, heading) })
+            assertEquals(heading, listOf(109.0, 109.0, null, 109.0, 109.0), events.map { it?.card?.fare })
+            assertEquals(heading, listOf(false, false, true, false, false), events.map { it?.identityUnresolved })
+            assertEquals(heading, 1, events.map { it?.card?.sessionId }.distinct().size)
+        }
+        val headless = frame.filterNot { it.text == UberWholePesoFrame.HEADING }
+        val events = pipeline(listOf(frame, frame, damaged, headless, headless))
+        assertEquals(listOf(109.0, 109.0, null, null, null), events.map { it?.card?.fare })
     }
 
     private fun wholeRate(total: String) = frame.retext(UberWholePesoFrame.HEADLINE, "\$49.48")

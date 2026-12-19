@@ -231,6 +231,60 @@ class OnboardingReturnTest {
         assertFalse(vm.permissionReturn.value.ready); assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value)
         assertFalse(records.contains(OnboardingStep.ACCESSIBILITY_GRANTED))
     }
+    /**
+     * S1: Android keeps the accessibility permission after "No acepto". Granted and bound during the 800 ms "Permiso listo",
+     * Back returns to the disclosure and the driver refuses: the shared gate closes and a frame already on its way is dropped.
+     */
+    @Test fun `after No acepto the reader reads nothing even with Android's permission granted`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        grant(true)
+        val vm = vm(); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); vm.consent(true); runCurrent()
+        // The stored yes reaches the gate (ReaderReadinessMonitor in the app); the service binds and reads.
+        reader.disclosure(settings.settings.first().readerDisclosureAccepted)
+        reader.supportedApps(setOf(ReaderReadinessReducer.UBER)); reader.bound()
+        assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+        val inFlight = reader.captureToken()
+        vm.back(); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value)
+        vm.consent(false); runCurrent()
+        assertEquals(OnboardingPage.DONE, vm.page.value)
+        assertFalse(settings.settings.first().readerDisclosureAccepted)
+        assertFalse(reader.canRead(ReaderReadinessReducer.UBER))
+        assertFalse(reader.canRead(ReaderReadinessReducer.UBER, inFlight))
+        // The stored no, as the gate loads it at the next start, keeps it closed: the reader is off, with no outage.
+        reader.disclosure(settings.settings.first().readerDisclosureAccepted)
+        assertFalse(reader.canRead(ReaderReadinessReducer.UBER))
+        assertEquals(ReaderPhase.OFF, reader.state.value.phase)
+        // The way back: "Activar el semáforo" opens the recovery flow, which starts at the disclosure.
+        val later = vm(); later.start(OnboardingEntry.RECOVERY); later.onResume(); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, later.page.value)
+        later.consent(true); runCurrent()
+        reader.disclosure(settings.settings.first().readerDisclosureAccepted)
+        assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+    }
+    /**
+     * S1: "No acepto" closes the gate at the tap, before its answer is stored. When that save fails, the yes already
+     * stored stays, so "Acepto" writes nothing new and the stored answer never changes: the gate must open anyway.
+     */
+    @Test fun `after a failed save of No acepto, Acepto opens the gate again`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        // ReaderReadinessMonitor's line: the stored answer feeds the gate.
+        settings.settings.map { it.readerDisclosureAccepted }.distinctUntilChanged().onEach(reader::disclosure).launchIn(backgroundScope)
+        grant(true)
+        val vm = vm(); vm.start(OnboardingEntry.FIRST_RUN); vm.onResume(); runCurrent()
+        vm.begin(); vm.consent(true); runCurrent()
+        reader.supportedApps(setOf(ReaderReadinessReducer.UBER)); reader.bound()
+        assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+        vm.back(); runCurrent()
+        prefs.fail = true; vm.consent(false); runCurrent()
+        assertEquals(OnboardingPage.DISCLOSURE, vm.page.value); assertNotNull(vm.error.value)
+        assertFalse(reader.canRead(ReaderReadinessReducer.UBER))
+        prefs.fail = false; vm.consent(true); runCurrent()
+        assertEquals(OnboardingPage.ACCESSIBILITY, vm.page.value)
+        assertTrue(settings.settings.first().readerDisclosureAccepted)
+        assertTrue(reader.canRead(ReaderReadinessReducer.UBER))
+    }
     @Test fun `disclosure persistence failure cannot open permission and is retryable`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val vm = vm(); vm.start(OnboardingEntry.RECOVERY); vm.onResume(); runCurrent()

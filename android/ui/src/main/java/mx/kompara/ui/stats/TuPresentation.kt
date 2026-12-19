@@ -28,10 +28,10 @@ data class TuQuestion(val finding: String, val bars: List<TuBar>, val descriptio
 
 /** Comparar · Tú (plan 4.6): the driver's own taken trips of the last 28 days, compared with each other. */
 sealed interface TuPresentation {
-    /** K2: under [DriverSlices.MIN_TRIPS_TO_COMPARE] taken trips in the window. */
+    /** K2: under [DriverSlices.MIN_TRIPS_TO_COMPARE] taken trips in the window, which ends yesterday (C-10). */
     data class Gathering(val trips: Int) : TuPresentation {
         val line: Emphasis get() = Emphasis("Con ${DriverSlices.MIN_TRIPS_TO_COMPARE} viajes empezamos a comparar tus apps, " +
-            "tus días y tus horas. Llevas ", "$trips", ".")
+            "tus días y tus horas. Llevas ", "$trips", " hasta ayer. Los de hoy se suman mañana.")
         val progress: Float get() = (trips.toFloat() / DriverSlices.MIN_TRIPS_TO_COMPARE).coerceIn(0f, 1f)
     }
 
@@ -67,8 +67,8 @@ sealed interface TuPresentation {
             val days = DayOfWeek.entries.map { slices.byWeekday[it] }
             val dayChart = chart.rank(dayLetters, days, labelAll = false, labelLow = true)
             val dayGap = dayChart.gap
-            // Per hour the days sentence says its unit, as the apps sentence does; K1 draws the per-km one without it.
-            val dayPer = if (perKm) "" else " $per"
+            // The days sentence says its unit, as the apps sentence does (C-10: K1 drew the per-km one without it).
+            val dayPer = " $per"
             val dayFinding = when {
                 dayGap == null -> "Aún no podemos comparar tus días."
                 dayGap.signum() == 0 && dayChart.drawn >= 3 -> "Todos tus días $leavesMany lo mismo$dayPer."
@@ -85,7 +85,7 @@ sealed interface TuPresentation {
                 else "${together(bestHours.mapIndexed { i, b -> blockName(blocks[b]).let { if (i == 0) it else it.replaceFirstChar(Char::lowercase) } })} " +
                     "es cuando más $leaves."
 
-            return Ready("Tus viajes · últimas 4 semanas · $per, ${if (gross) "bruto" else "neto"}",
+            return Ready("Tus viajes · últimas 4 semanas, hasta ayer · $per, ${if (gross) "bruto" else "neto"}",
                 // Read aloud in the order drawn, best first; every drawn app prints its rate.
                 TuQuestion(appFinding, appBars, appBars.filter { it.value != null }.joinToString(", ") { "${it.label} ${it.value}" }),
                 TuQuestion(dayFinding, dayChart.bars, chart.describe(dayNames, dayChart)),

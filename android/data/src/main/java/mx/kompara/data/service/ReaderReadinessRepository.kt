@@ -24,10 +24,13 @@ interface ReaderMemoryStore {
 class ReaderReadinessRepository(
     private val store: ReaderMemoryStore,
     private val clock: Clock,
+    /** Shared with every writer of what the reader saw ([forgetHistory]). */
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
-    @Inject constructor(@ApplicationContext context: Context) : this(
+    @Inject constructor(@ApplicationContext context: Context, history: HistoryErasures = HistoryErasures()) : this(
         PreferencesReaderMemoryStore(context.getSharedPreferences("reader_readiness", Context.MODE_PRIVATE)),
         Clock.systemDefaultZone(),
+        history,
     )
 
     private var memory = store.load()
@@ -47,6 +50,11 @@ class ReaderReadinessRepository(
         if (wasPaused != mutable.value.paused) generation++
     }
     @Synchronized fun captureToken(): Long = generation
+    /**
+     * Each [forgetHistory] of this process: no offer read before one is continued after it (OfferFramePipeline), and no
+     * reading observed under an older count is written after it ([HistoryErasures]).
+     */
+    fun erasures(): Long = history.count()
     @Synchronized fun canRead(app: String? = null, token: Long = generation): Boolean {
         refresh()
         return token == generation && state.value.canRead && (app == null || app in signals.supportedApps)
@@ -64,6 +72,16 @@ class ReaderReadinessRepository(
             else -> memory.incident?.cause
         }
         publish(withIncident(cause))
+    }
+    /**
+     * S1: the stored answer to the screen-reading disclosure, or a "No acepto" just given. Until the stored answer loads
+     * nothing is read; a no closes the reader even with Android's permission granted and drops the frames already on
+     * their way.
+     */
+    @Synchronized fun disclosure(accepted: Boolean) {
+        if (signals.disclosure == true && !accepted) generation++
+        signals = signals.copy(disclosure = accepted)
+        publish()
     }
     @Synchronized fun bound() {
         generation++
@@ -85,7 +103,17 @@ class ReaderReadinessRepository(
             stopped && !intentionalStop -> withIncident(ReaderIncidentCause.CAPTURE_STOPPED)
             running && memory.incident?.cause == ReaderIncidentCause.CAPTURE_STOPPED -> memory.copy(incident = null)
             else -> memory
-        })
+        }.let { next -> if (running || intentionalStop) next.copy(captureWasRunning = running) else next })
+    }
+    /**
+     * Below Android 11 the screen sharing ends with the process (a reboot, a killed app), and no stop is ever seen. A bind
+     * that finds no capture is then a stopped capture, as if seen stopping, when the driver had it running and never
+     * stopped it ("Detener" is an intentional stop), unless paused or refused. A new grant clears it ([captureRunning]).
+     */
+    @Synchronized fun captureNotRestored() {
+        if (!memory.captureWasRunning || signals.captureRunning == true || signals.binding == null ||
+            signals.permission != true || signals.disclosure == false || project().paused) return
+        publish(withIncident(ReaderIncidentCause.CAPTURE_STOPPED))
     }
     /** A capability refusal can happen before capture ever ran. Keep the reader-down tab available
      * without inventing a successful start. A live fallback retains ownership of its running state. */
@@ -110,6 +138,11 @@ class ReaderReadinessRepository(
         if (old != null && at < old.at) return
         publish(memory.copy(lastRead = memory.lastRead + (app to AppReadProof(at, requireNotNull(signals.binding), session))))
     }
+    /** C-08: the reader showed "Sin lectura" on [app]'s card at [at]. Not a read: no proof, no failure count. */
+    @Synchronized fun unreadOffer(app: String, at: Long, token: Long) {
+        if (!canRead(app, token) || at > clock.millis() || (memory.lastUnread ?: Long.MIN_VALUE) >= at) return
+        publish(memory.copy(lastUnread = at))
+    }
     /** Only a failed offer-shaped frame counts; an idle map is not a parser failure. */
     @Synchronized fun failedOffer(app: String, token: Long) {
         if (!canRead(app, token)) return
@@ -122,11 +155,18 @@ class ReaderReadinessRepository(
     }
     /**
      * Explicit local erase invalidates queued reads and removes their persisted proof. It leaves the
-     * reader running: the launch set has no resume control (docs/v4-simple-launch-plan.md §3).
+     * reader running: the launch set has no resume control (docs/v4-simple-launch-plan.md §3). [erase] empties the
+     * history under the same erase (Codex final review, finding 1): a reading observed before it, still on its way to a
+     * writer, is never written after it ([HistoryErasures]). The queued reads end first, so a frame captured before the
+     * erase is never read under its new count.
      */
-    @Synchronized fun forgetHistory() {
+    suspend fun <T> forgetHistory(erase: suspend () -> T): T {
+        forget()
+        return history.erase(erase)
+    }
+    @Synchronized private fun forget() {
         generation++
-        publish(memory.copy(lastRead = emptyMap(), suppressionCount = 0, suppressionDate = null))
+        publish(memory.copy(lastRead = emptyMap(), suppressionCount = 0, suppressionDate = null, lastUnread = null))
     }
     @Synchronized fun resume() {
         generation++
@@ -155,7 +195,8 @@ class PreferencesReaderMemoryStore(private val prefs: SharedPreferences) : Reade
                 AppReadProof(it.getLong("at"), it.getString("binding"), it.getString("session"), it.optInt("failures"))
             } }, json.optJSONObject("incident")?.let {
                 ReaderIncident(ReaderIncidentCause.valueOf(it.getString("cause")), it.getLong("at"), it.optBoolean("notified"))
-            }, json.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse), json.optInt("count"))
+            }, json.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse), json.optInt("count"),
+            if (json.has("unread")) json.getLong("unread") else null, json.optBoolean("capture"))
     }.getOrDefault(ReaderMemory())
     override fun save(memory: ReaderMemory) {
         val reads = JSONObject()
@@ -163,6 +204,7 @@ class PreferencesReaderMemoryStore(private val prefs: SharedPreferences) : Reade
             .put("binding", proof.binding).put("session", proof.session).put("failures", proof.failures)) }
         val json = JSONObject().put("everBound", memory.everBound).put("pause", memory.pauseUntil?.toString())
             .put("reads", reads).put("date", memory.suppressionDate?.toString()).put("count", memory.suppressionCount)
+            .put("unread", memory.lastUnread).put("capture", memory.captureWasRunning)
         memory.incident?.let { json.put("incident", JSONObject().put("cause", it.cause.name).put("at", it.firstSeenAt).put("notified", it.notified)) }
         prefs.edit().putString("evidence", json.toString()).apply()
     }

@@ -13,11 +13,23 @@ data class PeriodCalculation(val title: String, val rows: List<CalculationRow>, 
 /** The one sentence that says the figures are estimates (plan 4.1). */
 const val ESTIMATE_NOTE = "Es un estimado. El pago final lo confirma tu app de viajes."
 
+/** Every figure is rounded to whole pesos on its own; when they then do not add up, this says why. */
+const val ROUNDING_NOTE = "El total se calcula antes de redondear cada cifra."
+
+/** [ROUNDING_NOTE] when [payment] less [expense], each in whole pesos, is not [result] in whole pesos. */
+internal fun roundingNote(payment: BigDecimal?, expense: BigDecimal?, result: BigDecimal?): String? {
+    fun whole(value: BigDecimal) = value.setScale(0, RoundingMode.HALF_UP)
+    return ROUNDING_NOTE.takeIf { payment != null && expense != null && result != null &&
+        whole(payment).subtract(whole(expense)).compareTo(whole(result)) != 0 }
+}
+
 internal fun tripsLabel(trips: Int) = if (trips == 1) "1 viaje" else "$trips viajes"
+/** M2: taken trips whose fare was never read; their money is in no figure. */
+internal fun missingFares(trips: Int) = if (trips == 1) "Falta la tarifa de 1 viaje" else "Faltan las tarifas de $trips viajes"
 internal fun PeriodMoney.electric() = contributions.any { it.runningCostVersion?.inputs?.mode == RunningCostMode.ELECTRIC }
 internal fun PeriodMoney.runningLabel() = if (electric()) "Energía y desgaste" else "Gasolina y desgaste"
 
-fun periodCalculation(money: PeriodMoney, period: String, total: String): PeriodCalculation {
+fun periodCalculation(money: PeriodMoney, period: String, total: String, unreadFares: Int = 0): PeriodCalculation {
     val kms = money.contributions.map { it.record.km }
     val km = if (kms.any { it == null }) null else kms.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add)
     // One cost in force over the period shows its multiplier; a period that spans more than one shows only the km.
@@ -32,13 +44,11 @@ fun periodCalculation(money: PeriodMoney, period: String, total: String): Period
         CalculationRow(money.runningLabel(), money.runningExpense?.negate()?.let(Formatters::formatMxnWhole) ?: "—", running),
         CalculationRow(total, money.tripContribution?.let(Formatters::formatMxnWhole) ?: "—", total = true),
     )
-    val payment = money.payment; val expense = money.runningExpense; val result = money.tripContribution
-    val rounded = payment != null && expense != null && result != null && payment.setScale(0, RoundingMode.HALF_UP)
-        .subtract(expense.setScale(0, RoundingMode.HALF_UP)).compareTo(result.setScale(0, RoundingMode.HALF_UP)) != 0
     return PeriodCalculation("Cómo se calculó · $period", rows, listOfNotNull(
-        "El total se calcula antes de redondear cada cifra.".takeIf { rounded },
+        roundingNote(money.payment, money.runningExpense, money.tripContribution),
         "No conservamos tus costos de ${if (money.window.start == money.window.endInclusive) "ese día" else "esos días"}"
             .takeIf { money.unknownHistoricalCost },
+        missingFares(unreadFares).takeIf { unreadFares > 0 },
         ESTIMATE_NOTE,
     ))
 }

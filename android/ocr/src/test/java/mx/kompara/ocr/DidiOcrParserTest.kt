@@ -73,6 +73,56 @@ class DidiOcrParserTest {
         assertTrue(card.surge) // 1.3x
     }
 
+    /** The bid card with its headline and button amounts replaced. */
+    private fun bidCard(headline: String, button: String) = realBidCard.map {
+        when (it.text) {
+            "\$89.12 1.3x" -> it.copy(text = headline)
+            "Aceptar \$89.12" -> it.copy(text = button)
+            else -> it
+        }
+    }
+
+    // v5 (review A-03): the headline and the button's amount are two readings of one price. One dropped
+    // digit on either would otherwise paint at once: the first reveal is a single frame.
+    @Test
+    fun `a button amount that disagrees with the headline withholds the fare for the frame`() {
+        for (frame in listOf(bidCard("\$89.12 1.3x", "Aceptar \$9.12"), bidCard("\$9.12 1.3x", "Aceptar \$89.12"))) {
+            val card = parser.parse(frame)!!
+            assertNull(card.fare)
+            assertTrue(card.raw.isEmpty())
+            assertEquals(10.2, card.tripDistanceKm!!, 0.001)
+            assertEquals("bid", card.variant)
+            assertTrue("A withheld fare is still a card", parser.hasCardSignature(frame.filterNot { it.text == "21min (10.2km)" }))
+        }
+    }
+
+    // v5 (A-03, round 2): a sliding "Pon Tu Precio" carousel shows the next card beside this one. Geometry and
+    // amounts of two June S25 frames (other text left out): this card's own headline was read without its "$",
+    // so the next card's headline, in another column, stood as the tallest amount above the legs.
+    @Test
+    fun `a neighbouring carousel card's headline is never this card's fare`() {
+        val neighbour = listOf(block("\$98.46", 733, 621, 1008, 689), block("Pon Tu Precio", 745, 1659, 974, 1686),
+            block("\$190.67", 731, 1761, 1040, 1828))
+        val withButton = parser.parse(listOf(block("on Tu Precio", 13, 639, 280, 691), block("216.85 1.6x", 27, 781, 627, 881),
+            block("10min (997m)", 1, 1335, 323, 1392), block("47min (8.4km)", 1, 1547, 341, 1602),
+            block("Aceptar \$216.85", 198, 1821, 587, 1879), block("23.85 \$229.85 \$236.84", 13, 1994, 649, 2048)) + neighbour)!!
+        assertEquals("The button, not a disagreement with the next card", 216.85, withButton.fare!!, 0.001)
+        // The button's amount read without its cents: no reading of this card's price at all.
+        val noButton = parser.parse(listOf(block("Tu Precio", 13, 644, 212, 685), block("90.67", 34, 781, 338, 881),
+            block("in (973m)", 11, 1334, 228, 1391), block("min (12.7km)", 0, 1548, 290, 1602),
+            block("Aceptar \$190", 129, 1827, 438, 1877), block("\$98.46 Ox1.6", 527, 621, 971, 687)))!!
+        assertNull("Never the next card's headline", noButton.fare)
+    }
+
+    @Test
+    fun `the counter-offer prices are never the headline`() {
+        val noHeadline = realBidCard.filterNot { it.text == "\$89.12 1.3x" }
+        assertEquals("The button alone is the fare", 89.12, parser.parse(noHeadline)!!.fare!!, 0.001)
+        val neither = noHeadline.filterNot { it.text.startsWith("Aceptar") }
+        assertTrue(parser.hasCardSignature(neither))
+        assertNull("A higher bid option below the legs is not the fare", parser.parse(neither)!!.fare)
+    }
+
     @Test
     fun `recovers a ×10 km leg whose decimal point OCR dropped, leaving meters intact`() {
         // The DiDi mirror of the Uber decimal-loss fix. From the live $200.85 offer (2026-06-15) whose
@@ -227,6 +277,50 @@ class DidiOcrParserTest {
             assertEquals(mx.kompara.parsers.model.OfferContentBounds(12, 618, 472, 730), card.fareBounds)
             assertEquals(2.1, card.tripDistanceKm!!, 0.001)
         }
+    }
+
+    // Review A-03 (round 2): a supplement line names an amount of its own under the headline. The real S25 Más Rápido
+    // card (no Aceptar amount) and a real "adicionales" card (bounds verbatim, addresses left out); the headline lost its
+    // "$", as OCR sometimes reads it. The supplement is never the fare or where it is drawn, but still marks the card.
+    private val masRapido = listOf(block("X", 957, 163, 997, 200), block("Más Rápido", 104, 836, 371, 888),
+        block("\$152.36", 84, 973, 541, 1085), block("1 punto", 97, 1135, 249, 1188),
+        block("9 \$30.46 de tarifa Más Rápido", 77, 1287, 830, 1335), block("Tarjeta bancaria verificada", 150, 1532, 768, 1580),
+        block("6 min (688 m)", 152, 1694, 495, 1746), block("54 min (13.1 km)", 165, 1902, 536, 1956))
+    private val adicionales = listOf(block("X", 957, 162, 998, 202), block("\$175.56 1.2x", 83, 879, 760, 991),
+        block("1 punto", 98, 1044, 248, 1094), block("9 \$21.00 adicionales", 77, 1194, 605, 1244),
+        block("Tarjeta bancaria verificada", 150, 1532, 768, 1580), block("7 min (1.2 km)", 151, 1692, 480, 1748),
+        block("56 min (13.3 km)", 152, 1903, 555, 1955))
+
+    @Test
+    fun `a supplement line is never the fare or its bounds, yet still marks the card`() {
+        for ((frame, headline) in listOf(masRapido to "\$152.36", adicionales to "\$175.56 1.2x")) {
+            val clean = parser.parse(frame)!!
+            assertEquals(headline, headline.removePrefix("$").substringBefore(' ').toDouble(), clean.fare!!, 0.001)
+            val unread = frame.map { if (it.text == headline) it.copy(text = headline.removePrefix("$")) else it }
+            assertTrue(headline, parser.hasCardSignature(unread))
+            val card = parser.parse(unread)!!
+            assertNull("$headline: no fare from the supplement", card.fare)
+            assertNull("$headline: the supplement is not where the fare is drawn", card.fareBounds)
+            assertEquals(2, listOfNotNull(card.pickupDistanceKm, card.tripDistanceKm).size)
+        }
+    }
+
+    // Codex reader 2, blocker 3: OCR may cut the supplement line into adjacent boxes on its row, the amount in one and
+    // its words in the next (none of the 836 saved DiDi frames with a supplement did; modeled on the recorded row). The
+    // row decides, as for a rate: the amount is never the fare or where it is drawn, and still marks the card.
+    @Test
+    fun `a supplement split over adjacent boxes of its row is never the fare or its bounds, yet still marks the card`() {
+        val split = masRapido.flatMap {
+            if (it.text.startsWith("9 \$30.46")) listOf(block("9 \$30.46", 77, 1287, 300, 1335),
+                block("de tarifa Más Rápido", 318, 1289, 830, 1333)) else listOf(it)
+        }
+        assertEquals(152.36, parser.parse(split)!!.fare!!, 0.001)
+        val unread = split.map { if (it.text == "\$152.36") it.copy(text = "152.36") else it }
+        assertTrue(parser.hasCardSignature(unread))
+        val card = parser.parse(unread)!!
+        assertNull("No fare from the supplement", card.fare)
+        assertNull("The supplement is not where the fare is drawn", card.fareBounds)
+        assertEquals(2, listOfNotNull(card.pickupDistanceKm, card.tripDistanceKm).size)
     }
 
     private fun block(text: String, l: Int, t: Int, r: Int, b: Int) =

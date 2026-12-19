@@ -58,4 +58,17 @@ class SilentLaneGateTest {
             SilentLaneGate.decide(hostForeground = false, screenInteractive = false, consecutiveHardFailures = maxFailures + 3, maxHardFailures = maxFailures),
         )
     }
+
+    // A-06: attempts with no frame answered stand the lane down, but only while there is something to read.
+    @Test
+    fun `disables after the attempts bound only with a host in front and the screen on`() {
+        fun decide(host: Boolean, screen: Boolean, attempts: Int) =
+            SilentLaneGate.decide(host, screen, 0, maxFailures, attemptsWithoutFrame = attempts, maxAttemptsWithoutFrame = 15)
+        assertEquals(LaneAction.CAPTURE, decide(host = true, screen = true, attempts = 14))
+        assertEquals(LaneAction.DISABLE, decide(host = true, screen = true, attempts = 15))
+        assertEquals(LaneAction.IDLE, decide(host = false, screen = true, attempts = 15))
+        assertEquals(LaneAction.IDLE, decide(host = true, screen = false, attempts = 15))
+        assertEquals(LaneAction.IDLE, SilentLaneGate.decide(true, true, 0, maxFailures, readingAllowed = false,
+            attemptsWithoutFrame = 15, maxAttemptsWithoutFrame = 15))
+    }
 }

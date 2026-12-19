@@ -74,6 +74,71 @@ describe("TwilioWhatsAppSender", () => {
 });
 
 describe("senderFromEnv", () => {
+  const production = {
+    NODE_ENV: "production",
+    TWILIO_ACCOUNT_SID: "AC123",
+    TWILIO_AUTH_TOKEN: "tok",
+    TWILIO_WHATSAPP_FROM: "whatsapp:+1",
+    TWILIO_TEMPLATE_SID: "HXapproved",
+  };
+
+  it("refuses to build the dev logger in production, naming what is missing", () => {
+    expect(() => senderFromEnv({ NODE_ENV: "production" })).toThrow(
+      /TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM, TWILIO_TEMPLATE_SID/,
+    );
+    expect(() => senderFromEnv({ NODE_ENV: "production", TWILIO_ACCOUNT_SID: "AC123" })).toThrow(
+      /TWILIO_AUTH_TOKEN/,
+    );
+  });
+
+  it("refuses production without the approved sender and template, blank counting as unset", () => {
+    expect(() =>
+      senderFromEnv({ NODE_ENV: "production", TWILIO_ACCOUNT_SID: "AC123", TWILIO_AUTH_TOKEN: "tok" }),
+    ).toThrow(/not set: TWILIO_WHATSAPP_FROM, TWILIO_TEMPLATE_SID$/);
+    expect(() => senderFromEnv({ ...production, TWILIO_WHATSAPP_FROM: " " })).toThrow(
+      /not set: TWILIO_WHATSAPP_FROM$/,
+    );
+    expect(() => senderFromEnv({ ...production, TWILIO_TEMPLATE_SID: "" })).toThrow(
+      /not set: TWILIO_TEMPLATE_SID$/,
+    );
+  });
+
+  it.each(["whatsapp:+14155238886", "+14155238886", " whatsapp:+14155238886 "])(
+    "refuses Twilio's shared sandbox sender in production (%s)",
+    (from) => {
+      expect(() => senderFromEnv({ ...production, TWILIO_WHATSAPP_FROM: from })).toThrow(/sandbox/);
+    },
+  );
+
+  it("sends production codes from the approved sender through the approved template", async () => {
+    const fetchMock = mockFetchOk();
+    const sender = senderFromEnv(production);
+    expect(sender).toBeInstanceOf(TwilioWhatsAppSender);
+    await sender.sendOtp("+521", "654321");
+    expect(sentParams(fetchMock).get("From")).toBe("whatsapp:+1");
+    expect(sentParams(fetchMock).get("ContentSid")).toBe("HXapproved");
+    expect(sentParams(fetchMock).get("Body")).toBeNull();
+  });
+
+  // The approved number may be configured with or without Twilio's "whatsapp:" prefix; Twilio needs it on From as on
+  // To, or it refuses the send (error 21910).
+  it.each(["whatsapp:+5215500000000", "+5215500000000", " +5215500000000 "])(
+    "sends from the configured sender with Twilio's whatsapp: prefix (%s)",
+    async (from) => {
+      const fetchMock = mockFetchOk();
+      await senderFromEnv({ ...production, TWILIO_WHATSAPP_FROM: from }).sendOtp("+521", "654321");
+      expect(sentParams(fetchMock).get("From")).toBe("whatsapp:+5215500000000");
+    },
+  );
+
+  it("keeps the sandbox sender and the freeform body outside production", async () => {
+    const fetchMock = mockFetchOk();
+    const sender = senderFromEnv({ TWILIO_ACCOUNT_SID: "AC1", TWILIO_AUTH_TOKEN: "tok" });
+    await sender.sendOtp("+521", "654321");
+    expect(sentParams(fetchMock).get("From")).toBe("whatsapp:+14155238886");
+    expect(sentParams(fetchMock).get("Body")).toContain("654321");
+  });
+
   it("returns the dev logger when Twilio creds are absent", () => {
     expect(senderFromEnv({} as NodeJS.ProcessEnv)).toBeInstanceOf(DevLogSender);
   });

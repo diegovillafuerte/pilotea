@@ -446,3 +446,291 @@ DiDi label and the missing button). The L2 baselines are unchanged. Codex: PASS.
 apps are installed (the review's suggestion); the kit draws one. Not covered by a test: the re-check on resume
 inside `GananciasScreen`. `docs/launch-runbook.md` still names another package for DiDi; the code and the phone use
 `com.didiglobal.driver`.
+
+## 0.3.1 (2026-12-17): the v5 quality round
+
+Version **0.3.1** (`versionCode` 31). Four review-and-fix rounds against the Codex Astra review of `ccb581c` and
+two later Codex reviews, merged on `feat/v5-quality`, then a fifth round on `wip/v5-trips` for the third Codex
+review's five findings, then a product check on `wip/v5-polish` (six fixes), then three more there: TD-V4-36 (1) and
+(2), and one found by the update evidence below. Each rule below is stated as the code has it now. Every fix has a test
+that failed before it.
+Gate (`verifyReadOnlyCapture assembleDebug assembleRelease testDebugUnitTest lintDebug`): 2,447 unit tests, none
+failed or skipped. Evidence is counted on the saved S25 frames and ledgers (numbers only; the frames
+never enter the repo). **No phone has run 0.3.1 yet.** Open debt: TD-V4-18 to TD-V4-36.
+
+**Reading fares and distances**
+- *DiDi whole km.* A km token of two or more digits with no separator has two readings, as printed and with the
+  point put back; a reading counts only at 5 to 110 km/h over the row's own minutes. One plausible reading wins;
+  both, neither, or unread minutes withhold the distance (no chip; the grey "Sin lectura" notice if no session
+  exists). Why: 0.2.20 read `29 min (30 km)` as 3 km and painted it green. Evidence: 4,870 real DiDi legs with a
+  separator run 6.6 to 43.2 km/h (0 at 5–6, 217 at 6–8, 1,016 at 8–11, 2,431 at 11–20, 1,195 at 20–50, 0 at
+  50–110); of 107 separator-less rows (all June) 104 read as printed. Accepted trade: a lost point on a 6–11 km/h
+  leg (25% of real legs) is now withheld where the old rule restored it; 2 such frames in about 7,000.
+- *DiDi fare.* The "Aceptar $X" amount and the headline (the tallest standalone amount above the first leg, in the
+  card's own column: it must overlap the first leg or the button) must agree when both are read; otherwise the
+  frame has no fare. A single reading is the fare. Amounts below the first leg (Pon Tu Precio's counter prices)
+  are never the headline. Fare supplements ("de tarifa base dinámica", "de tarifa Más Rápido", "adicionales",
+  bonuses, "+" amounts) are decided by their visual row, also when OCR splits the row into boxes, and are never
+  the fare or its drawn position, though they still mark a card. Evidence (11,945 deduplicated DiDi frames, 3,250
+  card frames): of about 1,510 frames with both readings, 3 disagree, all carousel transitions; the column rule
+  changes 18 June frames, none to a different fare; supplements sit on 730, 36 and 150 frames, and keeping them as
+  card evidence removes 9 mid-offer chip hides and 3 split sessions in 6 offers. Only 58 of 1,276 standard-card
+  frames print a button amount (13 have both readings), so standard cards are rarely cross-checked; on 123
+  offers the first fare shown matched the offer's most common fare every time.
+- *A card that contradicts itself.* Once a frame contradicts the held card, its payment and acceptance stay off
+  until a frame reads the held trip again (proven by the card's arithmetic where it has one), a replacement is
+  confirmed, or the card goes. Two decisions, named apart. The payment (`identityUnresolved`): a route-incomplete
+  frame latches on its own when it reads both trip parts differently or, with no trip leg, another fare than the
+  one shown; when it reads only one trip part (minutes or km) differently, the same disagreement must repeat on the
+  next frame, so a correct chip does not flicker. The acceptance (`acceptanceVetoed`, the only one the lifecycle
+  reads): the first readable trip part that contradicts the held trip vetoes the held offer's link at once, and the
+  veto holds until the held identity is re-established, which includes one complete, matching reading of the held
+  card after a swipe moved it. Why: on the recorded June carousel frames, accepting card
+  B right after its first capture (fare withheld, 12.7 km read against A's 8.4 km) booked the declined A at
+  $216.85. A frame that reads the held trip leg and the fare shown, and proves them by the card's arithmetic,
+  re-establishes the held card when its only doubt is an optional label it lost and it shows no new label or
+  replacement vote. Why: on the recorded $109 UberX Exclusivo card, one damaged capture latched the contradiction
+  and the clean captures after it, their heading read "UberX", never cleared it, so the $109 and the acceptance
+  were lost. This stops payment and links only after a contradiction: an incomplete next card that contradicts
+  nothing still keeps the held payment. Cost: a misread first frame keeps its wrong chip for about 1.7 s and its
+  ledger row; a one-frame misread of the held card's own trip part right before a real acceptance, with no clean
+  frame after it, now links no offer. Evidence: a replay of 33,319 saved frames through the real pipeline and
+  ledger publishes 8,225 frames; the earlier round changed 3, each from a held card's payment to none on another
+  card's frame. This round changes no published frame, lifecycle signal or ledger row. Of 334 sessions, 3 end on a
+  published frame that disagrees in a trip part, all three another card already latched; one frame of one session
+  (a two-frame misread of the same card) is vetoed one capture earlier than its payment latch, and no session ends
+  vetoed that did not before.
+- *Parse ceiling.* A complete card seen after 15 s without a complete parse starts a new session, whatever
+  happened in between. The longest real offer lasted 17.8 s (5 of 58 Uber sessions reached 15 s; 0 of 16 DiDi).
+- *Exact limits.* Limits are compared with the cost kept as a fraction (`exactCostPerKm`, cross-multiplied, no
+  division), and the rate shown comes from the same amount the verdict judged. `formatJudgedRate` prints a figure
+  inside its colour's band: half-up, rounded down if that would print the limit it is under, with cents when whole
+  pesos would leave the band. Why: $217 / 40 km / 62 min at the typical cost is exactly $100/h and was red.
+  Teaching examples (limits editor, first day, onboarding) still use the decimal cost (TD-V4-27).
+- *Chip at large text.* Both plates are placed at the driver's text size first; only if that placement is
+  suppressed (too wide or too tall) are the kit's 1.3× and then 1× pills tried. At 2× the plain pill is 337 dp; a
+  360 dp phone holds 336. On DiDi this shrinks the chip before giving up the "Rechazo permitido" reservation.
+
+**Trips and income**
+- *Stacked requests.* A card that came over a trip screen read within the last 5 watched seconds links nothing:
+  the offer is "Sin confirmar" and the running trip stays open, because accepting and declining both return to that
+  trip screen. A screen watched over 5 s with no trip marker is not a trip screen, so a card taken over it is a new
+  trip and the older one becomes END_UNOBSERVED (its money, no end time, "La tomaste", cancellable by hand). A
+  screen never read since the reader started stays unknown: unconfirmed with a trip open, linked without. Time
+  with no frames does not count as watched. A card the reader recognises but never publishes still fixes what was
+  under it. The screen travels with the time it was read: one read before the current shift began says nothing of
+  a card in it, which is judged as after a restart. Why: a reader that survived a break of 30 min or more still held
+  the old trip screen, the new shift had retired that trip, and the next card taken booked nothing. Evidence: silent-lane frames every 850 ms (p99 924 ms, 22,482 frames); 90 of 93 June card entries came
+  within 5 watched seconds of a read marker. A stacked request the driver really took is not booked (TD-V4-18).
+- *Uber's accepted screen.* "Agenda de viajes" counts as accepted only with an "Inicio Uber…" or "Destino Uber…"
+  line in the same OCR block and never with "DESCONECTARSE", "Más tarde hoy" or "Ver tendencias de ganancias".
+  Why: all 17 saved frames with that header (8 clusters) are the idle home sheet, and a declined offer followed by
+  it was booked as taken.
+- *Shifts.* A new shift starts after 30 min with no event. The first time a process meets a shift, new or begun
+  by an older build, every trip still open from before it becomes END_UNOBSERVED (its money, no end time): another
+  shift's, or a row with no shift that started before it. So yesterday's open trip takes neither today's
+  acceptance, nor its end, nor its cancellation, also right after an update: 0.2.x and 0.3.0 began a shift without
+  retiring other apps' trips, and the update could resume inside that shift. A recognised trip screen or a
+  confirmed online screen touches the shift at most every 5 min, so a long wait on one screen stays in the shift.
+  An open shift's shown hours stop at its last event once 30 min pass without one. An offer still pending from an
+  earlier shift is "Sin confirmar" (UNKNOWN) whatever the next shift shows; an idle screen says "Se fue sin tomar" only
+  in the offer's own shift. Why: on the saved ledgers 0.3.0 resolved one DiDi offer as not taken 13.5 h after its last
+  frame, and 0.2.20 one Uber offer 6.5 days and one DiDi offer 44 h after, each from the next shift's first idle screen.
+- *Missing fares.* A trip taken before its fare was read counts as a trip and never as money: no figure instead of
+  $0, and "Falta la tarifa de 1 viaje" on Hoy, past days, Semana, Cómo se calculó and the summaries; TalkBack reads
+  that day's bar the same way. Semana's car bar is hidden while a fare is missing and the car is not covered.
+  Averages, Comparar · Tú and IMSS use read fares only.
+- *Around midnight.* An offer seen before midnight and taken after it keeps its status and "Quitar de mi día" on
+  the day it was seen ("cuenta para el día siguiente"); its money counts on the trip's start day.
+- *Semana* and the Monday summary read the captured week; a dormant statement no longer changes it. Semana opens on
+  the week in progress at every visit: the Monday notice opens its finished week, and the arrows choose another, for
+  that visit only (kept while that screen lives, never stored). Back on screen (from another app, tab or day), a week
+  chosen today is kept if the screen was away less than 5 minutes; after a longer absence, or on a later day, Semana
+  is on the week in progress again (TD-V4-36). Why: the choice was stored, so after one notice or arrow every later
+  visit opened on a closed week; then a warm return kept it, so Semana could show a past week days later.
+
+**Recovery and health**
+- A failed ledger write costs that one signal: the trip-ledger collector and the overlay keep running, and the
+  chip paints its judgement unsaved (`UnsavedJudgement`). A ledger that cannot be read still stops the overlay.
+- The silent lane stands down after 15 capture attempts in a row with no frame answered (rate limits and skips
+  included; idle ticks and secure black frames reset it), then a retained projection or reader-down takes over.
+  The projection lane ends after 5 OCR errors or timeouts in a row. On the S25, 0 rate limits in about 35,000
+  logged frames, so the bound has never fired there.
+- Parse-health telemetry counts the OCR reader, one outcome per thing the driver saw: READ at a session's first
+  paid publication, FAILED for a session that ends unpaid, UNREAD for a grey notice whose card ends unread. A
+  notice's UNREAD is held per host; a publication within 15 s whose read fare and trip leg do not differ is the
+  same card read. Replay: 22 FAILED, 312 READ, 3 UNREAD. Only `_total` rows are uploaded, and each acknowledged
+  total is subtracted before the next request.
+- Below Android 11 the only lane is screen sharing, and it ends with the process. A bind after a reboot or a killed
+  app that finds no capture records the stopped capture when the driver had it running and never stopped it, so
+  "Se apagó el semáforo" and the stopped tab over the ride app appear; a new grant clears it. Never granted,
+  "Detener", a pause or "No acepto" record nothing; Android 11 and later never take this path. Why: no stop was ever
+  seen, so neither signal appeared and offers came with no chip.
+- Debug OCR recordings are capped at the newest 1,500 frames (about 2 h of driving) after every frame, erased by
+  "Borrar datos del teléfono", and erased at start by a release build.
+
+**Consent and notices**
+- The reader reads nothing without a stored yes to the disclosure; while the answer loads the gate is closed. "No
+  acepto" stops it even with Android's permission granted and drops frames on their way. A 0.1.x install counts as
+  accepted only if it accepted and never refused. An outage notice needs a yes both stored and live, read again
+  right before posting; while the live answer loads (a cold start) nothing is posted or taken down. An outage
+  recorded while refused is settled then, never announced when the driver later accepts. Ganancias and the
+  Semáforo screen offer the disclosure again.
+- The notification ask is a tap: Ganancias shows "Activar avisos" with its reason and opens Android's dialog from
+  that row. The Semáforo screen shows the same row whenever notices cannot arrive (app or category blocked, never
+  granted, or a stored no from 0.2.x) and opens the matching settings page.
+- "Borrar datos del teléfono" also cancels summaries already in the shade, under the delivery lock. It also turns off
+  "Enviar conteos de lectura" without saying so (TD-V4-33).
+- Summaries wait only for evidence live in the current shift: a pending offer whose last frame, or an open trip whose
+  own or its shift's last event, is under 30 min old. Why: DiDi's last offer of each shift stays pending (TD-065), so
+  "Tu semana está lista" almost never came for a DiDi driver.
+- MainActivity keeps only a notice's own action and URI from its launch intent; no app data leaves by cloud backup
+  or device transfer.
+
+**Screens**
+- Ganancias, Ajustes and the Semáforo screen share one screen-sharing condition; when it is missing Ganancias says
+  "Semáforo apagado · falta otro permiso" with "Continuar".
+- With the battery restricted before any read, Ganancias says "Batería con restricciones · puede apagar el
+  semáforo" with "Que no se vuelva a apagar" under its main button, and Ajustes says "Preparado · batería con
+  restricciones" (closes TD-V4-17).
+- The first day's example chip moves under its "Ejemplo" label at any text size above 1×; centred, it covered the
+  label from about 1.2×.
+- With the reader off, "Ver mis ganancias" sits above L3's buttons and opens Hoy and Semana.
+- The first day says a card went unread only on the day it did.
+- P2's "Acepto" comes after the whole disclosure at large text; P3 says Kompara never taps buttons before the steps.
+- Contrast: chart bars 3.50:1 by day, 3.95:1 by night; offers not taken 6.80 / 7.77; the chip's neto/bruto word at
+  full colour. By night a sheet sits on the secondary surface under a 60% scrim: its edge against the dimmed page is
+  1.33:1 (1.04:1 before, the most these tokens give); fields and rules inside it take the page colour, and text on it
+  stays at 4.5:1 or more. The text field ("Tu nombre") takes them too: 1.24:1 against the sheet, where it took the
+  sheet's own colour (1.00:1, its edge 1.08:1) until focused. The day theme is unchanged. Comparar says "últimas 4 semanas, hasta ayer" and "por km" (the kit's K1 still needs the same edit,
+  TD-V4-28). Help explains the "Desde ◆ ▲" tray.
+
+**Update evidence (no phone):** the 0.3.0 ledger (S25, 2026-11-11: 25 offers, 0 trips, 7 shifts, schema 10) and the
+0.2.20 ledger (2026-11-10: 501 offers, 10 trips, 23 shifts, schema 9) were opened at 0.3.1 through the real database,
+migrations and repositories. Every row survives unchanged (offers, trips, shifts, offer presentations, cost versions).
+Per-day, per-week and month totals, Comparar · Tú and IMSS equal what 0.3.0 (`238903d`) computes from the same files,
+except hours online the next morning: 0.3.0 kept the last open shift running until "now" (15.9 h and 9 h on two days
+of the 0.3.0 ledger, 16.4 h and 9 h on the 0.2.20 one), 0.3.1 ends it at its last event (B-10). No 0.3.0 settings
+store was saved; the 0.2.20 one reads the same at 0.3.0 and 0.3.1 (limits, metric and basis, the stored disclosure
+yes, no pause, the same cost versions), and the reader gate stays closed until that answer loads, then opens with no
+new question. Neither ledger holds a captured trip with money (the 10 old trips are LEGACY_UNSPECIFIED) or an open
+trip, so the money paths were run on these ledgers only with new signals: the first signals of a new day (an offer
+taken, one declined, a trip screen first, a cancellation, each app) book once on the new day, close the old shift at
+its last event and change no earlier day; a synthetic open trip from the old shift became END_UNOBSERVED and kept its
+day's money once.
+
+**Not yet shown by any phone:** a fast whole-km DiDi trip; a Pon Tu Precio card whose button and headline
+disagree; any request during a running trip, taken or declined; a saved frame of Uber's accepted screen; the
+15-attempt stand-down; the chip at 2× text; the "Activar avisos" row and the Semáforo way back; a refusal while
+the reader is live; Android 10's screen-sharing page from Ganancias; an offer taken after a break of 30 min or more
+with the reader alive; an update over 0.3.0 with another app's trip left open; a reboot below Android 11 with screen
+sharing on; the Monday notice on a DiDi week; a night sheet on a real screen.
+
+**Late additions (2026-12-17, evening).** Android: the debug recorder keeps its 1,500-file cap without listing the
+folder on every frame; "Borrar datos del teléfono" keeps the driver's "Enviar conteos de lectura" choice (account
+deletion still turns it off); content that continues under a fixed footer fades at the scroll edge, never over a
+field being typed in nor where the footer scrolls with the content, as the disclosure's buttons do (gaps: TD-V4-60);
+the projection reader is rebuilt at the display's size after a rotation and reads its first frame at once; an erase
+during a reading-count upload sends nothing it erased; CI builds, lints and checks an unsigned release APK, comparing
+its values literally. Backend (not deployed): account deletion removes every row tied to the driver, and a
+diagnostics report goes with its device; sign-in codes are single use under concurrency, only a phone's newest code
+counts, and issuing, verifying and account deletion take one lock per phone; the global send bound counts the codes
+the deploy's hour already sent; imports, billing and referrals are off unless configured on; the parser-config
+version rises on every change, kill switches included, and starts 1,000 above the highest spec version (confirmed on
+deploy day); production refuses development or sandbox sign-in, or development storage; the health check queries the
+database, one query at a time; telemetry clamps a bucket above the per-upload cap (as a 0.3.0 phone sends after a
+long shift), and a batch id names one payload; production dependency audit is clean. Deploy steps are in
+`backend/README.md`. Open: TD-V4-50 to TD-V4-53. Tests: 2,459 Android, 293 backend.
+
+**Seen on an emulator (2026-12-17).** 0.3.1 ran on an Android 16 emulator (API 36, 411 dp wide; F1 also at 360 dp)
+with two stand-in host apps under Uber's and DiDi's package names, drawing the sanitized fixture cards (invented
+numbers and addresses). It shows the whole chain on a real Android: the accessibility service binds, the silent
+screenshots arrive, bundled ML Kit reads them on the device, the parsers, the chip's placement and window, the ledger's
+outcomes, the money screens, the outage notice, the screen-sharing fallback, rotation and large text. It does not show
+how Uber's and DiDi's real cards read (their fonts, animations, window stacks), Samsung's freezer, S25 timing or Play
+policy. Fixed after it, each with a test that failed first:
+- *F1, no chip on DiDi at 2× text.* Android first measures a wrap-content window at most 320 dp wide and widens it only
+  for a root that says it is too small; the chip's ComposeView never says so, so the 338 dp plate was laid out 320 dp
+  wide and never settled. The chip window's root now measures the plate at its own size and says so; a window that
+  still gives a plate less room places the format that fits it, else places it again at the next smaller scale,
+  instead of showing nothing. On the emulator:
+  a chip on Uber, DiDi, Pon Tu Precio and Más Rápido at 1.0, 1.3, 1.6 and 2.0, at 411 and 360 dp.
+- *F2, one card, two Hoy rows after the reader was switched off and on.* The silent lane hands the offer it held to its
+  next pipeline, which continues that session only for the same host, trip leg and shown fare within 30 s, with no
+  card-free frame between. The hand-over carries what the reader had confirmed (fare and pickup) and its recent
+  readings, so after a restart a stored value is revised only as it would be over the same pause without one; and it
+  survives Settings coming forward before the switch, the way a driver turns the reader off. Not covered: a switch to
+  or from screen sharing, a new process (TD-V4-71).
+- *F4, the one-app share.* The consent asks for the whole display, which greys out "Share one app" on Android 14+, and
+  there Ganancias and the Semáforo dialog say to share the whole screen; older prompts offer no choice and get no such
+  line. The dialog speaks of every offer, not only DiDi's (detection and onboarding's page: TD-V4-70).
+- *F7* the fuel sheet edits the fuel figures it shows; *F8* after "No acepto" Ganancias and Ajustes say "falta aceptar
+  lo que hace Kompara"; *F9* the offer sheet rounds as Cómo se calculó does, each figure on its own, and says so when
+  the whole pesos do not add up, so a one-trip day shows the same cost on both; *F10, F11* the limit labels keep apart at 2×, a wrapped Semáforo state keeps off the
+  headline, the "$" sits on the digits' baseline, the limit hint clears the selection handle; *F12* the erase dialog
+  says it cannot be undone.
+Kept: F3, the screen share stays parked after the silent lane returns, as `CaptureOwnership` states, so its recording
+indicator stays on (TD-V4-72); F6 (the 30 km card's "Sin lectura"), F13, F14. Open: TD-V4-70 to TD-V4-72.
+
+**Final review fixes (2026-12-17, night).** Codex's last review blocked on one finding: after a reader restart, a
+single first reading (a decimal-lost pickup) could overwrite the stored row. Fixed as above, with its three other
+Android findings (the Settings path, the whole-screen line on older Android, the window's room for both chip formats)
+and four of its leftovers: an upload starting during "Borrar datos del teléfono" reads the queue after the erase; a
+rotation within 300 ms of a read frame still rebuilds the projection reader and reads its first image; a debug frame
+file the cap cannot delete stays counted; migration 0010 looks each foreign key up on its own table (it is not on
+main and has not been deployed). A second review's items are in too: the offer sheet and Cómo se calculó round the
+same way (F9 above), the screen-sharing dialog says "tus ofertas", the WhatsApp sender works with or without its
+`whatsapp:` prefix, and `backend/README.md`'s Deploy day starts with its two preconditions (the start-up settings,
+then the parser version apps hold) and ends rolling forward, with the sign-in recount and journal-only migrations
+written down as operator steps. On the emulator, a DiDi card kept one row with its values across the reader switched
+off and on, both with DiDi in front and through Settings, and Uber, DiDi and Pon Tu Precio cards drew their chips at
+1.0 and 2.0 text. Three of its leftovers followed, each with a test that failed first: "Borrar datos del teléfono"
+also ends the reader's live offer sessions and its hand-overs, so a card still up after the erase is a new offer, never
+the erased row written back with its old id, time or values; a restarted reader whose first readings are outliers to
+the held offer's shows that offer's confirmed values instead of no chip; and the screen-sharing lane compares only the
+display's size before its throttle, reading the window list only for a frame it reads. Tests: 2,476 Android unit tests,
+none failed or skipped, and 297 backend; the gate above plus `lintRelease` passes.
+
+### Real cards replayed on the emulator (2026-12-17)
+
+The saved full-size captures from the November device runs (606 frames, 47 distinct offers: 32 Uber, 15 DiDi)
+were shown full screen on the emulator and read by the final 0.3.1 build through the whole path (capture, text
+reading, chip, ledger).
+
+- 46 of 47 offers: the chip's number and colour equal the value worked out from the card, and every "Desde"
+  amount is right. Run twice: with the old chip painted out of the picture, and with it left in.
+- The 47th is a DiDi card with the other app's floating bubble on its corner. Flattened into one picture it
+  shows nothing; with the bubble as its own window, as on the phone, it reads right. Unknown window ownership
+  already stops the frame (`OfferFramePipeline`), so no change was made.
+- The 11 offers the November builds missed (unread trip leg, whole-peso fare, chip logged but not drawn) are
+  all read and drawn.
+- Time to chip: median 0.59 s for a fresh offer; 0.9–1.7 s when the previous offer is still open.
+- The chip never covered the fare, the legs, the close control, the accept buttons, the counter-prices or the
+  decline pill.
+- Not covered: live animation, the phone's own speed and battery behaviour, an accepted trip, a trip in
+  progress, a DiDi carousel (none was ever captured).
+
+### Device checklist for 0.3.1 (S25)
+
+Pull the ledger (with its `-wal` file) and the debug frames before installing, and again within about 2 h of the
+session to audit: debug builds keep only the newest 1,500 frames.
+
+1. Install over 0.3.0. Success: history, limits and costs intact; no new disclosure question; the reader reads.
+2. Live Uber and DiDi offers. Success: right colour and rate on every chip; whole-peso Uber fares get a chip.
+3. A DiDi offer with a fare supplement line, and a Pon Tu Precio carousel. Success: the chip shows the headline
+   fare, never the supplement or the neighbour card's amount, and never covers "Rechazo permitido".
+4. A long DiDi trip with whole km (if one comes). Success: no chip, or the right km; never a 10× short trip.
+5. Take one offer and decline one. Success: "La tomaste" and "Se fue sin tomar" (DiDi may stay "Sin confirmar",
+   TD-065) in Hoy, with the taken fare counted once.
+6. A request during a running trip, one declined and one taken, recorded. Success: the declined one adds no money;
+   the taken one is "Sin confirmar" (expected until TD-V4-18).
+7. Font at 2×. Success: a chip on every offer, the plain pill at the driver's size where it fits.
+8. A fresh install: grant Accessibility, go back during "Permiso listo", choose "No acepto", turn Kompara off in
+   Accessibility, then accept from Ganancias. Success: no chip while refused, no outage notice at any point.
+9. "Activar avisos" on Ganancias, decline, then the Semáforo row. Success: Android's settings page for the app
+   opens, and the row leaves once notices are allowed.
+10. "Borrar datos del teléfono" with a weekly summary in the shade. Success: the summary goes and does not return.
+11. Dark mode, then an offer row on Hoy and "Cómo se calculó". Success: each sheet stands off the dimmed page.
+12. Semana, one week back, then close Kompara from recent apps and open it again. Success: the week in progress.
+    Then one week back, another app for a minute and back (Success: the week chosen), and for 5 minutes or more and
+    back (Success: the week in progress).

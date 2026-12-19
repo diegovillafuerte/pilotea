@@ -16,11 +16,54 @@ class ReaderReadinessTest {
     }
     private val clock = TestClock()
     private val store = Store()
-    private var repo = ReaderReadinessRepository(store, clock)
+    /** A driver who accepted the disclosure; the gate's own test builds its repository closed. */
+    private fun repository() = ReaderReadinessRepository(store, clock).apply { disclosure(true) }
+    private var repo = repository()
     private val uber = ReaderReadinessReducer.UBER
     private val didi = ReaderReadinessReducer.DIDI
     private fun bind() { repo.supportedApps(setOf(uber, didi)); repo.bound(); repo.captureRunning(true) }
     private fun read(app: String = uber, session: String = "offer") = repo.readOffer(app, session, clock.millis(), repo.captureToken())
+
+    /** C-08: a "Sin lectura" notice is remembered (not as a read, and not for a host or token the reader may not read). */
+    @Test fun `an unread notice is remembered apart from reads and erased with the history`() {
+        bind()
+        repo.unreadOffer(uber, clock.millis(), repo.captureToken())
+        assertEquals(clock.millis(), repo.state.value.lastUnreadAt)
+        assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)
+        assertNull(repo.state.value.apps.getValue(uber).lastReadAt)
+        assertEquals(clock.millis(), store.memory.lastUnread)
+        val first = clock.millis()
+        clock.time = clock.time.plusSeconds(60)
+        repo.unreadOffer(uber, first - 1, repo.captureToken())
+        assertEquals("never moves back", first, repo.state.value.lastUnreadAt)
+        repo.unreadOffer(uber, clock.millis(), repo.captureToken() - 1)
+        assertEquals("a stale token is ignored", first, repo.state.value.lastUnreadAt)
+        repo.unreadOffer(ReaderReadinessReducer.INDRIVE, clock.millis(), repo.captureToken())
+        assertEquals("a host it may not read is ignored", first, repo.state.value.lastUnreadAt)
+        kotlinx.coroutines.runBlocking { repo.forgetHistory {} }
+        assertNull(repo.state.value.lastUnreadAt)
+    }
+
+    /**
+     * S1: the shared gate holds the driver's answer to the disclosure. Closed while the stored answer loads, open only on a
+     * yes; a no turns the reader off with no outage (nothing to warn about) and drops the frames already on their way.
+     */
+    @Test fun `nothing is read until a yes to the disclosure and a no drops the frames on their way`() {
+        val repo = ReaderReadinessRepository(store, clock)
+        repo.observeEnvironment(true, false); repo.supportedApps(setOf(uber)); repo.bound(); repo.captureRunning(true)
+        assertFalse(repo.canRead(uber))
+        assertFalse(repo.state.value.canRead)
+        repo.disclosure(true)
+        assertTrue(repo.canRead(uber))
+        val inFlight = repo.captureToken()
+        repo.disclosure(false)
+        assertFalse(repo.canRead(uber))
+        assertEquals(ReaderPhase.OFF, repo.state.value.phase)
+        assertNull(repo.state.value.incident)
+        repo.disclosure(true)
+        assertTrue(repo.canRead(uber))
+        assertFalse(repo.canRead(uber, inFlight))
+    }
 
     @Test fun `grant without binding and binding without proof are prepared`() {
         repo.observeEnvironment(true, false)
@@ -61,7 +104,7 @@ class ReaderReadinessTest {
     @Test fun `rebind and process restart require new offer even on same date`() {
         bind(); read(); repo.bound()
         assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)
-        repo = ReaderReadinessRepository(store, clock); bind()
+        repo = repository(); bind()
         assertEquals(ReaderPhase.PREPARED, repo.state.value.phase)
         assertNotNull(repo.state.value.apps[uber]?.lastReadAt)
         read(); assertEquals(ReaderPhase.WORKING, repo.state.value.phase)
@@ -142,7 +185,7 @@ class ReaderReadinessTest {
         val original = repo.state.value.incident!!
         repo.markNotified(original)
         clock.time = clock.time.plusSeconds(43000)
-        repo = ReaderReadinessRepository(store, clock)
+        repo = repository()
         repo.observeEnvironment(false, true)
         assertEquals(original.copy(notified = true), repo.state.value.incident)
         repo.bound(); assertNull(repo.state.value.incident)
@@ -161,7 +204,7 @@ class ReaderReadinessTest {
         assertEquals(LocalDate.parse("2026-10-20"), store.memory.pauseUntil)
         assertEquals(ReaderPhase.PAUSED, repo.state.value.phase)
         assertFalse(repo.canRead(uber, token))
-        repo = ReaderReadinessRepository(store, clock); bind()
+        repo = repository(); bind()
         assertFalse(repo.canRead())
         clock.time = Instant.parse("2026-10-20T05:59:59Z"); repo.refresh(); assertTrue(repo.state.value.paused)
         clock.time = clock.time.plusSeconds(1); repo.refresh(); assertFalse(repo.state.value.paused)
@@ -180,10 +223,48 @@ class ReaderReadinessTest {
         bind(); repo.suppressionCount(repo.state.value.date, -1)
         assertEquals(0, repo.state.value.noRoomCount)
         repo.suppressionCount(repo.state.value.date, 2)
-        repo = ReaderReadinessRepository(store, clock); assertEquals(2, repo.state.value.noRoomCount)
+        repo = repository(); assertEquals(2, repo.state.value.noRoomCount)
         repo.pauseUntilTomorrow(); assertEquals(0, repo.state.value.noRoomCount)
         repo.resume(); assertEquals(2, repo.state.value.noRoomCount)
         clock.time = clock.time.plusSeconds(86400); repo.refresh(); assertEquals(0, repo.state.value.noRoomCount)
+    }
+    /** A reboot or a killed process: memory reloads, live signals start over, and the bind finds no capture. */
+    private fun restartWithoutCapture(disclosure: Boolean = true) {
+        repo = ReaderReadinessRepository(store, clock).apply { disclosure(disclosure) }
+        repo.supportedApps(setOf(uber, didi)); repo.bound()
+        repo.captureRunning(false) // the bind's reaffirm with no owner records nothing on its own
+        repo.captureNotRestored()
+    }
+    /**
+     * Below Android 11 the screen sharing ends with the process. A driver who had it running and never stopped it
+     * gets the stopped capture recorded at the bind, so the outage notice and the stopped tab work; a new grant clears it.
+     */
+    @Test fun `screen sharing the process took with it is a stopped capture until a new grant`() {
+        bind(); read()
+        restartWithoutCapture()
+        assertEquals(ReaderIncidentCause.CAPTURE_STOPPED, repo.state.value.incident?.cause)
+        assertNotNull(repo.state.value.alertIncident)
+        assertTrue(repo.state.value.canShowStoppedTab)
+        repo.captureRunning(true) // "Continuar": Android's screen-sharing grant again
+        assertNull(repo.state.value.incident)
+        restartWithoutCapture()
+        assertEquals("still running when the process went", ReaderIncidentCause.CAPTURE_STOPPED, repo.state.value.incident?.cause)
+    }
+    @Test fun `no outage at a bind without capture for a driver who never shared the screen, stopped it, refused or paused`() {
+        restartWithoutCapture()
+        assertNull("never granted", repo.state.value.incident)
+        repo.captureRunning(true); repo.pauseUntilTomorrow(); repo.captureRunning(false, intentionalStop = true) // "Detener"
+        restartWithoutCapture()
+        assertNull("paused", repo.state.value.incident)
+        clock.time = clock.time.plusSeconds(2 * 86_400)
+        restartWithoutCapture()
+        assertNull("stopped on purpose, also once the pause is over", repo.state.value.incident)
+        repo.captureRunning(true)
+        restartWithoutCapture(disclosure = false)
+        assertNull("No acepto", repo.state.value.incident)
+        repo.captureRunning(true); repo.pauseUntilTomorrow()
+        restartWithoutCapture()
+        assertNull("a pause stored while sharing", repo.state.value.incident)
     }
     @Test fun `pause follows local date across DST rather than elapsed duration`() {
         val ny = TestClock(Instant.parse("2026-11-01T04:30:00Z"), ZoneId.of("America/New_York"))

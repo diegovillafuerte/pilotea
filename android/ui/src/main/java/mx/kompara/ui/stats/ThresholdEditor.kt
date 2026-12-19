@@ -147,7 +147,7 @@ object ThresholdEditor {
         val result = NetProfitEngine().evaluate(TripOffer("EXAMPLE", 148.0, 2.0, 4.0, 10.0, 20.0), costPerKm, draft.threshold(), draft.metric, draft.basis)
         val position = when (result.verdict.level) { VerdictLevel.GREEN -> ReglaPosition.ABOVE; VerdictLevel.YELLOW -> ReglaPosition.MEETS; VerdictLevel.RED -> ReglaPosition.BELOW; else -> null }
         val rate = result.rate(draft.metric, draft.basis)
-        return if (position != null && rate != null) ReglaModel.rated(position, rate, draft.unit, draft.basis)
+        return if (position != null && rate != null) ReglaModel.rated(position, rate, draft.unit, draft.basis, result.verdict.under, result.verdict.over)
             else ReglaModel(ReglaBand.Unavailable(ReglaUnavailable.UNCONFIRMED), draft.unit, draft.basis)
     }
 }

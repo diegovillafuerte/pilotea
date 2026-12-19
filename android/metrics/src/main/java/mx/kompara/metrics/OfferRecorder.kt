@@ -1,5 +1,6 @@
 package mx.kompara.metrics
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -7,6 +8,7 @@ import mx.kompara.data.accounting.CostSchedule
 import mx.kompara.data.db.dao.OfferDao
 import mx.kompara.data.db.entity.OfferEntity
 import mx.kompara.data.db.entity.OfferEvaluation
+import mx.kompara.data.service.HistoryErasures
 import mx.kompara.data.settings.CostProfileRepository
 import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.data.settings.PreferredMetric
@@ -22,15 +24,23 @@ class OfferRecorder @Inject constructor(
     private val costs: CostProfileRepository,
     private val settings: SettingsRepository,
     private val engine: NetProfitEngine,
+    private val history: HistoryErasures = HistoryErasures(),
 ) {
     private val mutex = Mutex()
 
-    suspend fun record(sessionId: String, seenAt: Long, offer: TripOffer, source: String, surge: Boolean, observedAt: Long = seenAt): OfferEntity = mutex.withLock {
+    /**
+     * Judges the offer and books it. When the booking fails (a full disk), the judgement does not: it arrives
+     * unsaved in [UnsavedJudgement], so the chip never depends on a ledger write while the ledger still sees the failure.
+     * So does an offer read under an erase count ([erasures], the reader's when it read the card) that "Borrar datos del
+     * teléfono" has since advanced: nothing read before an erase is booked after it (Codex final review, finding 1).
+     */
+    suspend fun record(sessionId: String, seenAt: Long, offer: TripOffer, source: String, surge: Boolean, observedAt: Long = seenAt,
+        erasures: Long = 0L): OfferEntity = mutex.withLock {
         offers.forSession(sessionId)?.let { existing ->
             val saved = existing.evaluation
             val enriched = existing.enrichMissingInputs(offer, observedAt,
                 allowOcrRevision = source == "OCR" && saved?.source == "OCR")
-            val updated = if (saved != null && enriched != existing) {
+            val judged = if (saved != null && enriched != existing) {
                 val unit = PreferredMetric.valueOf(saved.unit)
                 val goal = saved.goal.toDouble()
                 val minimum = saved.minimum.toDouble()
@@ -38,20 +48,24 @@ class OfferRecorder @Inject constructor(
                 val version = costs.runningVersions().firstOrNull { it.id == saved.costVersionId }
                 val result = engine.evaluate(TripOffer(offer.platform, enriched.fareMxn, enriched.pickupKm,
                     enriched.pickupMin, enriched.tripKm, enriched.tripMin, enriched.paymentBasis),
-                    version?.inputs?.costPerKm, threshold, unit, RateBasis.fromName(saved.rateBasis))
+                    version?.inputs?.costPerKm, threshold, unit, RateBasis.fromName(saved.rateBasis), version?.inputs?.exactCostPerKm)
                 enriched.copy(distanceKm = result.totalKm, durationMin = result.totalMin,
                     verdict = result.verdict.level.name, evaluation = saved.copy(
                         paymentBasis = enriched.paymentBasis, contribution = result.contributionDecimal,
                         perKm = result.perKmDecimal, perHour = result.perHourDecimal,
                         unavailableReason = result.verdict.unavailableReason))
-                    .let { offers.enrichPending(existing, it) }
-            } else existing
-            offers.touch(existing.id, observedAt)
-            return@withLock updated.copy(lastSeenAt = maxOf(updated.lastSeenAt, observedAt))
+            } else null
+            val unsaved = (judged ?: existing).let { it.copy(lastSeenAt = maxOf(it.lastSeenAt, observedAt)) }
+            return@withLock booked(unsaved, erasures) {
+                val updated = judged?.let { offers.enrichPending(existing, it) } ?: existing
+                offers.touch(existing.id, observedAt)
+                updated.copy(lastSeenAt = maxOf(updated.lastSeenAt, observedAt))
+            }
         }
         val saved = settings.settings.first()
         val version = CostSchedule(costs.runningVersions()).runningAt(seenAt)
-        val result = engine.evaluate(offer, version?.inputs?.costPerKm, saved.effectiveThreshold, saved.preferredMetric, saved.rateBasis)
+        val result = engine.evaluate(offer, version?.inputs?.costPerKm, saved.effectiveThreshold, saved.preferredMetric, saved.rateBasis,
+            version?.inputs?.exactCostPerKm)
         val threshold = saved.effectiveThreshold
         val km = saved.preferredMetric == PreferredMetric.IPK
         val row = OfferEntity(seenAt = seenAt, platform = offer.platform.uppercase(), fareMxn = offer.fareMxn,
@@ -63,10 +77,27 @@ class OfferRecorder @Inject constructor(
                 (if (km) threshold.redPerKmMxn else threshold.redPerHourMxn).toBigDecimal().toPlainString(),
                 version?.id, source, offer.paymentBasis, result.contributionDecimal, result.perKmDecimal,
                 result.perHourDecimal, result.verdict.unavailableReason, saved.rateBasis.name))
-        val id = offers.insert(row)
-        if (id == -1L) requireNotNull(offers.forSession(sessionId)) else row.copy(id = id)
+        booked(row, erasures) {
+            val id = offers.insert(row)
+            if (id == -1L) requireNotNull(offers.forSession(sessionId)) else row.copy(id = id)
+        }
     }
+
+    private suspend fun booked(judged: OfferEntity, erasures: Long, write: suspend () -> OfferEntity): OfferEntity = try {
+        history.write(erasures, write)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Exception) {
+        throw UnsavedJudgement(judged, error)
+    }
+
+    /** Pon Tu Precio for [row]: its frozen limits, unit and basis, with the exact running cost it was judged with. */
+    suspend fun counterOffers(row: OfferEntity): CounterOffers? =
+        row.counterOffers(costs.runningVersions().firstOrNull { it.id == row.evaluation?.costVersionId }?.inputs?.exactCostPerKm)
 }
+
+/** The ledger refused the write; [row] is what was judged, saved nowhere (a new offer's id is 0). */
+class UnsavedJudgement(val row: OfferEntity, cause: Exception) : Exception(cause)
 
 /** Rehydrate the frozen evaluation; never run old offers through today's limits or costs. */
 fun OfferEntity.recordedMetrics(): OfferMetrics {
@@ -81,7 +112,7 @@ fun OfferEntity.recordedMetrics(): OfferMetrics {
         if (tripKm == null) "tripKm" else null, if (pickupMin == null) "pickupMin" else null, if (tripMin == null) "tripMin" else null)
     val verdict = Verdict(VerdictLevel.valueOf(requireNotNull(verdict)), km, hour, net, grossKm,
         missing, preferredMetric = PreferredMetric.valueOf(saved.unit), unavailableReason = saved.unavailableReason,
-        rateBasis = RateBasis.fromName(saved.rateBasis))
+        rateBasis = RateBasis.fromName(saved.rateBasis), goal = saved.goal.toBigDecimalOrNull(), minimum = saved.minimum.toBigDecimalOrNull())
     // The legs' decimal sum, as the engine added them; the Double total only for rows without both legs.
     fun legs(a: Double?, b: Double?, total: Double?) = (a?.toBigDecimal()?.let { b?.toBigDecimal()?.add(it) } ?: total?.toBigDecimal())?.toPlainString()
     return OfferMetrics(fareMxn, net, distanceKm, durationMin, grossKm, grossMin, km, hour?.div(60), hour, verdict,

@@ -63,6 +63,36 @@ class DayPresentationTest {
         assertEquals(day.amount, gross.amount); assertEquals(day.amount, grossHour.amount)
     }
 
+    /** B-11: beside its frozen mark, a rate under a limit never prints the limit; the sheet says the same figure. */
+    @Test fun `a row's rate under a limit prints under it`() {
+        val day = fixture.dayPresentation("L1")
+        val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
+        val red = raw.copy(verdict = "RED", evaluation = raw.evaluation!!.copy(perKm = "5.999", goal = "8", minimum = "6"))
+        val redDay = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map { if (it.id == raw.id) red else it }), day.settings)
+        assertEquals("$5.99/km", redDay.rate(redDay.row("14:32")))
+        assertEquals("$5.99 por km neto · abajo de tu mínimo de $6.00", redDay.offer(raw.id)!!.why)
+        val yellow = raw.copy(verdict = "YELLOW", evaluation = raw.evaluation!!.copy(unit = "IPH", perHour = "199.8", goal = "200", minimum = "150"))
+        val hourDay = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map { if (it.id == raw.id) yellow else it }), day.settings)
+        assertEquals("$199/h", hourDay.rate(hourDay.row("14:32")))
+    }
+
+    /** M1: a row's figure stays inside the band of its mark; where whole pesos would leave it, the figure keeps its cents. */
+    @Test fun `a row's rate prints inside its band, with cents when whole pesos would leave it`() {
+        val day = fixture.dayPresentation("L1")
+        val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
+        fun with(row: mx.kompara.data.db.entity.OfferEntity) = DayPresentation(day.snapshot.copy(offers = day.snapshot.offers.map { if (it.id == raw.id) row else it }), day.settings)
+        // A row saved with the old division residue: yellow on the $67.50 minimum, once printed $67.
+        val residue = with(raw.copy(verdict = "YELLOW", evaluation = raw.evaluation!!.copy(unit = "IPH",
+            perHour = "67.49999999999999999999999999999999", goal = "90", minimum = "67.5")))
+        assertEquals("$67.50/h", residue.rate(residue.row("14:32")))
+        // Screens LOW: $157.65 in 30 min is $315.30 an hour in bruto, green over a $315.25 goal, once printed $315.
+        val green = with(raw.copy(verdict = "GREEN", fareMxn = 157.65, durationMin = 30.0, evaluation = raw.evaluation!!.copy(unit = "IPH",
+            rateBasis = RateBasis.GROSS.name, goal = "315.25", minimum = "250")))
+        assertEquals("$315.30/h bruto", green.rate(green.row("14:32")))
+        assertEquals("$315.30 por hora bruto", green.offer(raw.id)!!.rate)
+        assertTrue(green.offer(raw.id)!!.why.startsWith("$315.30 por hora bruto · arriba de tu meta de $315.25"))
+    }
+
     @Test fun `no figure subtracts the car`() {
         val day = fixture.dayPresentation("L1")
         assertTrue(day.money.carConfigured)
@@ -131,6 +161,35 @@ class DayPresentationTest {
         // The sheet keeps the row's own judgement when the driver later shows bruto, and says it was then (B8).
         val gross = DayPresentation(day.snapshot, day.settings.copy(rateBasis = RateBasis.GROSS))
         assertEquals(offer.why + " a esa hora", gross.offer(day.at("14:32"))!!.why)
+    }
+
+    /**
+     * F9 (emulator, 2026-12-17), then the final review's screens lens: the offer sheet let its running cost take the
+     * rounding ($185 − $23 = $162) while Cómo se calculó rounded each figure and said so ($185 − $24 and $162, "El total se
+     * calcula antes de redondear cada cifra."). One convention now, Cómo se calculó's: on a one-trip day ($185.40 over
+     * 8.3 km at $2.8417, $161.81 left) both show the same −$24, and both say why the whole pesos do not add up.
+     */
+    @Test fun `a one-trip day's offer sheet and Cómo se calculó show the same running cost`() {
+        val f = fixture
+        val day = f.dayPresentation("L1")
+        val raw = day.snapshot.offers.first { it.id == day.at("14:32") }
+        val trip = day.snapshot.trips.first { it.offerId == raw.id }.copy(grossMxn = 185.40, distanceKm = 8.3)
+        val perKm = day.snapshot.runningCosts.first { it.id == raw.evaluation!!.costVersionId }.inputs.costPerKm!!
+        val left = java.math.BigDecimal("185.40").subtract(perKm.multiply(java.math.BigDecimal("8.3")))
+        val offer = raw.copy(fareMxn = 185.40, distanceKm = 8.3, evaluation = raw.evaluation!!.copy(contribution = left.toPlainString()))
+        val window = day.money.window
+        val money = PeriodAccounting.calculate(window, mx.kompara.data.rollup.capturedIncomeRecords(listOf(trip), listOf(offer),
+            window.asOf.toEpochMilli(), window.zone), f.fixture.schedule,
+            day.snapshot.shifts.map { mx.kompara.data.accounting.TimeInterval(it.startedAt, it.endedAt) })
+        val one = DayPresentation(day.snapshot.copy(money = money, offers = listOf(offer), trips = listOf(trip)), day.settings)
+        assertEquals(1, one.money.trips)
+        val sheet = one.offer(offer.id)!!
+        val calculation = one.calculation
+        assertEquals(listOf("$185", "−$24", "$162"), calculation.rows.map { it.value })
+        assertEquals(listOf("$185", "−$24", "$162"), listOf(sheet.fare.value, sheet.running.value, sheet.amount))
+        assertEquals("the exact multiplication stays under it", "8.3 km × $2.84", visible(sheet.running.detail))
+        assertTrue(calculation.notes.toString(), ROUNDING_NOTE in calculation.notes)
+        assertEquals(ROUNDING_NOTE, sheet.note)
     }
 
     @Test fun `a row judged in bruto or per hour explains itself in that basis and unit`() {

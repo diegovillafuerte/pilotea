@@ -14,6 +14,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,9 +24,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 import mx.kompara.data.service.*
+import mx.kompara.data.settings.SettingsRepository
 import mx.kompara.ui.R
 import mx.kompara.ui.components.*
+import mx.kompara.ui.notifications.NotificationAsk
 import mx.kompara.ui.stats.*
 import mx.kompara.ui.theme.KomparaTheme
 import mx.kompara.ui.theme.KomparaType
@@ -34,6 +40,7 @@ import javax.inject.Inject
 class LectorViewModel @Inject constructor(
     private val reader: ReaderReadinessRepository,
     private val weekClock: WeekClock,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
     private val refresh = MutableStateFlow(0)
     private val failure = MutableStateFlow<String?>(null)
@@ -41,8 +48,16 @@ class LectorViewModel @Inject constructor(
     fun retry() { failure.value = null; refresh.value++ }
     /** "Encender el semáforo": clears a stored pause (the screen-capture fallback's own stop). */
     fun resume() = reader.resume()
-    val state = refresh.flatMapLatest { combine(reader.state, ScreenReaderState.running) { readiness, running ->
-        semaforoState(readiness, weekClock.zone, !running && readiness.permission == true)
+    /** S6: a stored no to the outage notice or the Monday summary (0.2.x's Avisos row; the launch set has none). */
+    val noticesOff = settings.settings.map { !it.readerAlertsEnabled || !it.shareWeeklyReminderEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    /** Its way back: the driver's tap on "Activar avisos" turns both on again. A failed write leaves the row to tap. */
+    fun allowNotices() {
+        viewModelScope.launch { runCatching { settings.setReaderAlertsEnabled(true); settings.setShareWeeklyReminderEnabled(true) } }
+    }
+    // S7: Ganancias' and Ajustes' screen-sharing condition, so the three never disagree on whether the reader can read.
+    val state = refresh.flatMapLatest { combine(reader.state, mx.kompara.ui.service.captureConsentNeeded) { readiness, capture ->
+        semaforoState(readiness, weekClock.zone, capture)
     }.map<SemaforoState, SemaforoState?> { it }.catch { e ->
         if (e is kotlinx.coroutines.CancellationException) throw e
         failure.value = "No pudimos cargar el estado del semáforo. Inténtalo otra vez."
@@ -55,27 +70,40 @@ fun LectorScreen(onBack: () -> Unit, onHelp: () -> Unit, onPermission: () -> Uni
     modifier: Modifier = Modifier, viewModel: LectorViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val noticesOff by viewModel.noticesOff.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var consent by rememberSaveable { mutableStateOf(false) }
+    // C-07: read again on every return, so the row leaves once the driver allowed the notices in Android's settings.
+    // S6: the app's switch, or one notice's category blocked on its own (its page opens then).
+    fun blocked(): (() -> Unit)? = if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) { { HoyHostLinks.notifications(context) } }
+        else NotificationAsk.blockedChannel(context)?.let { channel -> { HoyHostLinks.notifications(context, channel) } }
+    var notificationsBlocked by remember { mutableStateOf(blocked()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsBlocked = blocked() }
     SemaforoContent(state, onBack, onHelp, { action -> when (action) {
-        SemaforoAction.PERMISSION -> onPermission()
+        // The permission flow opens the disclosure first while it is not accepted (OnboardingEntry.RECOVERY).
+        SemaforoAction.PERMISSION, SemaforoAction.DISCLOSURE -> onPermission()
         SemaforoAction.BATTERY -> onBattery()
         SemaforoAction.CAPTURE -> consent = true
         SemaforoAction.SETTINGS -> mx.kompara.ui.onboarding.AccessibilitySettings.open(context)
         SemaforoAction.RESUME -> viewModel.resume()
-    } }, modifier, error = error, retry = viewModel::retry)
+    } }, modifier, error = error, retry = viewModel::retry,
+        notifications = notificationsBlocked ?: viewModel::allowNotices.takeIf { noticesOff })
     if (consent) AlertDialog(onDismissRequest = { consent = false },
         title = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_title)) },
-        text = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_body)) },
+        text = { Text(androidx.compose.ui.res.stringResource(R.string.lector_ocr_disclosure_body,
+            captureWholeScreen(android.os.Build.VERSION.SDK_INT))) },
         confirmButton = { TextButton({ consent = false
             context.startActivity(Intent(ScreenReaderState.ACTION_START).setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }) { Text("Continuar") } }, dismissButton = { TextButton({ consent = false }) { Text("Ahora no") } })
 }
 
-/** J4: the state, a proof row per app, two links. Off, the state carries the cause and one button (as L3). */
+/**
+ * J4: the state, a proof row per app, two links. Off, the state carries the cause and one button (as L3). [notifications]:
+ * a notice cannot arrive, and this opens its settings in Android (C-07, S6) or turns a stored "no" back on (S6).
+ */
 @Composable
 fun SemaforoContent(state: SemaforoState?, back: () -> Unit, help: () -> Unit, primary: (SemaforoAction) -> Unit,
-    modifier: Modifier = Modifier, error: String? = null, retry: () -> Unit = {}) {
+    modifier: Modifier = Modifier, error: String? = null, retry: () -> Unit = {}, notifications: (() -> Unit)? = null) {
     var disclosure by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold("Semáforo", modifier, ScreenKind.DRILL, back, footer = state?.primary?.let { action -> {
         PrimaryButton(state.primaryLabel!!, { primary(action) })
@@ -85,7 +113,8 @@ fun SemaforoContent(state: SemaforoState?, back: () -> Unit, help: () -> Unit, p
             else StaticSkeleton(Modifier.fillMaxWidth().height(200.dp))
             return@ScreenScaffold
         }
-        Row(Modifier.heightIn(min = 56.dp).padding(start = 3.dp).semantics(mergeDescendants = true) {},
+        // F10: a state that wraps (a restricted battery's "· aún funciona") keeps its distance from the headline under it.
+        Row(Modifier.heightIn(min = 56.dp).padding(start = 3.dp, top = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             StatusIcon(state.glyph)
             Text(buildAnnotatedString {
@@ -110,6 +139,7 @@ fun SemaforoContent(state: SemaforoState?, back: () -> Unit, help: () -> Unit, p
             Rule()
         }
         Spacer(Modifier.height(20.dp))
+        notifications?.let { AjustesRow(NotificationAsk.LABEL, NotificationAsk.WHY, onClick = it) }
         AjustesRow("¿No ves el semáforo?", link = true, onClick = help)
         AjustesRow("Qué lee Kompara", link = true, onClick = { disclosure = true })
     }

@@ -372,7 +372,8 @@ class ClearLifecycleBoundaryReplayTest {
         val result = replay {
             frame(fixture(), 0)
             val offered = offers.all().single()
-            frame(listOf(OcrBlock("Agenda de viajes", OcrBounds(100, 1800, 900, 1900))), 900)
+            frame(listOf(OcrBlock("Agenda de viajes", OcrBounds(100, 1800, 900, 1900)),
+                OcrBlock("Inicio UberX", OcrBounds(100, 1920, 900, 2000))), 900)
             assertEquals("A positively observed accepted UI is not OCR dropout", 1, trips.all().size)
             assertEquals(offered.id, trips.all().single().offerId)
             assertEquals(79.45, trips.all().single().grossMxn!!, 0.001)
@@ -593,8 +594,12 @@ internal class BoundaryTripDao(private val offers: BoundaryOfferDao? = null) : T
     override fun observeGrossSince(since: Long): Flow<Double> =
         MutableStateFlow(all().filter { it.startedAt >= since }.sumOf { it.grossMxn ?: 0.0 })
 
+    // Mirrors TripDao.latestOpen's SQL, lifecycle filter included.
     override suspend fun latestOpen(platform: String?): TripEntity? =
-        rows.values.filter { it.endedAt == null && (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") &&
+            (platform == null || it.platform == platform) }.maxByOrNull { it.startedAt }
+    override suspend fun allOpen(): List<TripEntity> =
+        rows.values.filter { it.endedAt == null && it.lifecycle in setOf("ACCEPTED_ESTIMATE", "IN_PROGRESS", "UNKNOWN") }.sortedBy { it.startedAt }
 
     override suspend fun completedStartedBetween(from: Long, until: Long): List<TripEntity> =
         rows.values.filter { it.endedAt != null && it.startedAt in from until until }

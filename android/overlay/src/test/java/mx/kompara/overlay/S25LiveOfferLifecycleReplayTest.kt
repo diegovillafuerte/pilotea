@@ -101,6 +101,7 @@ class S25LiveOfferLifecycleReplayTest {
             override fun load() = memory
             override fun save(memory: ReaderMemory) { this.memory = memory }
         }, Clock.systemDefaultZone()).apply {
+            disclosure(true)
             observeEnvironment(permission = true, batteryRestricted = false)
             supportedApps(setOf(UberOcrParser.UBER_PACKAGE))
             bound()
@@ -209,7 +210,7 @@ class S25LiveOfferLifecycleReplayTest {
                 }
                 val offered = replay.offers.all().single()
                 assertTrue(replay.trips.all().isEmpty())
-                val accepted = listOf(background("Agenda de viajes"))
+                val accepted = listOf(background("Agenda de viajes"), OcrBlock("Inicio UberX", OcrBounds(50, 140, 900, 190)))
                 replay.frame(accepted, 1200)
                 replay.frame(accepted, 1500)
                 assertEquals("Exactly one durable row through idle, live and accepted frames", 1, replay.offers.all().size)
@@ -251,7 +252,7 @@ class S25LiveOfferLifecycleReplayTest {
                     assertEquals(fare, replay.rows.last().fareMxn!!, 1e-6)
                 }
             }
-            val accepted = listOf(background("Agenda de viajes"))
+            val accepted = listOf(background("Agenda de viajes"), OcrBlock("Inicio UberX", OcrBounds(50, 140, 900, 190)))
             replay.frame(accepted, 6 * 850L)
             replay.frame(accepted, 6 * 850L + 300)
             val trip = replay.trips.all().single()

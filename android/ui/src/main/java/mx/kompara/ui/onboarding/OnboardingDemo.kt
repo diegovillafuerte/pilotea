@@ -20,7 +20,7 @@ enum class DemoOffer(val fare: Double, val km: Double, val minutes: Double, val 
         val position = when (result.verdict.level) {
             VerdictLevel.GREEN -> ReglaPosition.ABOVE; VerdictLevel.YELLOW -> ReglaPosition.MEETS; else -> ReglaPosition.BELOW
         }
-        return ReglaModel.rated(position, result.perKmDecimal!!.toBigDecimal(), ReglaUnit.KM, RateBasis.NET)
+        return ReglaModel.rated(position, result.perKmDecimal!!.toBigDecimal(), ReglaUnit.KM, RateBasis.NET, result.verdict.under, result.verdict.over)
     }
 }
 

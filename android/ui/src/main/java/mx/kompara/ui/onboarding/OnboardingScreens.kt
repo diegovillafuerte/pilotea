@@ -42,11 +42,14 @@ import mx.kompara.ui.theme.KomparaTheme
 import mx.kompara.ui.theme.KomparaType
 import mx.kompara.ui.format.Formatters
 
-/** Native insets/IME belong here; OS screens and keyboards are never painted by Kompara. */
+/**
+ * Native insets/IME belong here; OS screens and keyboards are never painted by Kompara. [footerAfterContent]: the footer
+ * scrolls with the content and comes after all of it; while everything fits it still sits at the bottom (C-06).
+ */
 @Composable
 fun OnboardingFrame(back: (() -> Unit)?, progress: Float? = null, modifier: Modifier = Modifier,
     brand: Boolean = false, title: String? = null, close: Boolean = false, contentTop: Dp = 24.dp,
-    footer: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    footerAfterContent: Boolean = false, footer: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val c = KomparaTheme.colors
     CompositionLocalProvider(LocalContentColor provides c.ink) {
         Column(modifier.fillMaxSize().background(c.paper).safeDrawingPadding().imePadding()) {
@@ -60,8 +63,15 @@ fun OnboardingFrame(back: (() -> Unit)?, progress: Float? = null, modifier: Modi
             Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(2.dp)) {
                 if (progress != null) { Box(Modifier.fillMaxSize().background(c.rule)); Box(Modifier.fillMaxWidth(progress).height(2.dp).background(c.ink)) }
             }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = contentTop, bottom = 16.dp), content = content)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp), content = footer)
+            val scroll = rememberScrollState()
+            // A footer that scrolls with the content reaches the edge itself (the disclosure's "Acepto"): nothing to fade.
+            Column(Modifier.weight(1f).fillMaxWidth().then(if (footerAfterContent) Modifier else Modifier.scrollEndFade(scroll, c.paper, 16.dp))
+                .verticalScroll(scroll).padding(top = contentTop, bottom = 16.dp)) {
+                content()
+                // The scroll keeps the viewport's height as its minimum, so the spacer takes up what the content leaves.
+                if (footerAfterContent) { Spacer(Modifier.weight(1f)); Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 16.dp), content = footer) }
+            }
+            if (!footerAfterContent) Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp), content = footer)
         }
     }
 }
@@ -170,7 +180,8 @@ val readerDisclosureLines = listOf(
 @Composable
 fun DisclosureScreen(onAccept: () -> Unit, onDecline: () -> Unit, modifier: Modifier = Modifier,
     onBack: () -> Unit = onDecline, error: String? = null) {
-    OnboardingFrame(onBack, .5f, modifier, contentTop = 20.dp, footer = {
+    // C-06: "Acepto" comes after the whole disclosure, so a driver reading at large text passes all four lines first.
+    OnboardingFrame(onBack, .5f, modifier, contentTop = 20.dp, footerAfterContent = true, footer = {
         ErrorLine(error); PrimaryButton("Acepto", onAccept); OnboardingTextAction("No acepto", onDecline)
     }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
@@ -195,15 +206,15 @@ fun AccessibilityGrantScreen(state: PermissionReturnState, onOpenSettings: () ->
     }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Title("Enciende Kompara en Accesibilidad")
-            Subtitle("Es el permiso que deja a Kompara leer tus ofertas.")
+            // C-06: the reassurance comes before the steps, where a driver at large text still sees it.
+            Subtitle("Es el permiso que deja a Kompara leer tus ofertas. Nunca toca botones ni acepta viajes por ti.")
             Spacer(Modifier.height(18.dp))
             NumberedStep(1, steps("Busca ", "Kompara", " en la lista y tócalo"), "Puede estar en «Apps instaladas» o «Apps descargadas»")
             Spacer(Modifier.height(11.dp)); NumberedStep(2, steps("Activa el interruptor"))
             Spacer(Modifier.height(11.dp)); NumberedStep(3, steps("Toca ", "Permitir", " y regresa aquí"))
             Text("Android te va a preguntar esto:", Modifier.padding(top = 18.dp, bottom = 8.dp), style = Small, color = KomparaTheme.colors.inkSecondary)
             PermissionIllustration()
-            Text("Android lo pregunta igual a toda app de accesibilidad. Kompara lo usa para leer tus ofertas; nunca toca botones ni acepta viajes por ti.",
-                Modifier.padding(top = 12.dp), style = Small, color = KomparaTheme.colors.inkSecondary)
+            Text("Android lo pregunta igual a toda app de accesibilidad.", Modifier.padding(top = 12.dp), style = Small, color = KomparaTheme.colors.inkSecondary)
             Spacer(Modifier.height(20.dp))
             StatusLine(if (state.ready) "Permiso listo" else if (state.missing) "Semáforo apagado · aún falta el permiso" else "Semáforo apagado",
                 if (state.ready) StatusGlyph.DONE else StatusGlyph.OFF, Modifier.semantics { liveRegion = LiveRegionMode.Polite })

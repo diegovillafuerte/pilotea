@@ -96,6 +96,69 @@ class V4RepositoriesTest {
         assertEquals(CounterOffers(null, 113), next.counterOffers())
     }
 
+    /**
+     * B-02: with the typical cost, 341/120 per km, $217 for 40 km in 62 min leaves exactly 103⅓, $100 an hour. Exactly on a
+     * $100 minimum is yellow, and Pon Tu Precio's minimum is that $217. The rounded cost (2.841…667) used to rate it
+     * 99.99…/h: red, and $218.
+     */
+    @Test fun `an offer exactly on the minimum is judged at it, not under it by the cost's rounding`() = runBlocking {
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine())
+        settings.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 100.0), PreferredMetric.IPH, RateBasis.NET)
+        val row = recorder.record("exact", at("2026-10-19T14:32"), TripOffer("DIDI", 217.0, 0.0, 0.0, 40.0, 62.0), "OCR", false)
+        assertEquals("YELLOW", row.verdict)
+        assertEquals(CounterOffers(null, 321), recorder.counterOffers(row)) // goal: 200 × 62 ÷ 60 + 113.67 = 320.33 → 321
+        val below = recorder.record("below", at("2026-10-19T14:40"), TripOffer("DIDI", 216.0, 0.0, 0.0, 40.0, 62.0), "OCR", false)
+        assertEquals("RED", below.verdict)
+        assertEquals(CounterOffers(217, 321), recorder.counterOffers(below))
+    }
+
+    /**
+     * A-05 with Pon Tu Precio: once the ledger refused a frame's write, the chip still asks for its counter-offers, which
+     * read the cost versions (in a write transaction that inserts only into an empty table). A full disk refuses row
+     * writes, here every insert or update of an offer or a cost version; the counter-offers still come, the same.
+     */
+    @Test fun `a bid judged on a full disk still gets its counter-offers`() = runBlocking {
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine())
+        settings.saveLimits(PlatformThreshold(8.0, 200.0, 6.0, 100.0), PreferredMetric.IPH, RateBasis.NET)
+        suspend fun chip(session: String, observed: Long, offer: TripOffer) = try {
+            recorder.record(session, at("2026-10-19T14:32"), offer, "OCR", false, observed)
+        } catch (unsaved: UnsavedJudgement) { unsaved.row }.let { it to recorder.counterOffers(it) }
+        val bid = TripOffer("DIDI", 216.0, 0.0, 0.0, 40.0, 62.0)
+        val (saved, counters) = chip("bid", at("2026-10-19T14:32"), bid)
+        assertEquals(CounterOffers(217, 321), counters)
+        val sql = db.openHelper.writableDatabase
+        for (table in listOf("offers", "running_cost_versions")) for (write in listOf("INSERT", "UPDATE"))
+            sql.execSQL("CREATE TRIGGER full_${table}_$write BEFORE $write ON $table BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+        val (held, heldCounters) = chip("bid", at("2026-10-19T14:33"), bid)
+        assertEquals("The row's next frame could not be saved", saved.lastSeenAt, db.offerDao().forSession("bid")!!.lastSeenAt)
+        assertEquals(saved.id, held.id); assertEquals(counters, heldCounters)
+        val (fresh, freshCounters) = chip("next", at("2026-10-19T14:34"), bid)
+        assertEquals("Saved nowhere", 0L, fresh.id); assertEquals(counters, freshCounters)
+    }
+
+    /**
+     * Codex final review, finding 1: a frame of an offer read before "Borrar datos del teléfono", still on its way to the
+     * ledger, reaches the recorder after the erase. It used to book the erased offer again with its old session and
+     * first-seen time. It is judged for the chip and booked nowhere; the next offer is booked.
+     */
+    @Test fun `an offer read before the erase is judged but never booked after it`() = runBlocking {
+        val history = mx.kompara.data.service.HistoryErasures()
+        val recorder = OfferRecorder(db.offerDao(), costs, settings, NetProfitEngine(), history)
+        val offer = TripOffer("DIDI", 216.0, 0.0, 0.0, 40.0, 62.0)
+        val read = history.count()
+        recorder.record("erased", at("2026-10-19T14:32"), offer, "OCR", false, erasures = read)
+        history.erase { db.localDataDao().eraseHistory() }
+        val unsaved = try {
+            recorder.record("erased", at("2026-10-19T14:32"), offer, "OCR", false, at("2026-10-19T14:33"), erasures = read)
+            null
+        } catch (refused: UnsavedJudgement) { refused }
+        assertEquals(mx.kompara.data.service.ErasedSince::class.java, unsaved?.cause?.javaClass)
+        assertEquals("Judged for the chip, saved nowhere", 0L, unsaved?.row?.id)
+        assertEquals(null, db.offerDao().forSession("erased"))
+        recorder.record("next", at("2026-10-19T14:40"), offer, "OCR", false, erasures = history.count())
+        assertEquals(listOf("next"), db.offerDao().forSession("next")?.let { listOf(it.sessionId) })
+    }
+
     @Test fun `the IMSS month counts the month's taken trips by app plus the typed incentives`() = runBlocking {
         taken("UBER", "2026-10-02T09:00", 12_000.0, 900.0)
         taken("UBER", "2026-10-19T08:00", 487.0, 30.0) // today, before now

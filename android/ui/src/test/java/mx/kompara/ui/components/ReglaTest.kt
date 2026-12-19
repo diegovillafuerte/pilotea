@@ -117,6 +117,22 @@ class ReglaTest {
         compose.onAllNodes(hasText("Desde"), useUnmergedTree = true).assertCountEquals(0)
     }
 
+    /** C-13: the 12 sp neto/bruto label is drawn in the verdict's full foreground; at 90 % it fell to 4.28:1 on red. */
+    @Test fun `the basis word keeps the full foreground contrast on every verdict colour`() {
+        var model by mutableStateOf(reglaFrame("S3"))
+        compose.setContent { KomparaTheme { Regla(model) } }
+        fun style(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().let { node ->
+            mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single().layoutInput.style
+        }
+        for ((frame, body) in listOf("S3" to mx.kompara.ui.theme.VerdictRed, "S2" to mx.kompara.ui.theme.VerdictYellow, "S1" to mx.kompara.ui.theme.VerdictGreen)) {
+            compose.runOnIdle { model = reglaFrame(frame) }
+            val number = style(requireNotNull(model.rateText)).color
+            val basis = style("neto").color
+            assertEquals("$frame basis word", number, basis)
+            assertTrue("$frame contrast ${mx.kompara.ui.theme.Contrast.ratio(basis, body)}", mx.kompara.ui.theme.Contrast.ratio(basis, body) >= 4.5)
+        }
+    }
+
     @Test fun `a long signed rate grows the pill instead of truncating or shrinking`() {
         val model = ReglaModel.rated(ReglaPosition.BELOW, BigDecimal("-12345.56"), ReglaUnit.HOUR, mx.kompara.data.settings.RateBasis.NET)
             .copy(counterOffers = CounterOffers(12_345, 13_000))

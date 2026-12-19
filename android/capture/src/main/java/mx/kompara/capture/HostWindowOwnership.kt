@@ -74,12 +74,17 @@ data class HostWindowOwnership(
 
 /** The service supplies a live, read-only OS-window probe to both screenshot capture lanes. */
 object HostWindowOwnershipSource {
-    private data class Probe(val owner: Any, val read: (String, Long) -> HostWindowOwnership?)
+    private data class Probe(val owner: Any, val read: (String, Long) -> HostWindowOwnership?, val display: () -> HostRect?)
     private val probe = AtomicReference<Probe?>(null)
 
-    fun attach(owner: Any, read: (String, Long) -> HostWindowOwnership?) { probe.set(Probe(owner, read)) }
+    /** [display]: the display's bounds alone, measured as [read] measures them, without the OS window list. */
+    fun attach(owner: Any, display: () -> HostRect? = { null }, read: (String, Long) -> HostWindowOwnership?) {
+        probe.set(Probe(owner, read, display))
+    }
     fun detach(owner: Any) { probe.get()?.takeIf { it.owner === owner }?.let { probe.compareAndSet(it, null) } }
     fun current(host: String, atMs: Long): HostWindowOwnership? = probe.get()?.let {
         runCatching { it.read(host, atMs) }.getOrNull()
     }
+    /** The display's bounds now, cheap enough for every projection image (Codex final review, leftover D); null if unknown. */
+    fun displayBounds(): HostRect? = probe.get()?.let { runCatching { it.display() }.getOrNull() }
 }

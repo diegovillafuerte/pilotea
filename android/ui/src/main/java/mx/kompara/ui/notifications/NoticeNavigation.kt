@@ -11,8 +11,8 @@ import javax.inject.Inject
 @HiltViewModel
 class NoticeNavigation @Inject constructor(private val selection: SelectedPeriod,
     private val clock: AppClock, private val zone: ZoneId) : ViewModel() {
+    /** A week's notice opens its week through the route's own argument, never a stored choice (Semana's next visit). */
     suspend fun route(target: NoticeTarget): String {
-        if (target.kind == NoticeKind.WEEK) selection.select(LocalDate.parse(target.period))
         if (target.kind == NoticeKind.MONTH) selection.selectMonth(YearMonth.parse(target.period),
             Instant.ofEpochMilli(clock.nowMs()).atZone(zone).toLocalDate())
         return destination(target)

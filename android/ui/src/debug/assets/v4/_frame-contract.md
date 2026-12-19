@@ -23,7 +23,7 @@
 - **L6**: `Lunes 19 oct` · `$1,240` · `9 viajes` · `8 h 10 min` · `Ofertas del día 14` · `$11.40/km` · `$11.04/km` · `$7.16/km` · `$9.49/km` · `$6.39/km` · `$2.20/km` · `DiDi 12:25 · Se fue sin tomar`
 - **L7**: `$114` · `$9.49 por km` · `$148` · `12.0 km × $2.84` · `−$34` · `$285` · `24 min` · `$8.00`
 - **L8**: `6 viajes` · `$979` · `76.3 km × $2.84` · `−$217` · `$762`
-- **K1**: `Tú Tu ciudad` · `$10.62` · `$8.95` · `DiDi te deja $1.67 más por km` · `$12.66` · `$7.61` · `El sábado te deja $5.05 más que el viernes` · `$11.62` · `De 18 a 22 h`
+- **K1**: `Tú Tu ciudad` · `$10.62` · `$8.95` · `DiDi te deja $1.67 más por km` · `$12.66` · `$7.61` · `El sábado te deja $5.05 más por km que el viernes` · `$11.62` · `De 18 a 22 h`
 - **K2**: `Con 30 viajes` · `Llevas 6`
 - **K3**: `Te pagan más por km que al 78 % de los conductores de CDMX` · `248 conductores` · `85 %` · `64 %` · `88 %` · `18 %` · `83 %` · `47 %`
 - **K4**: `CDMX abre con 200 conductores` · `Van 37` · `Sumar mis promedios` · `Nunca se mandan`

@@ -7,7 +7,7 @@ import javax.inject.Singleton
 
 /** The only OCR writer of shared capture readiness; stale lane teardown never writes it directly. */
 @Singleton
-class CaptureCoordinator @Inject constructor(readiness: ReaderReadinessRepository) {
+class CaptureCoordinator @Inject constructor(private val readiness: ReaderReadinessRepository) {
     internal val ownership = CaptureOwnership { state, intentional, failed ->
         val running = state.owner != null
         ScreenReaderState.setSilentLaneFailed(state.silentFailed)
@@ -16,4 +16,7 @@ class CaptureCoordinator @Inject constructor(readiness: ReaderReadinessRepositor
         readiness.captureRunning(running, intentionalStop = intentional)
         if (failed) readiness.captureFailed()
     }
+
+    /** Below Android 11 the screen sharing ends with the process: a bind that finds no owner may be that outage. */
+    internal fun boundWithoutSilentLane() = ownership.serialized { readiness.captureNotRestored() }
 }

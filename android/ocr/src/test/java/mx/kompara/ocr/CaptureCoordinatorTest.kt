@@ -36,6 +36,7 @@ class CaptureCoordinatorTest {
 
     private val clock = Clock.fixed(Instant.parse("2026-10-29T18:00:00Z"), ZoneId.of("America/Mexico_City"))
     private val readiness = ReaderReadinessRepository(Store(), clock).apply {
+        disclosure(true)
         bound()
         supportedApps(ReaderReadinessReducer.apps)
     }
