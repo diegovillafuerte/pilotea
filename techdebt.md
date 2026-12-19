@@ -1251,3 +1251,88 @@ Conscious deferrals. Each entry: date, severity, context, why deferred, when to 
 - **Context:** found while fixing the same gap on "Datos ilimitados" (S-026, Codex round 2). The fuel sheet's two rows (`CostProfileScreen.kt` ~146-149) show the choice only with the check glyph, which clears its semantics (`StatusLine.kt` ~26), and the rows are plain clickables, so TalkBack does not say which fuel is chosen. "Datos ilimitados" now uses `SettingsValueRow(..., checked = …, enabled = …)`, a `toggleable` with `Role.Checkbox`; the fuel rows were left as they are, as asked.
 - **Why deferred:** outside S-026; the two rows are one choice, so they want radio semantics (`selectable`, `Role.RadioButton`, in a `selectableGroup`) rather than two checkboxes.
 - **When to fix:** with the next change to the fuel sheet: give `SettingsValueRow` a selected mode for single choices and use it for Gasolina / Eléctrico, with a semantics test.
+
+## TD-V4-83: statement imports default to a retired Claude model
+
+- **Date / severity:** 2026-12-18 / High, before `ENABLE_IMPORTS`.
+- **Context:** found during S-025's server work; predates it. `backend/src/imports/claude.ts` defaults `CLAUDE_VISION_MODEL` to `claude-sonnet-4-20250514`, a model retired in June 2026, so with no override every statement import would fail at the model call.
+- **Why deferred:** imports are off for launch (`ENABLE_IMPORTS`, TD-V4-01), and moving the model means checking the vision parsers again on real statements.
+- **When to fix:** before `ENABLE_IMPORTS`: set `CLAUDE_VISION_MODEL` or move the default to a current model, and run the vision parsers against the pinned statements again.
+
+## TD-V4-84: Ask Kompara has no eval set and no live run
+
+- **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK` in production.
+- **Context:** S-025. The prompt (`ASK_SYSTEM_PROMPT`) and effort `low` are untested against real driver questions; every test fakes the model.
+- **Why deferred:** needs an API key, a set of real questions over real fact sheets, and the founder's judgement on the Spanish.
+- **When to fix:** before switching it on: a live check that the API accepts the exact request, the cache is read on the second request, latency and thinking tokens at `low`, answer quality in Mexican Spanish, injection questions answered as out of scope, questions about a live offer refused as out of scope (both checks would pass "Acepta esta oferta si supera tu meta de {ajustes.meta}.", so only the model keeps that line), and the validator's pass rate (on the server and, through `AskAnswerCheck`, on the phone).
+
+## TD-V4-85: decide whether asking needs sign-in before Ask Kompara is switched on
+
+- **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK` in production.
+- **Context:** S-025. Asking needs no account: the phone sends a question with `X-Device-Id` only, no bearer, and the caps are per device and across all devices. How far each cap can be relied on is in the private notes (`.session-captures/e011-20261218/server-open-items-private.md`, main checkout, not in the repository).
+- **Why deferred:** whether asking requires sign-in (or an integrity check) is the founder's decision (S-025, "Sign-in").
+- **When to fix:** before switching it on: decide; if sign-in, require the bearer on `POST /v1/ask` and send it from `ApiClient.ask`.
+
+## TD-V4-86: the Ask caps' atomicity was tested on pglite only
+
+- **Date / severity:** 2026-12-18 / Medium.
+- **Context:** S-025. The two counters are one `INSERT … ON CONFLICT DO UPDATE … WHERE count < cap RETURNING` each, in one transaction; the tests run on pglite, which runs one transaction at a time, so no test has raced two requests.
+- **Why deferred:** needs a real Postgres in the test setup.
+- **When to fix:** before `ENABLE_ASK` in production: a concurrency run against real Postgres showing neither cap is passed.
+
+## TD-V4-87: a failed model call still uses a daily question, and two smaller server gaps
+
+- **Date / severity:** 2026-12-18 / Low.
+- **Context:** S-025. A request the model fails (timeout, refusal, invalid reply) is counted, so it uses one of the driver's daily questions. The validator has no rule of its own for markdown or emoji; since the fixed alphabet (`ANSWER_ALPHABET`) both fail `charset` (no `* # _` or backtick, no emoji), so this holds only while the alphabet stays as narrow. A request at every bound written in multi-byte characters gets 413 instead of 400.
+- **Why deferred:** each is minor while the feature is off.
+- **When to fix:** with the next change to `routes/ask.ts`: give the count back on a model failure (or say so in the daily-limit line), and keep markdown and emoji in mind if the alphabet ever widens.
+
+## TD-V4-88: the privacy policy and Play data safety do not mention Ask Kompara yet
+
+- **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK`.
+- **Context:** S-025. After consent, the question exactly as typed or spoken and a summary of the driver's figures go to Claude (Anthropic) through Kompara's server, with the install's identifier (`X-Device-Id`, which the server links to the account of a signed-in driver) to count the day's questions; voice dictation is the phone's own service. `docs/privacy-policy.md` and `docs/play-compliance.md` were left untouched as asked; B-095's report has the exact lines they and the data safety form would need. The in-app consent and Tus datos already say it. Play's AI-generated content policy may also ask for a way to report an answer from inside the app; the screen has none (answers are constrained to the app's own figures in a fixed alphabet, but they are still model-written).
+- **Why deferred:** both documents wait on counsel (B-038).
+- **When to fix:** before switching it on: add the lines, have counsel read them (and say whether a report control is needed), and update the Play data safety answers in the same release.
+
+## TD-V4-89: Ask Kompara's voice has not been tried on a phone
+
+- **Date / severity:** 2026-12-18 / Medium, before `ENABLE_ASK`.
+- **Context:** S-025. Tested on Robolectric: `TtsSpeaker`'s own voice choice and fallbacks against Robolectric's `TextToSpeech` shadow (an installed Spanish voice chosen over a network one, silence with only network voices, a voice still to download, network synthesis, no Spanish voice, a failed start or a refused `setVoice`, and the active voice checked again before each answer; `TtsSpeakerTest`), and whether the phone has a speech activity (`AskScreenTest`). Not tested anywhere: a real engine's voices and their features, and the dictation itself. Unknown on the S25: whether Google's dictation hears es-MX well in a car, whether the installed Spanish voice reads "$1,234", "−$217" and "4 h 50 min" as pesos and hours, whether the S25 has an installed Spanish voice at all (without one the answer is shown and not read), whether speech stops at once when the screen leaves, and how TalkBack reads a reply as it arrives.
+- **Why deferred:** no device in this run.
+- **When to fix:** before switching it on: a device session with the server on staging, at 1× and 2× text.
+
+## TD-V4-90: some driver questions get "missing data" because no screen shows the figure
+
+- **Date / severity:** 2026-12-18 / Low (by design: no fact without a screen).
+- **Context:** S-025. Facts cover what the screens show: today, yesterday, this week and last, Comparar's 28 days, IMSS's month, costs and limits. "¿A qué hora es mejor salir mañana?" can only be answered with the hour blocks of all days (Comparar has no weekday × hour figure); days before yesterday, older weeks and past IMSS months are not sent.
+- **Why deferred:** a figure no screen shows would be a second calculation, which the rule forbids.
+- **When to fix:** when a screen gains a figure (for example weekday × hour), add its fact from that screen's presentation.
+
+## TD-V4-91: the entry icon follows a cached config that switching Ask off does not reach
+
+- **Date / severity:** 2026-12-18 / Low.
+- **Context:** S-025 (corrected after Codex's review). `askEnabled` comes from `GET /v1/config/app` through `PaywallConfigRepository`, refreshed only at application start, and only past its 6-hour TTL. The 6 hours are not a bound: while the app's process stays alive no refresh runs, and a failed refresh keeps the last answer, so after the founder switches Ask off a phone can keep the icon for as long as that lasts. An open Ask screen keeps taking questions, which get "Por ahora no puedo contestar" (the route answers 404). Switching it on can likewise take until the next start past the TTL.
+- **Why deferred:** nothing wrong is said either way; the server is the gate.
+- **When to fix:** before relying on the switch to take Ask away: refresh the config when the app comes to the foreground, and hide the icon (and close the screen's input) after a definitive 404 from `POST /v1/ask`.
+
+## TD-V4-92: Android's Recents thumbnail can show an Ask Kompara conversation
+
+- **Date / severity:** 2026-12-18 / Low.
+- **Context:** S-025, Codex review. Kompara stores nothing of a question or a reply, but Android takes a thumbnail of the screen for Recents as it does for any app, so the conversation on screen when the driver leaves can show there until the task is replaced or closed.
+- **Why deferred:** it is the system's, as for every screen; the figures are the driver's own and on their own phone.
+- **When to fix:** if the founder wants it hidden: on API 33+ call `Activity.setRecentsScreenshotEnabled(false)` while the Ask screen is open (and back on when it closes); older versions would need `FLAG_SECURE`, which the app does not use (it would block the driver's own screenshots, `docs/play-compliance.md`).
+
+## TD-V4-93: takenTrips counts an accepted trip with a read fare and no distance, which Ganancias counts nowhere
+
+- **Date / severity:** 2026-12-18 / Low (no capture path writes that row today).
+- **Context:** S-025, Codex review. `takenTrips()` (`data/rollup/CapturedIncome.kt`, the rule `PeriodMoneyRepository.hasTakenTrip` uses for Ask Kompara's history) keeps every taken trip. Ganancias counts a taken trip either as money (`capturedIncomeRecords`, which also needs a distance, ~13-14) or as a missing fare (`unreadFareTrips`, which needs the fare unread, ~36, ~43-45). An accepted trip whose fare was read but whose distance is missing falls in neither, yet counts as history for Ask. Offer capture always freezes a distance with the fare, so no such row is written today.
+- **Why deferred:** no row of that shape exists; the fix is a decision on what such a trip is.
+- **When to fix:** if a path ever writes a trip with a fare and no distance (an import, a correction): decide whether Ganancias counts it, and keep `takenTrips` equal to the union of the two categories (a test over both).
+
+## TD-V4-94: an unreadable settings file crashes the app at start-up
+
+- **Date / severity:** 2026-12-18 / High. It predates E-011: it is in 0.3.1 (present at `345621fd`, the 0.3.1 head, before any E-011 work). Codex found it while reviewing Ask Kompara.
+- **Context:** the root view model (`RootViewModel`, `ui/onboarding/OnboardingViewModel.kt` ~197-198) maps `SettingsRepository.settings` straight into `stateIn`. If the preferences file cannot be read (DataStore throws, for example on a corrupted file or a failed read), the exception ends that collection in `viewModelScope` and crashes the process before any screen shows, on every launch until the file is readable again.
+- **Why deferred:** outside S-025; the brief kept this round to Ask Kompara.
+- **When to fix:** before beta: handle the read failure before `stateIn` (rethrowing cancellation), and route to a start-up error with a retry instead of crashing; test it with a store whose read throws, as `AskStorageTest` does for Ask.
+

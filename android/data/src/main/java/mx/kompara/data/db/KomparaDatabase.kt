@@ -85,6 +85,7 @@ abstract class KomparaDatabase : RoomDatabase() {
     abstract fun fiscalConfigDao(): FiscalConfigDao
     abstract fun monthlyIncentiveDao(): mx.kompara.data.db.dao.MonthlyIncentiveDao
     abstract fun fixedExpenseDao(): mx.kompara.data.db.dao.FixedExpenseDao
+    abstract fun takenTripDao(): mx.kompara.data.db.dao.TakenTripDao
 
     companion object {
         const val NAME = "kompara.db"

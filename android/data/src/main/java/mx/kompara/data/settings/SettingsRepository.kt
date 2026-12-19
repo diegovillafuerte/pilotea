@@ -65,6 +65,11 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { it[booleanPreferencesKey("reader_disclosure_v3")] = accepted }
     }
 
+    /** S-025: "Acepto" on Pregúntale a Kompara's consent screen, or its withdrawal in Tus datos. */
+    suspend fun setAskConsent(accepted: Boolean) {
+        dataStore.edit { it[booleanPreferencesKey(SettingsSerialization.KEY_ASK_CONSENT)] = accepted }
+    }
+
     suspend fun setReaderAlertsEnabled(enabled: Boolean) {
         dataStore.edit { it[booleanPreferencesKey("reader_alerts_enabled")] = enabled }
     }

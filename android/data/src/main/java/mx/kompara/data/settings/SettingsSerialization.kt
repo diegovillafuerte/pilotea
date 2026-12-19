@@ -70,6 +70,9 @@ object SettingsSerialization {
     /** String key for the basis the limits are kept and judged in (v4), stored as [RateBasis.name]. */
     const val KEY_RATE_BASIS = "rate_basis"
 
+    /** Boolean key for the driver's consent to Pregúntale a Kompara (S-025); absent ⇒ not given. */
+    const val KEY_ASK_CONSENT = "ask_consent_v1"
+
     /** The single shared semáforo (B-076): green + red floors for $/km and $/hr, platform-less. */
     const val KEY_THRESHOLD_PER_KM = "threshold_per_km"
     const val KEY_THRESHOLD_PER_HOUR = "threshold_per_hour"
@@ -149,6 +152,7 @@ object SettingsSerialization {
             fiscalExportCount = lookupInt(KEY_FISCAL_EXPORT_COUNT) ?: 0,
             preferredMetric = PreferredMetric.fromName(lookupString(KEY_PREFERRED_METRIC)),
             rateBasis = RateBasis.fromName(lookupString(KEY_RATE_BASIS)),
+            askConsentAccepted = lookupBoolean(KEY_ASK_CONSENT) ?: false,
         )
     }
 

@@ -16,6 +16,7 @@ import { adminRoutes } from "./routes/admin.js";
 import { fiscalConfigRoutes } from "./routes/fiscal-config.js";
 import { appConfigRoutes } from "./routes/app-config.js";
 import { referralRoutes } from "./routes/referrals.js";
+import { askRoutes } from "./routes/ask.js";
 import { senderFromEnv, type MessageSender } from "./auth/message-sender.js";
 import { storageFromEnv, type StorageAdapter } from "./imports/storage.js";
 import { featuresFromEnv, type Features } from "./features.js";
@@ -78,8 +79,9 @@ export function createApp(
   if (features.billing) app.route("/v1", subscriptionsRoutes(db));
   app.route("/v1", adminRoutes(db));
   app.route("/v1", fiscalConfigRoutes(db));
-  app.route("/v1", appConfigRoutes(db));
+  app.route("/v1", appConfigRoutes(db, features.ask)); // tells the phone whether /v1/ask is mounted
   if (features.referrals) app.route("/v1", referralRoutes(db));
+  if (features.ask) app.route("/v1", askRoutes(db)); // settings from env; refuses to build without ANTHROPIC_API_KEY
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) {

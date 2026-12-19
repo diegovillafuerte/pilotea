@@ -154,17 +154,23 @@ describe("routers the 0.3.x app does not call", () => {
     ["referrals", "POST", "/v1/referrals/redeem"],
     ["referrals", "GET", "/v1/admin/partners"],
     ["referrals", "POST", "/v1/admin/partners"],
+    ["ask", "POST", "/v1/ask"],
   ];
-  const none: Features = { imports: false, billing: false, referrals: false };
+  const none: Features = { imports: false, billing: false, referrals: false, ask: false };
 
   it("are off unless their variable is exactly \"true\"", () => {
     expect(featuresFromEnv({})).toEqual(none);
-    expect(featuresFromEnv({ ENABLE_IMPORTS: "1", ENABLE_BILLING: "yes", ENABLE_REFERRALS: "TRUE" })).toEqual(
-      none,
-    );
     expect(
-      featuresFromEnv({ ENABLE_IMPORTS: "true", ENABLE_BILLING: "true", ENABLE_REFERRALS: "true" }),
-    ).toEqual({ imports: true, billing: true, referrals: true });
+      featuresFromEnv({ ENABLE_IMPORTS: "1", ENABLE_BILLING: "yes", ENABLE_REFERRALS: "TRUE", ENABLE_ASK: "on" }),
+    ).toEqual(none);
+    expect(
+      featuresFromEnv({
+        ENABLE_IMPORTS: "true",
+        ENABLE_BILLING: "true",
+        ENABLE_REFERRALS: "true",
+        ENABLE_ASK: "true",
+      }),
+    ).toEqual({ imports: true, billing: true, referrals: true, ask: true });
   });
 
   it.each(dormant)("%s off: %s %s answers 404", async (_feature, method, path) => {
@@ -178,16 +184,23 @@ describe("routers the 0.3.x app does not call", () => {
   });
 
   it.each(dormant)("%s on: %s %s is served", async (feature, method, path) => {
-    const on = createApp(db as unknown as Parameters<typeof createApp>[0], undefined, undefined, {
-      ...none,
-      [feature]: true,
-    });
-    const res = await on.request(path, {
-      method,
-      headers: { "content-type": "application/json" },
-      ...(method === "POST" ? { body: "{}" } : {}),
-    });
-    expect(res.status).not.toBe(404);
+    const savedKey = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-key"; // ENABLE_ASK refuses to build without one; no call is made
+    try {
+      const on = createApp(db as unknown as Parameters<typeof createApp>[0], undefined, undefined, {
+        ...none,
+        [feature]: true,
+      });
+      const res = await on.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      });
+      expect(res.status).not.toBe(404);
+    } finally {
+      if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = savedKey;
+    }
   });
 });
 
@@ -206,6 +219,7 @@ describe("request body bounds", () => {
       imports: true,
       billing: false,
       referrals: false,
+      ask: false,
     });
     const res = await on.request("/v1/imports", {
       method: "POST",

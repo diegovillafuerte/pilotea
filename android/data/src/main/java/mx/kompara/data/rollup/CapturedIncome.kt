@@ -36,6 +36,15 @@ fun unreadFareTrips(trips: List<TripEntity>, offers: List<OfferEntity>, computed
     return trips.once().filter { it.taken(byId[it.offerId], computedAt) && !it.paymentRead }
 }
 
+/**
+ * S-025: taken trips, a trip whose fare was never read included: the trips Ganancias counts ([capturedIncomeRecords] plus
+ * [unreadFareTrips]). An offer seen, declined or left is not one.
+ */
+fun takenTrips(trips: List<TripEntity>, offers: List<OfferEntity>, computedAt: Long): List<TripEntity> {
+    val byId = offers.associateBy { it.id }
+    return trips.once().filter { it.taken(byId[it.offerId], computedAt) }
+}
+
 private fun List<TripEntity>.once() = distinct().distinctBy { it.offerId?.let { id -> "offer:$id" } ?: "trip:${it.id}" }
 
 /** Started by [computedAt], linked to its accepted offer (or itemized), with captured inputs. */

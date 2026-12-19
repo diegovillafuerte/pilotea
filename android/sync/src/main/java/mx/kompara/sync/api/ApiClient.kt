@@ -2,6 +2,7 @@ package mx.kompara.sync.api
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.delete
@@ -12,6 +13,7 @@ import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -355,6 +357,33 @@ class ApiClient @Inject constructor(
     }
 
     /**
+     * POST /v1/ask — Pregúntale a Kompara (S-025). Device-authed with `X-Device-Id`, no account needed, and no bearer:
+     * the question and its facts are sent on the install's anonymous id only. A device the server does not know yet (the
+     * id was minted here without its best-effort registration getting through) answers 401: it is registered the way
+     * [mx.kompara.sync.auth.AuthRepository.deviceId] registers it, and the question is sent once more.
+     *
+     * The server takes up to 20 s to word an answer, past OkHttp's 10 s read timeout, so this one call waits
+     * [ASK_TIMEOUT_MS]. Returns the raw 200 body; [mx.kompara.sync.ask.AskAnswerCheck] decides whether any of it is shown.
+     * A non-2xx raises [ApiException] (`daily_limit` on 429).
+     */
+    internal suspend fun ask(body: mx.kompara.sync.ask.AskRequestBody): kotlinx.serialization.json.JsonElement {
+        val device = deviceIdProvider.deviceId()
+        suspend fun send() = http.post("$baseUrl/v1/ask") {
+            header(HEADER_DEVICE_ID, device)
+            timeout { requestTimeoutMillis = ASK_TIMEOUT_MS; socketTimeoutMillis = ASK_TIMEOUT_MS }
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        var res = send()
+        if (res.status.value == HttpStatusCode.Unauthorized.value) {
+            registerDevice(device)
+            res = send()
+        }
+        ensureOk(res)
+        return kotlinx.serialization.json.Json.parseToJsonElement(res.bodyAsText())
+    }
+
+    /**
      * Attach the bearer header for [token]. Takes the token as a parameter (rather than re-reading
      * [tokenProvider]) so the caller can bind the SAME token it captured for the token-scoped
      * [ensureOkAuthed] check — otherwise the wire token and the compared token could diverge (TOCTOU).
@@ -397,6 +426,8 @@ class ApiClient @Inject constructor(
 
     private companion object {
         const val HEADER_DEVICE_ID = "X-Device-Id"
+        /** The server's 20 s budget for an answer, plus the trip there and back. */
+        const val ASK_TIMEOUT_MS = 30_000L
     }
 }
 

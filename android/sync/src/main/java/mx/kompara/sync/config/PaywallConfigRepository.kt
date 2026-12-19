@@ -54,6 +54,12 @@ class PaywallConfigRepository @Inject constructor(
     val paywallEnabled: Flow<Boolean> =
         dataStore.data.map { prefs -> prefs[KEY_PAYWALL_ENABLED] ?: DEFAULT_PAYWALL_ENABLED }
 
+    /**
+     * S-025: whether the server answers Pregúntale a Kompara, from the same cached `GET /v1/config/app`. False until the
+     * config has been read once, so the entry point shows only after the server has said it is on.
+     */
+    val askEnabled: Flow<Boolean> = dataStore.data.map { prefs -> prefs[KEY_ASK_ENABLED] ?: DEFAULT_ASK_ENABLED }
+
     /** Snapshot read (safe default when empty) — for one-shot callers. */
     suspend fun current(): Boolean =
         dataStore.data.first()[KEY_PAYWALL_ENABLED] ?: DEFAULT_PAYWALL_ENABLED
@@ -75,6 +81,7 @@ class PaywallConfigRepository @Inject constructor(
             onSuccess = { response ->
                 dataStore.edit { prefs ->
                     prefs[KEY_PAYWALL_ENABLED] = response.paywallEnabled
+                    prefs[KEY_ASK_ENABLED] = response.askEnabled
                     prefs[KEY_FETCHED_AT] = clock.millis()
                 }
                 RefreshResult.FETCHED
@@ -87,10 +94,14 @@ class PaywallConfigRepository @Inject constructor(
         /** Fail-safe default: gating is ON unless the backend explicitly says otherwise. */
         const val DEFAULT_PAYWALL_ENABLED = true
 
+        /** Pregúntale a Kompara stays hidden until the server says it is on. */
+        const val DEFAULT_ASK_ENABLED = false
+
         /** 6-hour cache TTL — the flag changes rarely (a promo window), so this is ample. */
         const val TTL_MS: Long = 6L * 60 * 60 * 1000
 
         private val KEY_PAYWALL_ENABLED = booleanPreferencesKey("paywall_enabled")
         private val KEY_FETCHED_AT = longPreferencesKey("paywall_config_fetched_at")
+        private val KEY_ASK_ENABLED = booleanPreferencesKey("ask_enabled")
     }
 }

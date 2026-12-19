@@ -23,7 +23,7 @@
     "fold-stats": "tsx scripts/fold-population-stats.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.39.0",
+    "@anthropic-ai/sdk": "^1.22.0",
     "@aws-sdk/client-s3": "^3.1193.0",
     "@hono/node-server": "^2.1.13",
     "@hono/zod-validator": "^0.8.0",

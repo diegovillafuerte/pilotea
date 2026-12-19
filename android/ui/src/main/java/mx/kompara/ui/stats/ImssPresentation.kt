@@ -11,8 +11,12 @@ import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** One app's block on M1/M2: its amount toward the need, the bar, what it is made of and one sentence. */
-data class ImssBlock(val platform: String, val name: String, val amount: String, val fraction: Float, val parts: String, val said: Emphasis?)
+/**
+ * One app's block on M1/M2: its amount toward the need, the bar, what it is made of and one sentence. [pace] and [short]
+ * are the sentence's two figures as it prints them ("unos $18,000", "Te faltarían $4,000"), null where it has none.
+ */
+data class ImssBlock(val platform: String, val name: String, val amount: String, val fraction: Float, val parts: String, val said: Emphasis?,
+    val pace: String? = null, val short: String? = null)
 
 /**
  * The IMSS tab (M1/M2, plan 4.7). A pace and its shortfall are shown to the hundred: a pace that
@@ -65,20 +69,29 @@ data class ImssPresentation(
             val name = appName(app.platform)
             val parts = "Viajes ${Formatters.formatMxnWhole(app.trips)} · " +
                 (app.incentives?.let { "Incentivos ${Formatters.formatMxnWhole(BigDecimal(it))}" } ?: "Incentivos: agregar")
+            val pace = when (app.state) {
+                ImssState.WILL_REACH -> hundreds(app.pace!!, RoundingMode.CEILING)
+                // Short of the amount the pace keeps the nearest hundred, as M1 draws it (12,958 → "unos $13,000").
+                ImssState.WILL_FALL_SHORT -> hundreds(app.pace!!, RoundingMode.HALF_UP)
+                else -> null
+            }
+            val short = when (app.state) {
+                ImssState.WILL_FALL_SHORT -> hundreds(app.shortBy!!, RoundingMode.CEILING)
+                ImssState.FELL_SHORT -> Formatters.formatMxnWhole(need.subtract(app.counted.setScale(0, RoundingMode.HALF_UP)))
+                else -> null
+            }
             val said = when (app.state) {
                 ImssState.OVER -> Emphasis("", "Ya pasaste los $needText con $name",
                     // "lo que escribiste" are the typed incentives; without them only the trips were read.
                     if (app.incentives != null) ", según lo que leímos y lo que escribiste. Confírmalo en el IMSS."
                     else ", según lo que leímos. Confírmalo en el IMSS.")
-                ImssState.WILL_REACH -> Emphasis("A este ritmo cierras en unos ${hundreds(app.pace!!, RoundingMode.CEILING)}. ", "Lo alcanzas.")
-                // Short of the amount the pace keeps the nearest hundred, as M1 draws it (12,958 → "unos $13,000").
-                ImssState.WILL_FALL_SHORT -> Emphasis("A este ritmo cierras en unos ${hundreds(app.pace!!, RoundingMode.HALF_UP)}. ",
-                    "Te faltarían ${hundreds(app.shortBy!!, RoundingMode.CEILING)}.")
-                ImssState.FELL_SHORT -> Emphasis("", "Te faltaron ${Formatters.formatMxnWhole(need.subtract(app.counted.setScale(0, RoundingMode.HALF_UP)))}.")
+                ImssState.WILL_REACH -> Emphasis("A este ritmo cierras en unos $pace. ", "Lo alcanzas.")
+                ImssState.WILL_FALL_SHORT -> Emphasis("A este ritmo cierras en unos $pace. ", "Te faltarían $short.")
+                ImssState.FELL_SHORT -> Emphasis("", "Te faltaron $short.")
                 ImssState.NO_PACE_YET -> null
             }
             val fraction = if (need.signum() > 0) app.counted.divide(need, MONEY_CONTEXT).toFloat().coerceIn(0f, 1f) else 0f
-            return ImssBlock(app.platform, name, Formatters.formatMxnWhole(app.counted), fraction, parts, said)
+            return ImssBlock(app.platform, name, Formatters.formatMxnWhole(app.counted), fraction, parts, said, pace, short)
         }
 
         private fun hundreds(value: BigDecimal, rounding: RoundingMode): String =
