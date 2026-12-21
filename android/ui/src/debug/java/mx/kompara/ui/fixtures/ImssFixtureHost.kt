@@ -25,7 +25,7 @@ fun ImssFixtureHost(frame: String) {
     }
     when (val open = sheet) {
         null -> Unit
-        "rule" -> SheetScaffold(RULE_TITLE, { sheet = null }) { ImssRuleContent({}) }
+        "rule" -> SheetScaffold(RULE_TITLE, { sheet = null }) { ImssRuleContent({}, month.rule) }
         else -> imssFixtureSheet(month, open, draft).let { state ->
             SheetScaffold(incentivesTitle(state), { sheet = null }) { IncentivesContent(state, { draft = it }, { sheet = null }, { sheet = null }) }
         }

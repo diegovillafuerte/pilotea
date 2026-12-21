@@ -52,7 +52,7 @@ fun ImssScreen(modifier: Modifier = Modifier, viewModel: ImssViewModel = hiltVie
     val official = { linkFailed = runCatching { uri.openUri(IMSS_VIGENCIA_URL) }.isFailure }
     ImssContent(state, { viewModel.step(-1) }, { viewModel.step(1) }, viewModel::openIncentives, viewModel::openRule, official,
         viewModel::retry, modifier, linkFailed)
-    if (sheet == ImssViewModel.RULE) SheetScaffold(RULE_TITLE, viewModel::closeSheet) { ImssRuleContent(official) }
+    if (sheet == ImssViewModel.RULE) SheetScaffold(RULE_TITLE, viewModel::closeSheet) { ImssRuleContent(official, state.rule) }
     incentives?.let { sheetState ->
         SheetScaffold(incentivesTitle(sheetState), viewModel::closeSheet) {
             IncentivesContent(sheetState, viewModel::editDraft, viewModel::saveIncentives, viewModel::removeIncentives)
@@ -75,7 +75,7 @@ fun ImssContent(state: ImssUiState, onPrevious: () -> Unit, onNext: () -> Unit, 
         }
         Column(Modifier.padding(horizontal = 20.dp)) {
             val view = state.view
-            Text(emphasis(view?.rule ?: ImssPresentation.rule(ImssRule.Y2026.need), ruleAmount),
+            Text(emphasis(view?.rule ?: ImssPresentation.rule(state.rule.need), ruleAmount),
                 Modifier.padding(top = 14.dp, bottom = 2.dp), style = ruleStyle, color = c.ink)
             Text("Cuentan viajes, incentivos y bonos por referidos; las propinas no. La cuenta oficial la hace cada app.",
                 Modifier.padding(top = 4.dp), style = fine, color = c.inkSecondary)
@@ -141,9 +141,9 @@ private fun LinkRow(label: String, onClick: () -> Unit, trailing: @Composable ()
 
 const val RULE_TITLE = "¿Qué cambia si lo alcanzas?"
 
-/** M3: the rule in three lines and where the amount comes from. */
+/** M3: the rule in three lines and where the amount comes from, for [rule], the rule of the month on screen. */
 @Composable
-fun ImssRuleContent(onOfficial: () -> Unit, rule: ImssRule = ImssRule.Y2026) {
+fun ImssRuleContent(onOfficial: () -> Unit, rule: ImssRule) {
     Bullets(ImssRuleText.lines(rule))
     Text(emphasis(ImssRuleText.source(rule)), Modifier.padding(top = 16.dp), style = note, color = KomparaTheme.colors.inkSecondary)
     TextButton(onOfficial, Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 44.dp)) {

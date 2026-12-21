@@ -27,6 +27,14 @@ data class ImssRule(
     companion object {
         /** 2026: CDMX minimum monthly wage, vehicle deduction 48 %, IVA 16 % → $21,938. */
         val Y2026 = ImssRule(2026, BigDecimal("9582.47"), BigDecimal("0.48"), BigDecimal("0.16"))
+        /** 2027: CDMX minimum monthly wage ($348.12 a day × 365 ÷ 12), vehicle deduction 48 %, IVA 16 % → $24,242. */
+        val Y2027 = ImssRule(2027, BigDecimal("10588.65"), BigDecimal("0.48"), BigDecimal("0.16"))
+
+        /**
+         * The rule of [month]'s year. A year after the newest rule known falls back to that newest rule until its own
+         * is added here; a year before 2026 takes 2026's.
+         */
+        fun of(month: YearMonth): ImssRule = if (month.year >= Y2027.year) Y2027 else Y2026
     }
 }
 
@@ -63,13 +71,16 @@ data class ImssApp(
 data class ImssMonth(
     val month: YearMonth,
     val today: LocalDate,
-    val need: BigDecimal,
+    /** The year's rule the month is measured against; [need] is its amount. */
+    val rule: ImssRule,
     /**
      * Apps with taken trips in the month or the month before, or typed incentives in the month, Uber,
      * DiDi, inDrive first: an app that drove last month keeps a block, so this month's bonus can be typed.
      */
     val apps: List<ImssApp>,
 ) {
+    /** What one app has to pay in the month: "$21,938" in 2026. */
+    val need: BigDecimal get() = rule.need
     val current: Boolean get() = YearMonth.from(today) == month
     val hasTrips: Boolean get() = apps.any { it.trips.signum() > 0 }
     /** What all apps counted together: "Entre las dos llevas $22,229". */
@@ -83,10 +94,10 @@ data class ImssMonth(
 
         /**
          * [trips]: fares by platform of the month's taken trips; [incentives]: typed whole pesos by platform;
-         * [lastMonth]: platforms with taken trips in the month before.
+         * [rule]: the rule of [month]'s year, never [today]'s; [lastMonth]: platforms with taken trips in the month before.
          */
         fun of(month: YearMonth, today: LocalDate, trips: Map<String, BigDecimal>, incentives: Map<String, Int>,
-            rule: ImssRule = ImssRule.Y2026, lastMonth: Set<String> = emptySet()): ImssMonth {
+            rule: ImssRule = ImssRule.of(month), lastMonth: Set<String> = emptySet()): ImssMonth {
             val need = rule.need
             val phase = month.compareTo(YearMonth.from(today))
             val order = Platform.entries.map { it.name }
@@ -113,7 +124,7 @@ data class ImssMonth(
                     }
                     ImssApp(platform, fares, typed, counted, pace, state, shortBy)
                 }
-            return ImssMonth(month, today, need, apps)
+            return ImssMonth(month, today, rule, apps)
         }
     }
 }

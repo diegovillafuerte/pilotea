@@ -16,6 +16,7 @@ import mx.kompara.data.db.entity.TripEntity
 import mx.kompara.data.settings.*
 import mx.kompara.metrics.PeriodMoneyRepository
 import mx.kompara.metrics.imss.ImssMonthRepository
+import mx.kompara.metrics.imss.ImssRule
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -178,6 +179,34 @@ class ImssViewModelTest {
             withTimeout(15_000) { restored.sheet.first { it == null } }
             assertEquals(mapOf("UBER" to 1_800), h.incentives.observe(YearMonth.of(2026, 10)).first())
             restoredCollector.cancel()
+        }
+    }
+
+    @Test fun `in January 2027 the month on screen picks its own year's rule`() = runBlocking {
+        Harness().use { h ->
+            h.now = h.at("2027-01-05T09:00")
+            val handle = SavedStateHandle()
+            val vm = h.vm(handle)
+            assertEquals(ImssRule.Y2027, vm.uiState.value.rule) // before the first load
+            val january = vm.await { true }
+            assertEquals(ImssRule.Y2027, january.rule); assertEquals("\$24,242", january.view!!.need)
+            fun sheetLine(state: ImssUiState) = ImssRuleText.lines(state.rule).first().text
+            // M3 open across the arrows: a month step keeps the sheet open, and the sheet's rule follows the month.
+            vm.openRule()
+            vm.step(-1)
+            val december = vm.await { it.month == YearMonth.of(2026, 12) }
+            assertEquals(ImssViewModel.RULE, vm.sheet.value)
+            assertEquals(ImssRule.Y2026, december.rule); assertEquals("\$21,938", december.view!!.need)
+            assertEquals("Si una app te paga \$21,938 o más en el mes, calificas para la cobertura completa del IMSS con esa app.", sheetLine(december))
+            // Process death with December's sheet open: the restored view model shows December's sheet and rule.
+            val restored = h.vm(SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) }))
+            assertEquals(ImssViewModel.RULE, restored.sheet.value)
+            assertEquals(ImssRule.Y2026, restored.await { it.month == YearMonth.of(2026, 12) }.rule)
+            vm.step(1)
+            val back = vm.await { it.month == YearMonth.of(2027, 1) }
+            assertEquals(ImssViewModel.RULE, vm.sheet.value)
+            assertEquals(ImssRule.Y2027, back.rule); assertEquals("\$24,242", back.view!!.need)
+            assertEquals("Si una app te paga \$24,242 o más en el mes, calificas para la cobertura completa del IMSS con esa app.", sheetLine(back))
         }
     }
 

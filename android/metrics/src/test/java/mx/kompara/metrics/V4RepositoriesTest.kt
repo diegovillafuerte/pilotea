@@ -176,6 +176,17 @@ class V4RepositoriesTest {
         assertEquals(true, month.combinedReaches)
     }
 
+    @Test fun `the IMSS month takes the rule of its own year, never today's`() = runBlocking {
+        taken("UBER", "2026-12-10T09:00", 21_938.0, 900.0)
+        taken("UBER", "2027-01-04T09:00", 21_938.0, 900.0)
+        val months = ImssMonthRepository(db, periods)
+        val january = LocalDateTime.of(2027, 1, 19, 14, 40).atZone(zone).toInstant()
+        val december = months.snapshot(YearMonth.of(2026, 12), january, zone)
+        assertEquals(BigDecimal("21938"), december.need); assertEquals(ImssState.OVER, december.apps.single().state)
+        val thisMonth = months.snapshot(YearMonth.of(2027, 1), january, zone)
+        assertEquals(BigDecimal("24242"), thisMonth.need); assertEquals(ImssState.WILL_REACH, thisMonth.apps.single().state)
+    }
+
     @Test fun `an app with trips in the month before has an IMSS block this month`() = runBlocking {
         taken("UBER", "2026-10-02T09:00", 1_000.0, 50.0)
         taken("DIDI", "2026-09-12T09:00", 800.0, 40.0) // September only
