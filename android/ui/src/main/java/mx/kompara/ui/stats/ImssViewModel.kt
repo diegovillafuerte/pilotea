@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import mx.kompara.data.settings.MonthlyIncentiveRepository
 import mx.kompara.metrics.imss.ImssMonth
 import mx.kompara.metrics.imss.ImssMonthRepository
+import mx.kompara.metrics.imss.ImssRule
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -29,6 +30,8 @@ data class ImssUiState(
     val error: Boolean = false,
 ) {
     val title: String get() = ImssPresentation.title(month, today)
+    /** The rule of the month on screen (M3 and the rule line), also before it loads or after an error: never today's year. */
+    val rule: ImssRule get() = imss?.rule ?: ImssRule.of(month)
     /** The forward arrow stops at the current month. */
     val canNext: Boolean get() = month < YearMonth.from(today)
 }

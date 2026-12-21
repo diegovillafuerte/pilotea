@@ -37,6 +37,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.LocalDate
+import java.time.YearMonth
 
 /** The IMSS tab's kit frames M1–M4 under the shell's header and bar; M3 and M4 draw their sheet over M1 as the sheet does. */
 @RunWith(RobolectricTestRunner::class)
@@ -62,7 +64,7 @@ class ImssScreenTest {
                     Column {
                         Box(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp).size(32.dp, 4.dp)
                             .background(KomparaTheme.colors.rule, RoundedCornerShape(2.dp)))
-                        if (sheet == "rule") SheetContent(RULE_TITLE) { ImssRuleContent({ calls.official++ }) }
+                        if (sheet == "rule") SheetContent(RULE_TITLE) { ImssRuleContent({ calls.official++ }, month.rule) }
                         else imssFixtureSheet(month, sheet, draft).let { state ->
                             SheetContent(incentivesTitle(state)) { IncentivesContent(state, { calls.drafts += it }, { calls.save++ }, { calls.remove++ }) }
                         }
@@ -129,6 +131,66 @@ class ImssScreenTest {
         compose.setContent { KomparaTheme { Host(fixture.m1(), "rule", calls = calls) } }
         compose.onNodeWithText("Ver mi vigencia en el IMSS ↗").performScrollTo().performClick()
         assertEquals(1, calls.official)
+    }
+
+    @Test fun `M3 names the year and the wage of the month on screen`() {
+        var month by mutableStateOf(ImssMonth.of(YearMonth.of(2027, 1), LocalDate.of(2027, 1, 5), emptyMap(), emptyMap()))
+        compose.setContent { KomparaTheme { Host(month, "rule") } }
+        compose.onNodeWithText("Una app te da IMSS completo si en el mes te paga \$24,242 o más.").assertExists()
+        compose.onNodeWithText("Si una app te paga \$24,242 o más en el mes, calificas para la cobertura completa del IMSS con esa app.").assertExists()
+        compose.onNodeWithText("Lo que queda debe llegar a \$10,589, el salario mínimo mensual de CDMX en 2027.", substring = true).assertExists()
+        // One step back: December 2026, still looked at in January 2027.
+        compose.runOnIdle { month = ImssMonth.of(YearMonth.of(2026, 12), LocalDate.of(2027, 1, 5), emptyMap(), emptyMap()) }
+        compose.onNodeWithText("Una app te da IMSS completo si en el mes te paga \$21,938 o más.").assertExists()
+        compose.onNodeWithText("Si una app te paga \$21,938 o más en el mes, calificas para la cobertura completa del IMSS con esa app.").assertExists()
+        compose.onNodeWithText("Lo que queda debe llegar a \$9,582, el salario mínimo mensual de CDMX en 2026.", substring = true).assertExists()
+        compose.onNodeWithText("2027.", substring = true).assertDoesNotExist()
+    }
+
+    /** The real screen on its view model and a Room ledger: M3 opened from the screen's own row states the rule of the month shown. */
+    @Test fun `the real screen's M3 follows the month from January 2027 back to December 2026`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val zone = java.time.ZoneId.of("America/Mexico_City")
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, mx.kompara.data.db.KomparaDatabase::class.java).build()
+        val costs = mx.kompara.data.settings.CostProfileRepository(db.costProfileDao())
+        val months = mx.kompara.metrics.imss.ImssMonthRepository(db,
+            mx.kompara.metrics.PeriodMoneyRepository(db, costs, mx.kompara.data.settings.CarCostRepository(db.carCostDao())))
+        val now = java.time.LocalDateTime.of(2027, 1, 5, 9, 0).atZone(zone).toInstant().toEpochMilli()
+        val vm = ImssViewModel(androidx.lifecycle.SavedStateHandle(), months,
+            mx.kompara.data.settings.MonthlyIncentiveRepository(db.monthlyIncentiveDao()), AppClock { now }, zone)
+        val store = androidx.lifecycle.ViewModelStore().apply { put("imss", vm) }
+        fun shown(text: String, substring: Boolean = false) = compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty()
+        fun openRule() {
+            compose.waitUntil(15_000) { shown(RULE_TITLE) }
+            compose.onNodeWithText(RULE_TITLE).performScrollTo().performClick()
+        }
+        try {
+            compose.setContent { KomparaTheme { ImssScreen(viewModel = vm) } }
+            openRule()
+            compose.waitUntil(15_000) { shown("Si una app te paga \$24,242 o más en el mes,", substring = true) }
+            compose.onNodeWithText("Si una app te paga \$24,242 o más en el mes, calificas para la cobertura completa del IMSS con esa app.").assertExists()
+            compose.onNodeWithText("Lo que queda debe llegar a \$10,589, el salario mínimo mensual de CDMX en 2027.", substring = true).assertExists()
+            // The driver closes M3 (what its dismissal calls), steps back with the screen's arrow and opens M3 again.
+            compose.runOnIdle { vm.closeSheet() }
+            compose.onNodeWithContentDescription("Mes anterior").performClick()
+            compose.waitUntil(15_000) { shown("Diciembre 2026") && shown("No hubo viajes en diciembre.") }
+            openRule()
+            compose.waitUntil(15_000) { shown("Si una app te paga \$21,938 o más en el mes,", substring = true) }
+            compose.onNodeWithText("Si una app te paga \$21,938 o más en el mes, calificas para la cobertura completa del IMSS con esa app.").assertExists()
+            compose.onNodeWithText("Lo que queda debe llegar a \$9,582, el salario mínimo mensual de CDMX en 2026.", substring = true).assertExists()
+            compose.onNodeWithText("2027.", substring = true).assertDoesNotExist()
+        } finally {
+            compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.DESTROYED); store.clear(); db.close()
+        }
+    }
+
+    @Test fun `before its first load the rule line states the amount of the month about to show`() {
+        var state by mutableStateOf(ImssUiState(YearMonth.of(2027, 1), LocalDate.of(2027, 1, 5)))
+        compose.setContent { KomparaTheme { ImssContent(state, {}, {}, {}, {}, {}, {}) } }
+        compose.onNodeWithContentDescription("Cargando").assertExists()
+        compose.onNodeWithText("Una app te da IMSS completo si en el mes te paga \$24,242 o más.").assertExists()
+        compose.runOnIdle { state = ImssUiState(YearMonth.of(2026, 12), LocalDate.of(2027, 1, 5)) }
+        compose.onNodeWithText("Una app te da IMSS completo si en el mes te paga \$21,938 o más.").assertExists()
     }
 
     @Test fun `M4 stages whole pesos and offers Quitar only for a saved amount`() {

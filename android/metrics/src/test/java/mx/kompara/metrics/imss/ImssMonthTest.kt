@@ -26,6 +26,35 @@ class ImssMonthTest {
         assertEquals(2026, ImssRule.Y2026.year)
     }
 
+    @Test fun `2027's need is 24,242 and each month takes its own year's rule`() {
+        // $348.12 a day × 365 ÷ 12 = 10,588.65; 10,588.65 ÷ 0.4368 = 24,241.41 → $24,242
+        assertEquals(BigDecimal("24242"), ImssRule.Y2027.need)
+        assertEquals(2027, ImssRule.Y2027.year)
+        assertEquals(ImssRule.Y2026, ImssRule.of(YearMonth.of(2026, 12)))
+        assertEquals(ImssRule.Y2027, ImssRule.of(YearMonth.of(2027, 1)))
+        assertEquals(ImssRule.Y2026, ImssRule.of(YearMonth.of(2025, 6)))
+        assertEquals(ImssRule.Y2027, ImssRule.of(YearMonth.of(2028, 3))) // a later year falls back to the newest rule known
+    }
+
+    @Test fun `January 2027 is measured against 24,242`() {
+        val january = ImssMonth.of(YearMonth.of(2027, 1), LocalDate.of(2027, 1, 19), mapOf("UBER" to pesos(21_938), "DIDI" to pesos(24_242)), emptyMap())
+        assertEquals(BigDecimal("24242"), january.need); assertEquals(ImssRule.Y2027, january.rule)
+        val (uber, didi) = january.apps
+        // 2026's amount is not enough in 2027: 21,938 ÷ 19 × 31 = 35,793.6, a pace that reaches, not over
+        assertEquals(ImssState.WILL_REACH, uber.state); assertEquals(ImssState.OVER, didi.state)
+        // closed, looked at in February: short by 24,242 − 21,938 = 2,304
+        val closed = ImssMonth.of(YearMonth.of(2027, 1), LocalDate.of(2027, 2, 3), mapOf("UBER" to pesos(21_938)), emptyMap()).apps.single()
+        assertEquals(ImssState.FELL_SHORT, closed.state); assertEquals(pesos(2_304), closed.shortBy)
+    }
+
+    @Test fun `December 2026 looked at on 5 January 2027 keeps 21,938`() {
+        val december = ImssMonth.of(YearMonth.of(2026, 12), LocalDate.of(2027, 1, 5), mapOf("UBER" to pesos(21_938), "DIDI" to pesos(20_000)), emptyMap())
+        assertEquals(BigDecimal("21938"), december.need); assertEquals(ImssRule.Y2026, december.rule)
+        val (uber, didi) = december.apps
+        assertEquals(ImssState.OVER, uber.state)
+        assertEquals(ImssState.FELL_SHORT, didi.state); assertEquals(pesos(1_938), didi.shortBy) // 21,938 − 20,000
+    }
+
     @Test fun `M1 — Uber reaches with its incentives, DiDi falls short, together they are there`() {
         val m = ImssMonth.of(october, day19, mapOf("UBER" to pesos(12_487), "DIDI" to pesos(7_942)), mapOf("UBER" to 1_800))
         assertEquals(listOf("UBER", "DIDI"), m.apps.map { it.platform })

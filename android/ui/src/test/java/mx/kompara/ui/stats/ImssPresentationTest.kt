@@ -106,7 +106,7 @@ class ImssPresentationTest {
     }
 
     @Test fun `a pace near the amount rounds toward its own verdict and a shortfall is never zero`() {
-        fun said(pace: Int, state: ImssState, shortBy: Int?) = ImssPresentation.of(ImssMonth(october, LocalDate.of(2026, 10, 19), BigDecimal(21_938),
+        fun said(pace: Int, state: ImssState, shortBy: Int?) = ImssPresentation.of(ImssMonth(october, LocalDate.of(2026, 10, 19), ImssRule.Y2026,
             listOf(ImssApp("UBER", BigDecimal(13_000), null, BigDecimal(13_000), BigDecimal(pace), state, shortBy?.let(::BigDecimal))))).blocks.single().said!!.text
         assertEquals("A este ritmo cierras en unos \$22,000. Lo alcanzas.", said(21_940, ImssState.WILL_REACH, null))
         assertEquals("A este ritmo cierras en unos \$21,900. Te faltarían \$100.", said(21_900, ImssState.WILL_FALL_SHORT, 38))
@@ -144,5 +144,45 @@ class ImssPresentationTest {
             "Cada app cuenta por separado y cada mes empieza de cero."), ImssRuleText.lines(ImssRule.Y2026).map { it.text })
         assertEquals("De dónde sale la cifra. A lo que te paga la app se le quita 48 % de gastos y luego 16 % de IVA. " +
             "Lo que queda debe llegar a \$9,582, el salario mínimo mensual de CDMX en 2026.", ImssRuleText.source(ImssRule.Y2026).text)
+    }
+
+    @Test fun `a month in 2027 prints 2027's amount`() {
+        val closed = month(LocalDate.of(2027, 2, 3), mapOf("UBER" to 21_938, "DIDI" to 25_000), month = YearMonth.of(2027, 1))
+        assertEquals("Una app te da IMSS completo si en el mes te paga \$24,242 o más.", closed.rule.text); assertEquals("\$24,242", closed.need)
+        val (uber, didi) = closed.blocks
+        assertEquals("Te faltaron \$2,304.", uber.said!!.text) // 24,242 − 21,938
+        assertEquals("Ya pasaste los \$24,242 con DiDi, según lo que leímos. Confírmalo en el IMSS.", didi.said!!.text)
+        // 12,000 ÷ 19 × 31 = 19,578.95; short by 24,242 − 19,578.95 = 4,663.05
+        assertEquals("A este ritmo cierras en unos \$19,600. Te faltarían \$4,700.",
+            month(LocalDate.of(2027, 1, 19), mapOf("UBER" to 12_000), month = YearMonth.of(2027, 1)).blocks.single().said!!.text)
+    }
+
+    @Test fun `in 2027 the bar, the pace and the combined line are measured against 24,242`() {
+        val trips = mapOf("UBER" to BigDecimal(14_000), "DIDI" to BigDecimal(9_000))
+        val january = ImssPresentation.of(ImssMonth.of(YearMonth.of(2027, 1), LocalDate.of(2027, 1, 19), trips, emptyMap()))
+        val uber = january.blocks.first()
+        assertEquals(14_000.0 / 24_242.0, uber.fraction.toDouble(), 1e-6)
+        // pace 14,000 ÷ 19 × 31 = 22,842.11 → unos $22,800; short by 24,242 − 22,842.11 = 1,399.89 → $1,400 (against 21,938 it would reach)
+        assertEquals("A este ritmo cierras en unos \$22,800. Te faltarían \$1,400.", uber.said!!.text)
+        assertNull(january.combined) // 14,000 + 9,000 = 23,000 < 24,242
+        // The same pair against 2026's amount: 23,000 ≥ 21,938 is claimed.
+        assertEquals("Entre las dos llevas \$23,000. En una sola app ya lo habrías alcanzado.", ImssPresentation.of(
+            ImssMonth.of(YearMonth.of(2027, 1), LocalDate.of(2027, 1, 19), trips, emptyMap(), ImssRule.Y2026)).combined!!.text)
+    }
+
+    @Test fun `December 2026 looked at in January 2027 still prints 21,938`() {
+        val december = month(LocalDate.of(2027, 1, 5), mapOf("UBER" to 21_938, "DIDI" to 20_000), month = YearMonth.of(2026, 12))
+        assertEquals("Una app te da IMSS completo si en el mes te paga \$21,938 o más.", december.rule.text); assertEquals("\$21,938", december.need)
+        val (uber, didi) = december.blocks
+        assertEquals("Ya pasaste los \$21,938 con Uber, según lo que leímos. Confírmalo en el IMSS.", uber.said!!.text)
+        assertEquals("Te faltaron \$1,938.", didi.said!!.text)
+    }
+
+    @Test fun `M3 states 2027's numbers from 2027's rule`() {
+        assertEquals(listOf("Si una app te paga \$24,242 o más en el mes, calificas para la cobertura completa del IMSS con esa app.",
+            "Cuentan tus viajes, tus incentivos y tus bonos por referidos. Las propinas no.",
+            "Cada app cuenta por separado y cada mes empieza de cero."), ImssRuleText.lines(ImssRule.Y2027).map { it.text })
+        assertEquals("De dónde sale la cifra. A lo que te paga la app se le quita 48\u00a0% de gastos y luego 16\u00a0% de IVA. " +
+            "Lo que queda debe llegar a \$10,589, el salario mínimo mensual de CDMX en 2027.", ImssRuleText.source(ImssRule.Y2027).text)
     }
 }
